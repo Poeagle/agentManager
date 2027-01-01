@@ -574,7 +574,7 @@ const platformBatch = z.strictObject({
 const scheduleLookups = {
   list: 'Use query and limit=5 for lookup. Check latest_run first. Missing state is unknown. Use tasks[].id as task_id for read or runs. Pass next_offset as offset with unchanged filters.',
   read: 'Get full settings in task by task_id from list. Use runs for execution evidence.',
-  runs: 'For status use view=summary. Check runs[].status separately from execution.state, business_level and deliveries. Missing evidence is unknown. Pass next_before as before. For full evidence send task_id and runs[].id as run_id, without list options.',
+  runs: 'For status use view=summary. Check runs[].status separately from execution.state, business_level and deliveries. When execution fails, check error for account handoff issues. Missing evidence is unknown. Pass next_before as before. For full evidence send task_id and runs[].id as run_id, without list options.',
   run: 'Trigger one run. Pass result.run.id as run_id for runs. A runs list instead returns runs[].id. On timeout check operation with the original request_id before retrying.',
   operation: 'Check the original request_id. Inspect state and result separately. If interrupted or unknown, verify effects before retrying. Never change the ID to retry.',
 } satisfies Partial<Record<keyof typeof actionContracts.scheduled_tasks,string>>;

@@ -618,7 +618,12 @@ describe('fresh conversation in the same agent',()=>{
     expect(launchInstructions).toMatch(/history 用 global.*search 查归档.*read 按 message_id/);
     expect(launchInstructions).not.toContain('归档问题');
    }
-   if (operation === 'reload') expect(configureStreamingPlatformSkills).toHaveBeenCalledWith(native,expect.stringContaining(identity));
+   if (operation === 'reload') expect(configureStreamingPlatformSkills).toHaveBeenCalledWith(
+    native,expect.stringContaining(identity),true,expect.objectContaining({
+     AGENT_MANAGER_COLLABORATION_SESSION:expect.any(String),
+     AGENT_MANAGER_COLLABORATION_URL:expect.any(String),
+    }),
+   );
   } finally { runtime.mockRestore(); }
  });
  it.each([
@@ -1685,7 +1690,7 @@ it('does not replace a conversation that starts running while the target is prep
  }finally{runtime.mockRestore();prepare.mockRestore();discard.mockRestore();}
 });
 
-it.each(['quota', 'unsupported model'])('resumes the latest %s failure on a backup showing zero quota after native queue consumption',async(reason)=>{
+it.each(['quota', 'unsupported model','incompatible backup'])('handles %s after native queue consumption without using cached quota to exclude a backup',async(reason)=>{
  const db=getDb(),adapter=getAgent('codex'),owner=createUser({username:'quota-owner',password:'password1',role:'admin'}).id;
  const target='account:quota-backup',queuedClient='queued-client',latestTurn='quota-follow-up';
  db.prepare("UPDATE sessions SET created_by_user_id=? WHERE id='new-test'").run(owner);
@@ -1700,7 +1705,7 @@ it.each(['quota', 'unsupported model'])('resumes the latest %s failure on a back
  sample.run(target,JSON.stringify(['quota-backup','/fixture/backup']),JSON.stringify({official_subscription:true,account:{email:'funded@example.invalid'},windows:[{usedPercent:100,resetsAt:reset}]}),new Date().toISOString());
  db.prepare('INSERT INTO agent_queued_inputs VALUES(?,?,?,?)').run('codex','/fake',native,queuedClient);
  writeFileSync(rollout(native),'{}\n');
- const originalError=reason==='quota'
+ const originalError=reason!=='unsupported model'
    ?{codexErrorInfo:'usageLimitExceeded',message:"You've hit your usage limit."}
    :{codexErrorInfo:'badRequest',message:"The 'gpt-6.2-sol' model is not supported when using Codex with a ChatGPT account."};
  const latest={id:latestTurn,status:'failed',error:originalError,items:[{type:'userMessage',clientId:queuedClient}]};
@@ -1719,6 +1724,7 @@ it.each(['quota', 'unsupported model'])('resumes the latest %s failure on a back
  const verify=vi.spyOn(adapter.quota,'verifyHandoffAccount').mockResolvedValue(undefined);
  const runtime=vi.spyOn(adapter.runtime,'read').mockResolvedValue({state:'failed'} as Awaited<ReturnType<typeof adapter.runtime.read>>);
  const prepare=vi.spyOn(adapter.lifecycle,'prepareFreshInEnvironment').mockResolvedValue(defaultFresh);
+ if(reason==='incompatible backup')prepare.mockRejectedValue(new AgentAccountHandoffError('model_unsupported'));
  const history=vi.spyOn(conversationReader,'readConversation').mockResolvedValue({available:true,has_more:false,reset:false,generation:'source',
    messages:[{id:'queued-user',role:'user',text:'执行已排队的检查',timestamp:null,turn_id:latestTurn,client_id:queuedClient}],statistics:[],metadata:null,cache_drops:[]});
  let onFailure:Parameters<AgentRetryObserver>[2];
@@ -1732,6 +1738,13 @@ it.each(['quota', 'unsupported model'])('resumes the latest %s failure on a back
   onFailure!(latestTurn,originalError,false);
   onFailure!(latestTurn,originalError,false);
   const row=()=>db.prepare('SELECT data FROM conversation_retries WHERE root_turn_id=?').get(latestTurn) as {data:string};
+  if(reason==='incompatible backup'){
+   await vi.waitFor(()=>expect(JSON.parse(row().data)).toMatchObject({status:'cancelled',stop_reason:'quota_model_unavailable'}),{timeout:3000});
+   expect(prepare).toHaveBeenCalledOnce();
+   expect(getSession('new-test')).toMatchObject({codex_session_id:native,agent_environment_id:null});
+   expect(submitStreamingCodexInput).not.toHaveBeenCalled();
+   return;
+  }
   await vi.waitFor(()=>expect(JSON.parse(row().data).status).toBe('succeeded'),{timeout:3000});
   const job:ConversationRetry=JSON.parse(row().data);
   expect(getSession('new-test')).toMatchObject({codex_session_id:defaultFresh,agent_environment_id:target,status:'running'});

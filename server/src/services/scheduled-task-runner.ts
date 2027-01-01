@@ -27,7 +27,6 @@ import {ensureChannelSession,recordChannelSubmission} from './platform-ai/channe
 import {channelConversationForSession} from './platform-ai/channel-tabs.js';
 import {withConversationInput} from './conversation-input-queue.js';
 import {isSessionTabHidden} from './session-tabs.js';
-import {RetrySuperseded} from './conversation-retry.js';
 import {canTryAnotherHandoffAccount,quotaHandoffFailureMessage,switchExhaustedConversation} from './conversation-quota-handoff.js';
 import {nativeConversationId} from './session-identity.js';
 
@@ -493,8 +492,8 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string, w
           const verify=async()=>{await assertStartConditions(task);assertExecutionWindow(task);};
           const trigger=error.reason;
           const next=await switchExhaustedConversation(expected,task.user_id,{input:prompt},{reason:trigger,verify,visited}).catch(error=>{
-            if(error instanceof RetrySuperseded&&['quota_no_account','quota_accounts_failed'].includes(error.reason))
-              throw new AgentSubmissionError(quotaHandoffFailureMessage(error.reason,trigger),'rejected');
+            const failure=quotaHandoffFailureMessage(error,trigger);
+            if(failure)throw new AgentSubmissionError(failure,'rejected');
             throw error;
           });
           expected=current=next.session;

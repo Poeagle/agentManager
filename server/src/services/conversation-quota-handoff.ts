@@ -1,6 +1,6 @@
 import {setTimeout as delay} from 'node:timers/promises';
 import {prepareBriefSend,type BriefPayload} from '../shared/conversation-brief.js';
-import type {AccountHandoffReason,QuotaHandoffProgress} from '../shared/quota-handoff-progress.js';
+import {handoffStopMessages,type AccountHandoffReason,type QuotaHandoffProgress} from '../shared/quota-handoff-progress.js';
 import {rebindActiveAgentDocsBatches} from './agent-docs-batches.js';
 import {canUseSessionEnvironment} from './agents/environment-access.js';
 import {agentForSession} from './agents/index.js';
@@ -79,8 +79,10 @@ export function canTryAnotherHandoffAccount(session: Session,error: unknown,swit
   return error instanceof AgentAccountHandoffError&&(switched||matchesQuotaHandoff(session,error));
 }
 
-export function quotaHandoffFailureMessage(reason:string,trigger:AccountHandoffReason):string {
-  if(reason!=='quota_no_account')return '备用订阅账号均未能接续';
+export function quotaHandoffFailureMessage(error:unknown,trigger:AccountHandoffReason) {
+  if(!(error instanceof RetrySuperseded)||!Object.hasOwn(handoffStopMessages,error.reason))return;
+  if(error.reason!=='quota_no_account')
+    return handoffStopMessages[error.reason as keyof typeof handoffStopMessages].replace(/。$/,'');
   return trigger==='model_unsupported'
     ?'当前账号不支持所选模型，没有可尝试的其他订阅账号'
     :'当前账号额度已用尽，没有可尝试的其他订阅账号';
@@ -136,6 +138,7 @@ export async function switchExhaustedConversation(
       await options.verify?.();
       validateSource();
     };
+    let unsupported=0;
     const switched=await trySessionHandoffTargets(context,targets,visited,verifySource,async(target,stillEligible)=>{
       const fresh=await newSessionConversation(session.id,undefined,undefined,native!,target.id,
         {automated:true,brief:true,verifySource:async()=>{
@@ -144,6 +147,7 @@ export async function switchExhaustedConversation(
         }});
       if(!fresh.ok){
         if(fresh.submission==='unknown')throw new AgentSubmissionError(fresh.error||'新原生会话是否创建尚未确认','unknown');
+        if(fresh.handoffFailure==='model_unsupported')unsupported++;
         await verifySource();
         return;
       }
@@ -156,7 +160,10 @@ export async function switchExhaustedConversation(
       broadcastEphemeral({type:'session.environment',session_id:session.id,project_id:session.project_id??undefined});
       return {session:next,nativeId:newNative,environmentId:target.id,payload:prepared};
     },target=>report('switching',{target}));
-    if(!switched)throw noTargets();
+    if(!switched){
+      if(unsupported===targets.length)throw new RetrySuperseded(options.reason==='quota_exhausted'?'quota_model_unavailable':'model_unavailable');
+      throw noTargets();
+    }
     return switched;
   }catch(error){
     report(error instanceof RetrySuperseded&&error.reason==='quota_no_account'?'no_account':'failed');

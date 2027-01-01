@@ -177,12 +177,9 @@ describe('full native environment transfer preparation',()=>{
    const registration=forkConfig['mcp_servers.agent_manager'];
    const environment=forkConfig.shell_environment_policy?.set;
    expect(Boolean(registration&&environment)).toBe(true);
-   if(paginated){
-    const sourceResume=fixture.rpc.mock.calls.find(([method,params])=>method==='thread/resume'&&params.threadId===native);
-    expect(sourceResume?.[1].config).toMatchObject({
-     'mcp_servers.agent_manager':registration,shell_environment_policy:{set:environment},
-    });
-   }
+   const sourceResume=fixture.rpc.mock.calls.find(([method,params])=>method==='thread/resume'&&params.threadId===native);
+   expect(sourceResume?.[1].config?.shell_environment_policy?.set?.AGENT_MANAGER_COLLABORATION_SESSION===environment.AGENT_MANAGER_COLLABORATION_SESSION).toBe(true);
+   expect(sourceResume?.[1].config?.['mcp_servers.agent_manager']?.url).toBe(registration.url);
    expect(registration.url).toBe(address+'/api/agent-docs/mcp');
    await mcp.connect(new StreamableHTTPClientTransport(new URL(registration.url),{requestInit:{headers:registration.http_headers}}));
    expect((await mcp.listTools()).tools.map(({name})=>name)).toContain('agents');

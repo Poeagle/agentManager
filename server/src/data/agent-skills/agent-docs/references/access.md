@@ -8,7 +8,7 @@ python3 scripts/platform_api.py capabilities
 
 客户端自动使用平台注入的本地 API 地址与会话凭据。命令需要位置参数 ID 时把选项放在 `--` 前面、把 ID 放在 `--` 后面，兼容以连字符开头的 ID。这个命令不需要任何认证参数。凭据留在运行时，禁止打印、读取给用户看或塞入任务消息。只向平台指定的地址发请求。
 
-如果客户端报告「当前运行时未提供 Agent Manager 协作连接」，请求尚未到达平台。Codex 引擎在新建、换号复制历史和冷恢复时读取当前 agent 的凭据。已加载的旧会话若缺少连接，可在当前轮结束后切换至有权控制的另一账号，保留对话历史和 agent 身份。恢复后用 `agents.whoami` 或 `capabilities` 核对身份，再投递原消息。
+如果客户端报告「当前运行时未提供 Agent Manager 协作连接」，请求尚未到达平台。受管 Codex 在新建、订阅重连、读取设置和换号恢复时使用当前 agent 的凭据。旧线程已加载且缺少连接时，可由另一个有权控制该 agent 的入口在其空闲无排队时，先查 `agents.environments`，再用 `session.switch_environment` 传原账号的 `environment_id` 和 `expected_native_id` 复制并核验历史。省略模型和强度可保留原设置。同账号调用 `agents.switch_environment` 仅返回 unchanged。核对新绑定和旧历史，恢复后用 `agents.whoami` 或 `capabilities` 核实身份。仅对明确未受理的消息补投。定时触发本身不授予渠道派工权限。
 
 `GET /capabilities` 返回当前有效的 `user`、`source_tab_id`、`parent_tab_id`、`project_id`、`operations` 和 `limits`。`parent_tab_id` 标明创建当前子 agent 的父 agent，直接创建的根 agent 返回 `null`。其中的用户就是平台记录的创建人。服务器每次请求重新检查账户、项目、agent 可用性和操作权限。所有写操作按这个身份执行。用户切换浏览器账户与已有 agent 的创建人是两回事。关闭 agent 或撤销授权后，旧 agent 凭据失效。
 

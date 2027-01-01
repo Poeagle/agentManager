@@ -72,7 +72,7 @@ export async function transferCodexEnvironment(sessionId:string,userId:string,ta
   const sourceTurns=before.thread.historyMode==='paginated'?await turnIds(sourceRequest,native):null;
   const settings=await sourceRequest('thread/resume',{
    threadId:native,excludeTurns:true,
-   ...(before.thread.status?.type==='notLoaded' && platformToolEnvironment && !promote ? {config:platformConfig} : {}),
+   ...(platformToolEnvironment && !promote ? {config:platformConfig} : {}),
   });
   const model=preference?.model??settings.model??before.thread.model;
   const effort=preference?.effort??settings.reasoningEffort??before.thread.reasoningEffort;
@@ -132,7 +132,7 @@ export async function transferCodexEnvironment(sessionId:string,userId:string,ta
     const id=fork.thread?.id;if(typeof id!=='string'||id===native)throw Error('目标引擎未创建独立的历史副本');
     fresh=id;
     recordUsageFork(targetId,id,forkBoundary);
-    const verified=await request('thread/resume',{threadId:id,model:choice.model,excludeTurns:true});
+    const verified=await request('thread/resume',{threadId:id,model:choice.model,excludeTurns:true,...platformToolEnvironment?{config:platformConfig}:{}});
     if(verified.thread?.id!==id||verified.thread?.status?.type==='notLoaded'||(verified.model||verified.thread?.model)!==choice.model)throw Error('目标会话恢复或模型验证失败，原会话保持不变');
     const verifiedEffort=verified.reasoningEffort??verified.thread?.reasoningEffort;
     if(!preference&&typeof verifiedEffort==='string'&&verifiedEffort!==effort)throw Error('目标会话的推理强度与原会话不一致，切换已取消');

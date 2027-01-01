@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.95.0');
+    expect(contract.version).toBe('7.96.0');
     const compact=contract.endpoints.find(e=>e.path==='/api/sessions/:id/compact');
     expect(compact?.keywords).toContain('压缩后清理旧会话');
     expect(compact?.description).toContain('new native ID');
@@ -132,6 +132,7 @@ describe('Agent API contract', () => {
       expect(keys).toContain(method+' /api'+prefix+'/knowledge/dreams');
     for (const path of ['/api/scheduled-tasks/:id/runs','/api/agent-docs/scheduled-tasks/:id/runs']) {
       expect(contract.endpoints.find(e=>e.path===path)?.response?.runs).toContain('result.interrupted=true');
+      expect(contract.endpoints.find(e=>e.path===path)?.response?.runs).toContain('account handoff');
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation'&&e.method==='GET')?.response)
       .toMatchObject({artifact_directory:expect.stringContaining('absolute file links')});

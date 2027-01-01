@@ -132,6 +132,31 @@ describe('scheduled task API', () => {
     expect(getDb().prepare('SELECT enabled,next_run_at FROM scheduled_tasks WHERE id=?').get(task.id)).toEqual({enabled:0,next_run_at:null});
   });
 
+  it('explains a failed scheduled handoff only for the exact owner, binding and turn',async()=>{
+    const task=await program({source:"print('ok')"},'codex');
+    const db=getDb();
+    const {ConversationRetryManager}=await import('../src/services/conversation-retry.js');
+    new ConversationRetryManager(db,{allowed:()=>false}).close();
+    db.prepare("UPDATE scheduled_tasks SET program=NULL,prompt='review' WHERE id=?").run(task.id);
+    db.prepare("INSERT INTO scheduled_task_runs(id,task_id,trigger,scheduled_for,status,session_id,execution) VALUES('run',?,'manual','now','queued','monitor',?)")
+      .run(task.id,JSON.stringify({state:'failed',native_id:'thread',turn_id:'failed'}));
+    const store=db.prepare("INSERT OR REPLACE INTO conversation_retries(session_id,native_id,root_turn_id,data) VALUES('monitor',?,?,?)");
+    const data=JSON.stringify({action:'quota_handoff',status:'cancelled',stop_reason:'quota_model_unavailable',user_id:ownerId,private:'DO_NOT_EXPOSE'});
+    store.run('other','failed',data);
+    store.run('thread','other',data);
+    store.run('thread','failed',JSON.stringify({...JSON.parse(data),user_id:otherId}));
+    expect((await task.request('/runs')).json().runs[0].error).toBeUndefined();
+    store.run('thread','failed',data);
+    for(const path of ['/runs','/runs?run_id=run']){
+      const result=await task.request(path);
+      expect(result.json().runs[0]).toMatchObject({status:'queued',execution:{state:'failed'},error:expect.stringMatching(/额度.*备用.*原模型/)});
+      expect(result.body).not.toContain('DO_NOT_EXPOSE');
+      expect((await task.request(path,'GET',undefined,'agentmanager_session='+createAuthSession(otherId))).statusCode).toBe(404);
+    }
+    db.prepare("UPDATE scheduled_task_runs SET execution=json_set(execution,'$.state','completed') WHERE id='run'").run();
+    expect((await task.request('/runs')).json().runs[0].error).toBeUndefined();
+  });
+
   it.each(['claude','codex'])('keeps the final turn separate from queue acceptance on %s',async agent=>{
     const task = await program({source:"print('ok')"},agent);
     getDb().prepare("UPDATE scheduled_tasks SET program=NULL,prompt='review' WHERE id=?").run(task.id);

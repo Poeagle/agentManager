@@ -55,6 +55,14 @@ const get=()=>app.inject({url:'/api/sessions/s/controls',headers:{cookie}});
 const set=(value:any)=>app.inject({method:'PUT',url:'/api/sessions/s/controls',headers:{cookie,'content-type':'application/json'},payload:JSON.stringify(value)});
 const send=()=>app.inject({method:'POST',url:'/api/sessions/s/input',headers:{cookie},payload:{input:'继续',source:'conversation'}});
 describe('native conversation controls',()=>{
+ it('keeps tools on a managed settings attach without returning credentials to the viewer',async()=>{
+  getDb().prepare("UPDATE sessions SET mode='session',agent_session_host='managed' WHERE id='s'").run();
+  const response=await get();
+  expect(response.statusCode).toBe(200);
+  expect(resumes.at(-1)?.config?.shell_environment_policy?.set?.AGENT_MANAGER_COLLABORATION_SESSION?.startsWith('ad1.s.')).toBe(true);
+  expect(response.body).not.toContain('ad1.s.');
+  expect(inputs).toHaveLength(0);
+ });
  it('reattaches to the active native thread without changing its model or replaying the turn',async()=>{
   active=true;
   await prepareCodexModelRecovery(native,{model:'model-b',effort:'medium',service_tier:'default'});

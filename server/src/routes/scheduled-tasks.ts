@@ -1,3 +1,4 @@
+import {handoffStopMessages} from '../shared/quota-handoff-progress.js';
 import { z } from 'zod';
 import { inputErrorFields, scheduledRunsQuery, runDetailConflict } from './agent-docs-inputs.js';
 import {scheduleNotification,type ScheduleNotification} from '../shared/schedule-notification.js';
@@ -473,24 +474,35 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
         WHERE r.task_id=@task ${id!==null?'AND r.id=@id':''}
         ${anchor?'AND (r.started_at,r.rowid)<(@time,@position)':''}
         ORDER BY r.started_at DESC,r.rowid DESC LIMIT @count`;
-      const args={id,task:task.id,count:limit+1,time:anchor?.started_at??null,position:anchor?.rowid??null};
+      const args={id,task:task.id,owner:req.user!.id,count:limit+1,time:anchor?.started_at??null,position:anchor?.rowid??null};
+      // A queued receipt may fail later. Match only the exact failed turn,
+      // including ownership, before returning an allowlisted explanation.
+      const retryTable=getDb().prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversation_retries'").get();
+      const stop=retryTable?`CASE WHEN json_valid(r.execution) THEN CASE WHEN json_extract(r.execution,'$.state')='failed' AND r.error IS NULL THEN
+        (SELECT json_extract(c.data,'$.stop_reason') FROM conversation_retries c
+         WHERE c.session_id=r.session_id AND c.native_id=json_extract(r.execution,'$.native_id')
+           AND c.root_turn_id=json_extract(r.execution,'$.turn_id') AND json_valid(c.data)
+           AND json_extract(c.data,'$.user_id')=@owner AND json_extract(c.data,'$.action')='quota_handoff'
+           AND json_extract(c.data,'$.status')='cancelled') END END`:'NULL';
+      const runError=(reason:string|null,code:string|null)=>dispatchReason(reason) ??
+        (code && Object.hasOwn(handoffStopMessages,code) ? handoffStopMessages[code as keyof typeof handoffStopMessages] : null);
       if(summary){
-        const rows=getDb().prepare(`SELECT r.id,r.started_at,r.status,r.error,
+        const rows=getDb().prepare(`SELECT r.id,r.started_at,r.status,r.error,${stop} handoff_stop,
           CASE WHEN json_valid(r.execution) THEN json_extract(r.execution,'$.state') END execution,
           json_extract(p.result,'$.level') business_level,
           (SELECT json_group_array(DISTINCT o.status) FROM platform_ai_outbox o WHERE o.schedule_run_id=r.id) deliveries
-          ${range}`).all(args) as Array<{id:string;started_at:string;status:string;error:string|null;execution:string|null;business_level:string|null;deliveries:string}>;
+          ${range}`).all(args) as Array<{id:string;started_at:string;status:string;error:string|null;handoff_stop:string|null;execution:string|null;business_level:string|null;deliveries:string}>;
         return {runs:rows.slice(0,limit).map(row=>({
           id:row.id,started_at:row.started_at,status:row.status,
           execution: row.execution ? {state:row.execution} : undefined,
-          ...(row.error && {error:dispatchReason(row.error)?.slice(0,240)}),
+          error:runError(row.error,row.handoff_stop)?.slice(0,240),
           ...(row.business_level && {business_level:row.business_level}),
           ...(row.deliveries!=='[]' && {deliveries:JSON.parse(row.deliveries)}),
         })),...(rows.length>limit && {next_before:rows[limit-1].id})};
       }
       const runs = getDb()
         .prepare(
-          `SELECT r.*,p.name,p.finished,p.analysis,
+          `SELECT r.*,p.name,p.finished,p.analysis,${stop} handoff_stop,
         json_extract(p.result,'$.level') business_level,
         (SELECT json_group_array(o.status) FROM platform_ai_outbox o WHERE o.schedule_run_id=r.id) deliveries,
         (SELECT json_group_array(json_object('id',o.id,'name',json_extract(o.reply_context,'$.recipient_name'),'status',o.status,
@@ -501,14 +513,14 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
         CASE WHEN @id IS NOT NULL THEN p.stdout END stdout,
         CASE WHEN @id IS NOT NULL THEN p.stderr END stderr ${range}`,
         )
-        .all(args) as Array<{ id:string; error: string | null; result: string | null; execution:string|null; deliveries:string;delivery_details:string;notice_policy:string|null }>;
-      const records = runs.slice(0,limit).map(({notice_policy,...run}) => ({
+        .all(args) as Array<{ id:string; error: string | null; handoff_stop:string|null; result: string | null; execution:string|null; deliveries:string;delivery_details:string;notice_policy:string|null }>;
+      const records = runs.slice(0,limit).map(({notice_policy,handoff_stop,...run}) => ({
           ...run,
           delivery_details:JSON.parse(run.delivery_details),
           execution: executionEvidence(run.execution),
           deliveries: JSON.parse(run.deliveries),
           result: run.result ? JSON.parse(run.result) : undefined,
-          error: dispatchReason(run.error),
+          error: runError(run.error,handoff_stop),
         }));
       if (id && records[0]?.result) await restoreProgramOutput(id, records[0]);
       return { ...(runs.length>limit && {next_before:runs[limit-1].id}), runs: records };

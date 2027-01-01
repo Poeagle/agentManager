@@ -14,6 +14,10 @@ describe('automatic retry status',()=>{
   render(<RetryNotice retry={{...base,status:'cancelled',attempt:0,stop_reason:'final_answer'}}/>);
   expect(screen.getByRole('status')).toHaveTextContent('已尝试 0/3 次');expect(screen.getByTitle('该轮已给出最终答复。')).toBeVisible();expect(screen.getByRole('status')).not.toHaveTextContent('已达上限');
  });
+ it('explains why a quota handoff kept the original model after reconnect',()=>{
+  render(<RetryNotice retry={{...base,status:'cancelled',action:'quota_handoff',stop_reason:'quota_model_unavailable'}}/>);
+  expect(screen.getByRole('status')).toHaveTextContent(/额度.*备用.*原模型/);
+ });
  it('counts down the next attempt and allows stopping it',async()=>{
   vi.useFakeTimers();const cancel=vi.fn().mockResolvedValue(undefined);
   render(<RetryNotice retry={{...base,next_retry_at:new Date(Date.now()+10000).toISOString()}} onCancel={cancel}/>);

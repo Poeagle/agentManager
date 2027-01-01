@@ -19,7 +19,7 @@ import {promisify} from 'util';
 import type {ConversationUsage} from '../../conversation-usage.js';
 import {codexUsageCounters} from './runtime.js';
 import {safeGitEnv} from '../../git-config.js';
-import {codexPlatformToolConfig} from './commands.js';
+import {codexPlatformToolConfig,codexResumeParams} from './commands.js';
 const execute=promisify(execFile);
 
 export interface ModelChoice extends AgentModelMetadata {input_modalities?:string[];default_service_tier?:string|null;service_tiers?:Array<{id:string;name:string;description:string}>;provider?:string;model:string;name:string;description:string;efforts:Array<{value:string;description:string}>;defaultEffort:string}
@@ -275,10 +275,11 @@ export async function validateModelPreference(
   if(p.provider&&!scoped)engineForProvider(p.provider);
   return {model:p.model,effort:p.effort,...model.provider?{provider:model.provider}:{},...p.service_tier!==undefined?{service_tier:p.service_tier}:{}};
 }
+type ControlTools = () => Promise<Record<string,string>|undefined>;
 const settingWrites=new Map<string,Promise<ModelPreference>>();
 /** The same settings-only RPC used by Codex TUI /model. Never starts a turn,
  * sends user input, changes permissions or interrupts an in-flight request. */
-export function applyCodexModelSettings(threadId:string,value:ModelPreference):Promise<ModelPreference> {
+export function applyCodexModelSettings(threadId:string,value:ModelPreference,tools?:ControlTools):Promise<ModelPreference> {
   const prior=settingWrites.get(threadId)||Promise.resolve();
   const work=prior.catch(()=>{}).then(()=>withCodexConnection(async request=>{
     const before=await request('thread/read',{threadId});
@@ -286,7 +287,7 @@ export function applyCodexModelSettings(threadId:string,value:ModelPreference):P
     if(value.provider&&before.thread.modelProvider&&value.provider!==before.thread.modelProvider)throw Error('切换模型服务需要新开会话；原会话已保留');
     await request('thread/settings/update',{threadId,model:value.model,effort:value.effort,...value.service_tier!==undefined?{serviceTier:value.service_tier}:{}});
     if(value.service_tier!==undefined){
-      const settings=await request('thread/resume',{threadId,excludeTurns:true});rememberCodexSettings(threadId,settings);
+      const settings=await request('thread/resume',codexResumeParams(threadId,await tools?.()));rememberCodexSettings(threadId,settings);
       if((settings.serviceTier||'default')!==value.service_tier)throw Error('Fast 档位尚未确认，请刷新后重试');
     }
     const actual=await request('thread/read',{threadId});
@@ -306,7 +307,7 @@ async function readGitInfo(cwd:string|null,force=false,projectPath?:string|null)
   }catch{/* Not every session directory is a Git repository. */}
   gitCache.set(key,{until:Date.now()+3000,data});if(gitCache.size>64)gitCache.delete(gitCache.keys().next().value!);return data;
 }
-export async function readConversationControls(threadId:string,sharedAccess:boolean,force=false,userId?:string,projectPath?:string|null) {
+export async function readConversationControls(threadId:string,sharedAccess:boolean,force=false,userId?:string,projectPath?:string|null,tools?:ControlTools) {
   const telemetryRequest=readConversationTelemetry(threadId).catch(()=>empty());
   const installedRequest=installedCodexVersion(force).catch(()=>null);
   let native:any=null,loaded=false,models:ModelChoice[]=[],warning:string|null=null,limits:Telemetry['limits']=[],engineVersion:string|null=null;
@@ -317,7 +318,7 @@ export async function readConversationControls(threadId:string,sharedAccess:bool
         const response=await request('thread/read',{threadId});
         loaded=!!response.thread&&response.thread.status?.type!=='notLoaded';
         if(!loaded)engineVersion=null;
-        if(loaded&&(!codexSettings(threadId)||force)){const settings=await request('thread/resume',{threadId,excludeTurns:true});rememberCodexSettings(threadId,settings);}
+        if(loaded&&(!codexSettings(threadId)||force)){const settings=await request('thread/resume',codexResumeParams(threadId,await tools?.()));rememberCodexSettings(threadId,settings);}
         return response.thread;
       });
       models = (!force ? await launchCatalogSnapshot() : undefined) ?? await readEngineModels(force);
@@ -367,7 +368,7 @@ export async function prepareCodexModelRecovery(threadId:string,preference:Model
   if(thread.status?.type==='idle' && thread.model===value.model && thread.reasoningEffort===value.effort &&
      (!value.provider||thread.modelProvider===value.provider)){
     if(value.service_tier===undefined)return;
-    const settings=await request('thread/resume',{threadId,excludeTurns:true});
+    const settings=await request('thread/resume',codexResumeParams(threadId,toolEnvironment));
     const current=settings.thread;
     if(current?.id!==threadId||current.status?.type==='notLoaded')throw Error('原生会话尚未恢复');
     if(current.status?.type==='active')return 'active';
@@ -382,7 +383,7 @@ export async function prepareCodexModelRecovery(threadId:string,preference:Model
   }
   await request('thread/settings/update',{threadId,model:value.model,effort:value.effort,...value.service_tier!==undefined?{serviceTier:value.service_tier}:{}});
     if(value.service_tier!==undefined){
-      const settings=await request('thread/resume',{threadId,excludeTurns:true});rememberCodexSettings(threadId,settings);
+      const settings=await request('thread/resume',codexResumeParams(threadId,toolEnvironment));rememberCodexSettings(threadId,settings);
       if((settings.serviceTier||'default')!==value.service_tier)throw Error('Fast 档位尚未确认，请刷新后重试');
     }
   const actual=(await request('thread/read',{threadId})).thread;

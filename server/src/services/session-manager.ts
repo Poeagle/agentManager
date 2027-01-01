@@ -556,6 +556,7 @@ export function newSessionConversation(
   },
 ):Promise<SessionReloadResult&{
   history_id?:string;
+  handoffFailure?:AgentAccountHandoffError['reason'];
   previous_conversation_deletion?:'pending'|'failed';
   account_handoff?:{native_id:string;environment_id:string};
 }> {
@@ -943,6 +944,7 @@ export function newSessionConversation(
         }else await discard(failed).catch(()=>{});
       }
       return {ok:false,error:error instanceof Error?error.message:'新开失败，原会话历史已保留',
+        ...(options?.automated && error instanceof AgentAccountHandoffError ? {handoffFailure:error.reason} : {}),
         ...(error instanceof AgentSubmissionError&&error.submission==='unknown'?{submission:'unknown' as const}:{})};
     } finally {
       compactionScope?.abort();

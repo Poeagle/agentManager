@@ -5,7 +5,7 @@ import {runInCodexEngine,engineForProvider,currentCodexEngine,type CodexEngine} 
 import {validateModelPreference,findFreshCodexModel,codexFreshModelUnavailable} from './controls.js';
 import type {ModelPreference} from '../types.js';
 import {type CodexRequest,CodexRpcError,withCodexConnection,recoverManagedCodexThread,persistIdleCodexThread,invalidateCodexPlatformSkills} from './stream.js';
-import {codexPlatformToolConfig} from './commands.js';
+import {codexPlatformToolConfig,codexResumeParams} from './commands.js';
 
 /** Native RPCs only: no PTY keystrokes and no synthetic model turn. */
 export async function compactCodexConversation(threadId:string) {
@@ -62,7 +62,7 @@ async function withFreshPlan<T>(threadId:string,cwd:string,preference:ModelPrefe
     const [chosen,settings]=await Promise.all([model().catch(error=>{
       if(background)standbyStage(threadId,'model');
       throw error;
-    }),recovered??request('thread/resume',{threadId,excludeTurns:true})]);
+    }),recovered??request('thread/resume',codexResumeParams(threadId,moving?undefined:toolEnvironment))]);
     const serviceTier=chosen?.service_tier??(chosen?.provider&&chosen.provider!==current.thread.modelProvider?'default':settings.serviceTier);
     const sandbox=({readOnly:'read-only',workspaceWrite:'workspace-write',dangerFullAccess:'danger-full-access'} as Record<string,string>)[settings.sandbox?.type];
     if(!['read-only','workspace-write','danger-full-access'].includes(sandbox)||!settings.approvalPolicy)throw Error('无法确认原会话权限，原会话已保留');

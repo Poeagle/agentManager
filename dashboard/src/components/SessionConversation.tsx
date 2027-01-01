@@ -7,7 +7,7 @@ import {useProgramMessages} from '../lib/scheduled-tasks';
 import {useConversationArchive} from '../lib/use-conversation-archive';
 import {ConversationBoundary} from './ConversationBoundary';
 import {useConversationSendGuard} from '../lib/use-conversation-send-guard';
-import type {QuotaHandoffProgress} from '../../../server/src/shared/quota-handoff-progress';
+import {quotaHandoffLabel,type QuotaHandoffProgress} from '../../../server/src/shared/quota-handoff-progress';
 import {useConversationNotificationVisibility} from '../lib/use-conversation-notification-visibility';
 import type {ConversationFocus} from '../lib/notifications';
 import {conversationRecordsByNextInput, useSessionFeedback, useSessionKnowledgeChanges} from '../lib/session-card-records';
@@ -23,10 +23,7 @@ import { conversationName, sessionAgent, agentNativeId, agentSupports } from "..
 import { isSessionEnded } from '../lib/session-signal-model';
 import { AgentIcon } from "./AgentIcon";
 import { ConversationBubble, ConversationQuoteEnabled, ConversationProgressSection, recordedConversationRows, type ReplySteps, timeColor } from "./ConversationTranscript";
-import {
-  quotaHandoffLabel,
-  type ConversationRetry,
-} from "./ConversationRetryStatus";
+import type {ConversationRetry} from "./ConversationRetryStatus";
 import { ConversationPromptEnhancer } from "./ConversationPromptEnhancer";
 import {NoticeBell} from './NoticeSettings';
 import { SessionScheduledTasks } from './SessionScheduledTasks';

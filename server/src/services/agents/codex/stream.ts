@@ -24,7 +24,7 @@ import {codexConversationActivity} from './activity.js';
 import {nativeUsageFrame} from '../../conversation-usage.js';
 import {codexMessagePhase} from './text.js';
 import {CODEX_REASONING_LIMIT,CODEX_REASONING_PARTS,codexReasoningParts,codexReasoningText} from './reasoning.js';
-import {codexPlatformToolConfig} from './commands.js';
+import {codexPlatformToolConfig,codexResumeParams} from './commands.js';
 import {getDb} from '../../../db/index.js';
 import {platformRecordGuidance, platformChannelRole, sessionContextParts} from '../../../shared/conversation-context.js';
 import {setLiveCodexRuntime,clearLiveCodexRuntime,rememberLiveCodexInput,liveCodexInput,rememberCodexQuestionReply,syncQueuedCodexQuestionReplies} from './runtime-signals.js';
@@ -237,7 +237,7 @@ export function invalidateCodexPlatformSkills(threadId: string) {
 }
 
 /** Refresh a reopened tab before its terminal attaches, including TUI input. */
-export async function configureStreamingPlatformSkills(threadId: string, instructions: string, resume = true) {
+export async function configureStreamingPlatformSkills(threadId: string, instructions: string, resume = true, tools?:Record<string,string>) {
   const key = platformSkillContextKey(threadId);
   const hash = contextHash(instructions);
   if (storedContextHash(key) === hash) {
@@ -245,7 +245,7 @@ export async function configureStreamingPlatformSkills(threadId: string, instruc
     return;
   }
   await withCodexConnection(async request => {
-    if (resume) await request('thread/resume', { threadId, excludeTurns: true });
+    if (resume) await request('thread/resume',codexResumeParams(threadId,tools));
     await injectCodexPlatformSkills(request, threadId, instructions);
   });
 }
@@ -500,7 +500,7 @@ export function submitStreamingCodexInput(threadId:string,text:string,clientId?:
 /** Observe one bound Codex thread and optionally recover its managed runtime. */
 export function observeCodexConversation(threadId:string,emit:(frame:ConversationStreamFrame)=>void,onFailure?:(turnId:string,error:unknown,willRetry:boolean)=>void,options:{
   incremental?:boolean;
-  recoverManagedThread?: ManagedThreadRecovery;
+  recoverManagedThread?: (unloaded:boolean) => ReturnType<ManagedThreadRecovery>;
 }={}) {
   const engine=currentCodexEngine();
   let provider=engine.provider;
@@ -691,14 +691,14 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
       if(closed) return;
       const thread=current.thread;
       const unloaded=thread?.status?.type==='notLoaded';
-      const recovery=unloaded&&thread.id===threadId?options.recoverManagedThread?.():null;
+      const recovery=thread?.id===threadId?options.recoverManagedThread?.(unloaded):null;
       // A terminal thread may be owned by a different daemon. Only a managed
       // binding with an active conversation subscriber can be loaded here.
       if(unloaded&&!recovery){unavailable(false,true);retry=setTimeout(()=>void attach(),2000);return;}
       if (recovery && !matchesManagedThread(threadId, thread)) { unavailable(); return; }
-      const settings = recovery
+      const settings = unloaded && recovery
         ? await recoverManagedCodexThread(request, threadId, thread, recovery.toolEnvironment)
-        : await request('thread/resume', {threadId,excludeTurns:true});
+        : await request('thread/resume',codexResumeParams(threadId,recovery?.toolEnvironment));
       if(closed) return;
       rememberCodexSettings(threadId,settings);
       provider??=settings.thread?.modelProvider??thread?.modelProvider;

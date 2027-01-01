@@ -55,7 +55,7 @@ def parse_args():
     project.add_argument("project_id")
     for command in ("read-scheduled-task", "scheduled-task-runs"):
         tasks = commands.add_parser(command, description=(
-            'Use --view summary --limit 5 -- "$task_id" for status. Continue with --before="$cursor". '
+            'Use --view summary --limit 5 -- "$task_id" for status. For failed execution check error for account handoff issues. Continue with --before="$cursor". '
             'For detail use --run-id="$run_id" -- "$task_id" without list options. '
             'IDs may start with a hyphen. Use result.run.id from run or runs[].id from the list.'
             if command == "scheduled-task-runs" else 'Pass -- "$task_id" for IDs that may start with a hyphen.'))

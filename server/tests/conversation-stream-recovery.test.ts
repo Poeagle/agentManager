@@ -18,7 +18,7 @@ let initializes:number,failFirst:boolean,stallFirst:boolean,oversized:boolean,pa
 let holdItems:boolean,releaseItems:(()=>void)|undefined,pageItems:any[],nativeActive:boolean;
 let holdQueue:boolean,releaseQueue:(()=>void)|undefined;
 let queueItems:any[];
-let loaded:boolean;
+let loaded:boolean,evictBeforeResume:boolean;
 let restoredId:string,threadProvider:string|undefined;
 const native='019ff001-3030-7303-8303-303030303030';
 beforeEach(async()=>{
@@ -27,7 +27,7 @@ beforeEach(async()=>{
  holdItems=false;releaseItems=undefined;pageItems=[{type:'agentMessage',id:'recent',phase:'commentary',text:'recent progress',completedAtMs:Date.now()}];nativeActive=true;
  holdQueue=false;releaseQueue=undefined;
  queueItems=[];
- loaded=true;restoredId=native;threadProvider=undefined;
+ loaded=true;evictBeforeResume=false;restoredId=native;threadProvider=undefined;
  server=createServer();wss=new WebSocketServer({server});
  wss.on('connection',socket=>{peer=socket;socket.on('message',bytes=>{
   const {id,method,params}=JSON.parse(bytes.toString());if(!id||!method)return;requests.push({method,params});
@@ -37,6 +37,8 @@ beforeEach(async()=>{
    if(method==='thread/resume')loaded=true;
    result={thread:{id:method==='thread/resume'?restoredId:native,modelProvider:threadProvider,model:'existing-model',reasoningEffort:'high',serviceTier:'fast',status:{type:loaded?(nativeActive?'active':'idle'):'notLoaded'}}};
   }
+  // The daemon can reclaim a thread between read and resume.
+  if(method==='thread/read'&&evictBeforeResume){loaded=false;evictBeforeResume=false;}
   if(method==='thread/queue/list'){const offset=Number(params.cursor||0),limit=params.limit??100;result={data:queueItems.slice(offset,offset+limit),nextCursor:offset+limit<queueItems.length?String(offset+limit):null};if(holdQueue){releaseQueue=()=>socket.send(JSON.stringify({id,result}));return;}}
   if(method==='thread/turns/list')result={data:[{id:'turn',status:nativeActive?'inProgress':'completed',itemsView:paginated?'summary':params.itemsView,items:oversized&&params.itemsView!=='notLoaded'?[{id:'large-tool',type:'commandExecution',aggregatedOutput:'x'.repeat(2*1024*1024+4096)}]:[]}]};
   if(method==='thread/items/list'){result={data:pageItems.map(item=>item.item ? item : {item}),nextCursor:'older-items'};if(holdItems){releaseItems=()=>socket.send(JSON.stringify({id,result}));return;}}
@@ -55,6 +57,28 @@ function observe(id='platform'){
 }
 const send=(method:string,params:any)=>{if(method==='turn/completed')nativeActive=false;if(method==='turn/started')nativeActive=true;peer.send(JSON.stringify({method,params:{threadId:native,turnId:'turn',...params}}));};
 describe('native stream recovery and incremental transport',()=>{
+ it.each(['state','incremental'] as const)('keeps superAgent tools if a loaded thread is reclaimed during %s attach',async streamFormat=>{
+  const database=createTestDatabase();
+  try{
+   const user=createUser({username:'coordinator',password:'fixture-not-a-credential',role:'admin'});
+   const session={id:'chat',project_id:null,mode:'session',status:'running',cli_type:'codex',codex_session_id:native,created_by_user_id:user.id,agent_session_host:'managed' as const};
+   getDb().prepare("INSERT INTO sessions(id,task,mode,status,cli_type,codex_session_id,created_by_user_id,agent_session_host) VALUES('chat','','session','running','codex',?,?,'managed')").run(native,user.id);
+   getDb().prepare("INSERT INTO platform_ai_conversations(id,user_id,external_chat_id,external_user_id,session_id) VALUES('chat',?,'manager:chat',?,'chat')").run(user.id,user.id);
+   nativeActive=false;evictBeforeResume=true;
+   const context=agentContext(session,{projectPath:dir});
+   stops.push(getAgent('codex').stream.observe({...context,streamFormat},frame=>frames.push(frame)));
+   await vi.waitFor(()=>expect(requests.some(r=>r.method==='thread/resume')).toBe(true));
+   const config=requests.find(r=>r.method==='thread/resume')!.params.config;
+   const tools=config?.shell_environment_policy?.set;
+   expect(tools?.AGENT_MANAGER_COLLABORATION_SESSION?.startsWith('ad1.chat.')).toBe(true);
+   expect(!!tools?.AGENT_MANAGER_COLLABORATION_URL).toBe(true);
+   expect(config?.['mcp_servers.agent_manager']?.http_headers?.Authorization==='Bearer '+tools.AGENT_MANAGER_COLLABORATION_SESSION).toBe(true);
+   expect(requests.some(r=>['thread/start','turn/start','thread/queue/add'].includes(r.method))).toBe(false);
+  }finally{
+   for(const stop of stops.splice(0))stop();
+   database.cleanup();
+  }
+ });
  it('loads the original managed thread when a viewer joins its background subscription',async()=>{
   const database=createTestDatabase();
   try{

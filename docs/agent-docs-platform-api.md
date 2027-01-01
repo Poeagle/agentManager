@@ -1,5 +1,7 @@
 # `agent-docs` 全平台能力设计
 
+7.96.0 起，定时任务运行摘要与详情可通过 `error` 说明已排队后执行失败的换号原因。仅展示与任务所有者、agent、原生会话和失败轮次匹配的固定提示。
+
 7.95.0 起，`codex_account.reset_credits` 在订阅额度快照缺少余额且未标明有积分或不限量时返回 `usageCredits.balance = "0"`。详见[消费积分与重置卡](../server/src/data/agent-skills/agent-docs/references/credits.md)。
 
 7.94.0 起，`upstream.detect` 接受每个 Key 独立的 `protocol`（`responses`、`chat_completions`、`anthropic_messages`、`gemini`），省略时自动识别。指定协议验证失败返回 400，不改用其他协议。

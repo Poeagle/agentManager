@@ -47,6 +47,15 @@ function managedRecoveryBinding(session: AgentSession, threadId: string): AgentS
     return current;
 }
 
+// Check the live binding just before a settings RPC can reload the thread.
+async function controlTools(context:AgentContext) {
+    if(context.session.agent_session_host!=='managed')return;
+    const {agentDocsAllowed,agentDocsEnvironment}=await import('../../agent-docs.js');
+    const current=managedRecoveryBinding(context.session,requireNative(context));
+    if(!current)throw Error('会话绑定已变化，请刷新');
+    return agentDocsAllowed(current)?agentDocsEnvironment(current):undefined;
+}
+
 async function warmFresh(context: AgentContext,reason:'active'|'input'|'settings'|'switch'|'automatic'|'compaction',requested?:import('../types.js').ModelPreference | null){
     const {actorUserId,projectPath,session,nativeId}=context;
     if(!nativeId||!projectPath||!actorUserId||session.created_by_user_id!==actorUserId||
@@ -111,13 +120,13 @@ export const codexAdapter: AgentAdapter = {
     controls: {
         assertProviderUse: (provider, user) => assertEnvironmentUse('codex','provider:'+provider,user),
         confirmed: (_context,value,data) => data.loaded&&data.model===value.model&&data.effort===value.effort&&(!value.provider||value.provider===data.provider)&&(value.service_tier===undefined||value.service_tier===(data.service_tier||'default')),
-        read: async (context) => inCodexThread(requireNative(context),async()=>(await import('./controls.js')).readConversationControls(requireNative(context), !!context.sharedAccess, context.force, context.actorUserId||context.session.created_by_user_id||undefined,context.projectPath)),
+        read: async (context) => inCodexThread(requireNative(context),async()=>(await import('./controls.js')).readConversationControls(requireNative(context), !!context.sharedAccess, context.force, context.actorUserId||context.session.created_by_user_id||undefined,context.projectPath,()=>controlTools(context))),
         validate: async (context, value, options) => inCodexThread(requireNative(context),async()=>{
             const controls=await import('./controls.js');
             return controls.validateModelPreference(value,{currentEngineOnly:true,forFresh:options?.forFresh});
         }),
         apply: async (context, value) => {
-            const result=await inCodexThread(requireNative(context),async()=>(await import('./controls.js')).applyCodexModelSettings(requireNative(context), value));
+            const result=await inCodexThread(requireNative(context),async()=>(await import('./controls.js')).applyCodexModelSettings(requireNative(context), value,()=>controlTools(context)));
             void warmFresh(context,'settings',value).catch(()=>{});
             return result;
         },
@@ -215,10 +224,11 @@ export const codexAdapter: AgentAdapter = {
             const {session}=context;
             const threadId=requireNative(context);
             void inCodexThread(threadId,async()=>{
-                const [module,{agentDocsLaunch}]=await Promise.all([import('./stream.js'),import('../../agent-docs.js')]);
-                const recoverManagedThread=()=>{
-                    const current = context.hasConversationSubscriber?.() ? managedRecoveryBinding(session, threadId) : null;
-                    return current ? {toolEnvironment:agentDocsLaunch(current)?.environment} : null;
+                const [module,{agentDocsAllowed,agentDocsEnvironment}]=await Promise.all([import('./stream.js'),import('../../agent-docs.js')]);
+                const recoverManagedThread=(unloaded:boolean)=>{
+                    if(unloaded&&!context.hasConversationSubscriber?.())return null;
+                    const current = managedRecoveryBinding(session, threadId);
+                    return current ? {toolEnvironment:agentDocsAllowed(current)?agentDocsEnvironment(current):undefined} : null;
                 };
                 if(!stopped)stop=module.observeCodexConversation(threadId,emit,onFailure,{incremental:true,recoverManagedThread});
             }).catch(()=>{if(!stopped)emit({type:'unavailable',reason:'对应模型服务的实时引擎暂不可用',reconnect:true,retrying:false});});
@@ -361,7 +371,7 @@ async function prepareCodexLaunch(context:AgentContext,task:string,resume?:boole
         try {
             await inCodexThread(nativeId,async()=>{
                 const state=await controls.prepareCodexModelRecovery(nativeId,preference,context.platformToolEnvironment);
-                if (state!=='active' && context.platformSkillInstructions) await stream.configureStreamingPlatformSkills(nativeId,context.platformSkillInstructions);
+                if (state!=='active' && context.platformSkillInstructions) await stream.configureStreamingPlatformSkills(nativeId,context.platformSkillInstructions,true,context.platformToolEnvironment);
             });
         } catch (error) {
             if (!(error instanceof Error && /already has an active writer/i.test(error.message))) throw error;
