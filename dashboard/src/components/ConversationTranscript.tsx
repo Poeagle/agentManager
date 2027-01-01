@@ -188,7 +188,7 @@ function ActiveQuote({children}: {children: ReactNode}) {
   return useConversationPreviewActive() && enabled ? children : null;
 }
 
-function UserMessageCard({sentAt, qqQuote, renderQuote, ...content}: ComponentProps<typeof ConversationMessageAttachments> & {sentAt?:string|null;qqQuote?:string|null;renderQuote:(close:()=>void)=>ReactNode}) {
+function UserMessageCard({sentAt, qqQuote, ...content}: ComponentProps<typeof ConversationMessageAttachments> & {sentAt?:string|null;qqQuote?:string|null}) {
   const active = useConversationPreviewActive();
   const [open,setOpen] = useState(false);
   if(!active && open)setOpen(false);
@@ -201,10 +201,7 @@ function UserMessageCard({sentAt, qqQuote, renderQuote, ...content}: ComponentPr
         aria-haspopup="dialog" aria-expanded={open} onClick={()=>setOpen(true)}><ChevronRight size={14} aria-hidden="true"/></button>
     </div>
     {open && <Dialog title="消息详情" size="lg" className="conversation-message-dialog" onClose={()=>setOpen(false)}
-      actions={<>
-        {sentAt && Number.isFinite(Date.parse(sentAt)) && <time dateTime={sentAt}>{formatConversationTimestamp(sentAt)}</time>}
-        {renderQuote(()=>setOpen(false))}
-      </>}>
+      actions={sentAt && Number.isFinite(Date.parse(sentAt)) && <time dateTime={sentAt}>{formatConversationTimestamp(sentAt)}</time>}>
       <div className="conversation-batch-details"><section className="conversation-text">
         {qqQuote && <div className="session-chat-quote session-chat-user-text" role="group" aria-label="QQ 引用">
           <div><strong>QQ 引用</strong>{'\n'}{qqQuote}</div>
@@ -620,7 +617,7 @@ export const ConversationBubble = memo(function ConversationBubble({
       </div>}
       {displayBatch?.length ? <ConversationBatchCard renderQuote={renderQuote} sentAt={message.timestamp} parts={displayBatch} projectId={projectId}
         projectPath={projectPath} onOpenFile={onOpenFile} agentName={agentName} onQuoteJump={onQuoteJump}/> :
-        <UserMessageCard renderQuote={renderQuote} sentAt={observedAt} qqQuote={message.channel_record?.channel_time_ms != null ? channelQuote?.text : undefined}
+        <UserMessageCard sentAt={observedAt} qqQuote={message.channel_record?.channel_time_ms != null ? channelQuote?.text : undefined}
             text={parsed.attachments.length && !parsed.attachments.some(item=>item.offset!==undefined) ? parsed.text.trimEnd() : parsed.text}
             items={parsed.attachments} projectId={projectId} projectPath={projectPath} onOpenFile={onOpenFile}/>}
     </div>

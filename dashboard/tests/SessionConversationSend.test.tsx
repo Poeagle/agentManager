@@ -725,8 +725,10 @@ describe('conversation send transaction', () => {
     expect(screen.getByRole('button',{name:'View context token details'})).toHaveTextContent('20%');
   });
 
-  it.each(['claude','codex'] as const)('quotes an existing %s reply, restores the draft, and links to its source',async agent=>{
-    const target:Session=agent==='claude'?{...session,cli_type:agent,codex_session_id:null,claude_session_id:'native'}:session;
+  it.each(['claude','codex','opencode','deepseek','pi','freehand'] as const)('omits quote in user details but quotes a %s reply, restores the draft, and links to its source',async cli_type=>{
+    const agent=sessionAgent({cli_type});
+    const target:Session={...session,cli_type,native_session_id:'native',agent:{...agent,id:cli_type,
+      capabilities:{...agent.capabilities,history:true,input:true,stream:true}}};
     const timestamp='2026-11-23T04:02:00Z';
     const original={id:'review-answer',role:'assistant',phase:'final',text:'先检查窄屏布局。',timestamp} as const;
     const own={id:'review-request',role:'user',text:'请检查界面。',timestamp} as const;
@@ -741,10 +743,11 @@ describe('conversation send transaction', () => {
     expect(within(ownNode).queryByRole('button',{name:'引用这条消息'})).toBeNull();
     expect(within(ownNode).getByRole('status',{name:'已发送'}).querySelector('svg')).toBeNull();
     fireEvent.click(within(ownNode).getByRole('button',{name:'查看消息全文'}));
-    fireEvent.click(within(screen.getByRole('dialog',{name:'消息详情'})).getByRole('button',{name:'引用这条消息'}));
-    expect(screen.queryByRole('dialog',{name:'消息详情'})).toBeNull();
-    expect(await screen.findByRole('group',{name:'待发送引用'})).toHaveTextContent(own.text);
-    fireEvent.click(screen.getByRole('button',{name:'移除引用'}));
+    const details=screen.getByRole('dialog',{name:'消息详情'});
+    expect(details).toHaveTextContent(own.text);
+    expect(details.querySelector('time')).toHaveAttribute('datetime',timestamp);
+    expect(within(details).queryByRole('button',{name:'引用这条消息'})).toBeNull();
+    fireEvent.click(within(details).getByRole('button',{name:'关闭消息详情'}));
     expect(screen.queryByRole('group',{name:'待发送引用'})).not.toBeInTheDocument();
     fireEvent.click(within(originalNode).getByRole('button',{name:'引用这条消息'}));
     expect(screen.getByRole('group',{name:'待发送引用'})).toHaveTextContent(original.text);
@@ -785,13 +788,13 @@ describe('conversation send transaction', () => {
   it('keeps the original quote on rejection and preserves each batch part when staged or recalled',async()=>{
     const source={id:'source',role:'user',text:'请核对文件。',timestamp:'2026-11-23T04:02:00Z'} as const;
     const existing=await api.agent.conversation(session.id);
-    vi.mocked(api.agent.conversation).mockResolvedValue({...existing,messages:[source]});
+    vi.mocked(api.agent.conversation).mockResolvedValue({...existing,messages:[{...source,batch:[{text:source.text,attachments:[]}]}]});
     const receipt=deferred<SendResult>();
     const submit=vi.spyOn(api.agent,'sendInput')
       .mockReturnValueOnce(receipt.promise)
       .mockResolvedValue({status:'submitted'} as SendResult);
     await mount();
-    fireEvent.click(await screen.findByRole('button',{name:'查看消息全文'}));
+    fireEvent.click(await screen.findByRole('button',{name:/批量消息.*请核对文件/}));
     fireEvent.click(await screen.findByRole('button',{name:'引用这条消息'}));
     await screen.findByRole('group',{name:'待发送引用'});
     input('调整这个检查。');
@@ -799,9 +802,9 @@ describe('conversation send transaction', () => {
     await waitFor(()=>expect(submit).toHaveBeenCalledOnce());
     expect(screen.queryByRole('button',{name:'引用这条消息'})).toBeNull();
     await act(async()=>receipt.reject(new ApiError('请重新提交',409,'rejected')));
-    fireEvent.click(await screen.findByRole('button',{name:'查看消息全文'}));
+    fireEvent.click(await screen.findByRole('button',{name:/批量消息.*请核对文件/}));
     expect(await screen.findByRole('button',{name:'引用这条消息'})).toBeVisible();
-    fireEvent.click(within(screen.getByRole('dialog',{name:'消息详情'})).getByRole('button',{name:/关闭/}));
+    fireEvent.click(within(screen.getByRole('dialog',{name:'批量消息 · 1 条'})).getByRole('button',{name:/关闭/}));
     expect(await screen.findByRole('alert')).toHaveTextContent('请重新提交');
     expect(screen.getByRole('group',{name:'待发送引用'})).toHaveTextContent(source.text);
     expect(screen.getByRole('textbox',{name:'发送给当前 Agent 的消息'})).toHaveTextContent('调整这个检查。');
