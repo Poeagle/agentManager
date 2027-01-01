@@ -1,12 +1,11 @@
 import {recordApiReceipt,type ReceiptCost} from '../gateway-receipts.js';
 import { countRequest } from './context-breakdown.js';
 import { providerStream, type ProviderEvents } from './stream.js';
-import { bindModelGateway, sdkSettings, internalRequest, recordModelUsage, modelBodyLimit, modelPayloadError } from '../model-gateway.js';
+import { bindModelGateway, keyDigest, upstreamSessionHeaders, sdkSettings, internalRequest, recordModelUsage, modelBodyLimit, modelPayloadError } from '../model-gateway.js';
 import { reasoningEfforts, ModelSetupError, retryAfter, useChatCompletions, type ModelSource } from '../model-source.js';
 import type {TurnUsage} from './usage.js';
 import {estimateProviderApiCost} from '../provider-pricing.js';
 import {monitorModelUsage} from '../model-usage.js';
-import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { AgentContext } from '../types.js';
@@ -93,9 +92,9 @@ export async function openGateway(
 ) {
   const binding = provider(source, context).id;
   const chat = useChatCompletions(source.route(binding), model);
-  const sessionKey = context.nativeId ? createHash('sha256').update(JSON.stringify([
+  const sessionKey = context.nativeId ? keyDigest(JSON.stringify([
     context.session.created_by_user_id,binding,context.session.agent_id,context.session.id,context.nativeId,model,
-  ])).digest('hex') : undefined;
+  ])) : undefined;
   const owner = context.session.created_by_user_id!;
   const account = source.account(owner, binding);
   const accountId = account.kind === 'API' ? source.gatewayAliases().get(account.id) ?? account.id : account.id;
@@ -138,12 +137,15 @@ export async function openGateway(
         url.pathname.replace(/\/+$/, '').replace(/\/(responses|chat\/completions|models)$/i, '') + suffix;
       let changed = false;
       const efforts = selected.reasoning_efforts?.[model] ?? reasoningEfforts(model, chat);
-      // Reuse the SDK's opaque cache key for gateways that route on session
-      // headers. No cross-turn state in the proxy, and no client header passthrough.
+      // A reconnect can rotate or omit the SDK key. Bind both routing signals
+      // to the same native session only for direct APIs known to accept it.
+      const scoped = !chat && !route.send && !route.delegated && account.kind === 'API' &&
+        url.href === 'https://xindu.xyz/v1/responses' ? sessionKey : undefined;
       const cacheKey = payload.prompt_cache_key;
-      const affinity = !chat && typeof cacheKey === 'string' &&
-        /^[A-Za-z0-9_-]{16,64}$/.test(cacheKey) ? cacheKey : sessionKey;
-      if (route.promptCacheKey && !cacheKey && affinity) {
+      const sdkKey = !chat && typeof cacheKey === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(cacheKey)
+        ? cacheKey : undefined;
+      const affinity = scoped ?? sdkKey ?? sessionKey;
+      if (scoped || (route.promptCacheKey && !cacheKey && affinity)) {
         payload.prompt_cache_key = affinity;
         changed = true;
       }
@@ -209,7 +211,7 @@ export async function openGateway(
           'content-type': 'application/json',
           accept: payload.stream ? 'text/event-stream' : 'application/json',
           'accept-encoding': 'identity',
-          ...(affinity ? { 'session-id': affinity, session_id: affinity } : {}),
+          ...(scoped ? upstreamSessionHeaders(scoped) : affinity ? { 'session-id': affinity, session_id: affinity } : {}),
         },
         redirect: 'error',
         body,

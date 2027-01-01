@@ -732,6 +732,50 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       provider: { octo: { models: { model1: { attachment: true, modalities: { input: ['text','image'] } } } } },
     });
   });
+  it('stabilizes xindu Responses routing across missing and rotating SDK keys and reconnects', async () => {
+    const model = 'claude-haiku-5-5';
+    const saved = await app.inject({
+      url: '/api/agent-management/upstreams', method: 'PUT', headers: write,
+      payload: { action: 'save_key', name: 'Shared', baseUrl: 'https://xindu.xyz/v1', apiKey: randomUUID(),
+        initialize: [agent], fields: { protocol: 'responses', models: [model, 'gpt-6.3-astra'] } },
+    });
+    expect(saved.statusCode).toBe(200);
+    const source = managedProviders(agent, modelAccounts).source;
+    const session = agentContext({ id: 'tab', agent_id: agent, created_by_user_id: user,
+      agent_environment_id: 'provider:' + saved.json().keyId });
+    const send = globalThis.fetch;
+    const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}));
+    async function request(nativeId: string, key?: string, selected = model) {
+      const gateway = await openGateway(source, { ...session, nativeId }, selected);
+      try {
+        const result = await send(gateway.url + '/responses', {
+          method: 'POST', headers: { ...gateway.headers, authorization: 'Bearer ' + gateway.token, 'session-id': 'untrusted' },
+          body: JSON.stringify({ model: selected, prompt_cache_key: key, tools: [{ type: 'function', name: 'read' }] }),
+        });
+        await result.text();
+        expect(result.status).toBe(200);
+        const [url, init] = upstream.mock.lastCall!;
+        expect(String(url)).toBe('https://xindu.xyz/v1/responses');
+        const cache = JSON.parse(String(init?.body)).prompt_cache_key;
+        expect(cache).toMatch(/^[a-f0-9]{64}$/);
+        for (const name of ['session-id', 'session_id', 'conversation_id'])
+          expect(new Headers(init?.headers).get(name)).toBe(cache);
+        return cache;
+      } finally {
+        await gateway.close();
+      }
+    }
+    try {
+      const key = randomUUID();
+      const cache = await request('thread');
+      expect(await request('thread', key)).toBe(cache);
+      expect(await request('thread', randomUUID())).toBe(cache);
+      expect(await request('other', key)).not.toBe(cache);
+      expect(await request('thread', key, 'gpt-6.3-astra')).not.toBe(cache);
+    } finally {
+      upstream.mockRestore();
+    }
+  });
   it('reuses the native Responses cache identity without forwarding arbitrary client headers', async () => {
     const model = 'gpt-6.3-astra';
     const c = agentContext({ agent_id: agent, created_by_user_id: user, agent_environment_id: binding });
