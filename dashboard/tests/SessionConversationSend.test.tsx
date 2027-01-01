@@ -501,6 +501,25 @@ describe('conversation send transaction', () => {
     expect(screen.getAllByText(latest.text)).toHaveLength(1);
   });
 
+  it('dismisses a missing message warning until the notification is opened again', async () => {
+    const notice = notificationFocus({kind:'result', native_id:'native', source_id:'result:gone', message_id:'gone', body:'任务完成'});
+    const client = new QueryClient();
+    const visible = vi.fn();
+    const pane = (requestId:number) => <QueryClientProvider client={client}>
+      <SessionConversation session={session} active onRaw={()=>{}} focusTarget={{...notice,requestId}} onFocusTargetVisible={visible}/>
+    </QueryClientProvider>;
+    const view = render(pane(1));
+    const warning = await screen.findByText(/通知对应的消息/);
+    fireEvent.click(screen.getByRole('button',{name:'关闭提示'}));
+    expect(warning).not.toBeInTheDocument();
+    act(()=>Socket.latest.emit({type:'snapshot',connected:true,busy:false,stage:'idle',messages:[],interactions:[]}));
+    await screen.findByText('Event stream connected');
+    expect(screen.queryByText(/通知对应的消息/)).toBeNull();
+    view.rerender(pane(2));
+    expect(await screen.findByText(/通知对应的消息/)).toBeVisible();
+    expect(visible).not.toHaveBeenCalled();
+  });
+
   it('shows the notification error text if the original message is unavailable and clears it on a new conversation', async () => {
     const notice = notificationFocus({kind:'error', native_id:'native', source_id:'missing-turn', message_id:'missing', body:'服务暂时不可用'});
     const client = new QueryClient();

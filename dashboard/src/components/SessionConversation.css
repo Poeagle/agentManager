@@ -428,10 +428,10 @@
 .session-pane-switch button:hover:not(:disabled) {color:var(--accent);}
 .session-pane-switch button:focus-visible {outline:2px solid var(--accent);outline-offset:-1px;}
 .session-pane-content {position:relative;min-height:0;flex:1;}
-.session-pane-warning {padding:5px 10px;background:var(--bg-secondary);color:var(--text-secondary);font-size:var(--text-ui-12);border-bottom:1px solid var(--border);}
-.session-notification-error {display:flex;align-items:flex-start;gap:8px;color:var(--error);}
-.session-notification-error span {flex:1;max-height:25vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;}
-.session-notification-error button {display:grid;place-items:center;width:24px;height:24px;flex:none;}
+.session-pane-warning {display:flex;align-items:flex-start;gap:8px;padding:5px 10px;background:var(--bg-secondary);color:var(--text-secondary);font-size:var(--text-ui-12);border-bottom:1px solid var(--border);}
+.session-notification-error {color:var(--error);}
+.session-pane-warning span {flex:1;max-height:25vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;}
+.session-pane-warning button {display:grid;place-items:center;width:24px;height:24px;flex:none;}
 @media(hover:none) {.session-chat-message-meta {opacity:1;}}
 @media(prefers-reduced-motion:reduce) {.session-chat-caret,.session-chat-dots {animation:none;}}
 @media(max-width:639px) {.session-chat-message.user {max-width:92%;}.session-pane-toolbar>span {max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}}

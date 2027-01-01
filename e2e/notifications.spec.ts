@@ -92,7 +92,8 @@ test('keeps right-side reminders actionable across closed projects without a bel
       await expect(item).toContainText(result);
       await expect(item.locator('.phone-avatar b')).toHaveText('1');
       await mobile.screenshot({path:testInfo.outputPath('badge.png')});
-      expect((await notices()).unread).toBe(1);
+      const unreadResult=await notices();
+      expect(unreadResult.unread).toBe(1);
       await mobile.getByRole('list',{name:project.name+'的 agent'}).getByRole('button').last().tap();
       const alerts=mobile.getByRole('button',{name:/消息通知，1 个 agent 未读/});
       await alerts.tap();
@@ -110,6 +111,19 @@ test('keeps right-side reminders actionable across closed projects without a bel
       await expect(badge).toBeVisible();
       await expect(item.locator('b')).toHaveCount(0);
       await expect(badge).toHaveText('Agent');
+      // A cached notification can outlive the referenced history message.
+      unreadResult.notifications[0].message_id='missing-result';
+      await mobile.route('**/api/notifications',route=>route.fulfill({json:unreadResult}));
+      await mobile.reload();
+      await projectRow.tap();
+      await mobile.getByRole('button',{name:'定位未读消息 · 兼容性修复'}).tap();
+      const warning=mobile.getByText(/通知对应的消息/);
+      await expect(warning).toBeInViewport();
+      const close=mobile.getByRole('button',{name:'关闭提示',exact:true});
+      await expect(close).toBeInViewport();
+      await close.tap();
+      await expect(warning).toHaveCount(0);
+      expect(inputs).toHaveLength(0);
     } finally { await phone.close(); await page.bringToFront(); }
     // Keep the old toast on screen until the click, as on a delayed connection.
     for(const socket of wss.clients)socket.send(JSON.stringify({id:91,method:'item/commandExecution/requestApproval',

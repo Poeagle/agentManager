@@ -2497,6 +2497,7 @@ export function SessionConversation({
   },[session.id,focusTarget,focusNativeId]);
   const [missingFocus,setMissingFocus]=useState<ConversationFocus|null>(null);
   const missingTarget = canRead && missingFocus === messageFocus && missingFocus?.nativeId === focusNativeId ? missingFocus : null;
+  const closeWarningLabel = missingTarget?.errorBody ? '关闭报错通知' : '关闭提示';
   const focusVisible=useRef(onFocusTargetVisible);focusVisible.current=onFocusTargetVisible;
   const loadHistory=useRef(loadOlder);
   loadHistory.current=loadOlder;
@@ -3117,15 +3118,16 @@ export function SessionConversation({
         event.preventDefault();event.stopPropagation();if(!event.repeat)submitWithShortcut();
       }}><div ref={chatLayout} className="session-chat-layout">
       <section ref={readingRoot} className="session-chat" aria-label="会话对话" data-session-id={session.id} data-presentation={presentation}>
-        {missingTarget && (missingTarget.errorBody ? (
-          <div className="session-pane-warning session-notification-error" role="alert" data-chat-message-id={missingTarget.messageId}>
-            <span>{missingTarget.errorBody}</span>
-            <button type="button" aria-label="关闭报错通知" title="关闭报错通知" onClick={()=>{
+        {missingTarget && (
+          <div className={missingTarget.errorBody ? 'session-pane-warning session-notification-error' : 'session-pane-warning'}
+            role={missingTarget.errorBody ? 'alert' : 'status'} data-chat-message-id={missingTarget.errorBody ? missingTarget.messageId : undefined}>
+            <span>{missingTarget.errorBody || (focusedQuote ? '引用的原消息不在当前可读历史中。' : '通知对应的消息不在当前可读历史中，可继续加载更早的对话核对。')}</span>
+            <button type="button" aria-label={closeWarningLabel} title={closeWarningLabel} onClick={()=>{
               focusProgress.current.done = true;
               setMissingFocus(null);
             }}><X size={14}/></button>
           </div>
-        ) : <p className="session-pane-warning" role="status">{focusedQuote?'引用的原消息不在当前可读历史中。':'通知对应的消息不在当前可读历史中，可继续加载更早的对话核对。'}</p>)}
+        )}
         {(!notificationView||composerOptionsOpen)&&<ConversationPromptEnhancer
           sessionId={session.id}
           active={active}
