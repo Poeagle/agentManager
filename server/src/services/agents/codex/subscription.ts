@@ -13,7 +13,8 @@ import {
   subscriptionClient,
   subscriptionPreferences,
   routingHint,
-  scopedTurnMetadata,
+  upstreamFingerprint,
+  upstreamClientMetadata,
   subscriptionInput,
   turnStateHeader,
   turnStateScope,
@@ -254,6 +255,7 @@ export async function sendSubscription(
         : undefined;
   const include = payload.include ?? ['reasoning.encrypted_content'];
   const needsReplay = payload.reasoning && Array.isArray(include) && !include.includes('reasoning.encrypted_content');
+  const fingerprint = upstreamFingerprint(account, email, key, options?.clientPreferences?.turn);
   const request = {
     model: payload.model,
     instructions: instructions ?? payload.instructions ?? '',
@@ -267,6 +269,7 @@ export async function sendSubscription(
     text: payload.text,
     include: needsReplay ? [...include, 'reasoning.encrypted_content'] : include,
     prompt_cache_key: key,
+    client_metadata: upstreamClientMetadata(fingerprint),
   };
   const { timing } = options ?? {};
   const scope = turnStateScope(key, email);
@@ -298,7 +301,6 @@ export async function sendSubscription(
     if (usage) response = observeSubscription(response, account, payload.model, at, usage);
     return payload.stream ? response : completed(response);
   }
-  const metadata = scopedTurnMetadata(options?.clientPreferences?.turn, key, email);
   const send = async (refresh: boolean) => {
     signal.throwIfAborted();
     const headers = await authorization(account, email, refresh).catch((err) => {
@@ -310,11 +312,16 @@ export async function sendSubscription(
     const common = {
       ...headers,
       ...(hint ? { 'x-codex-routing-hint': hint } : {}),
-      ...(metadata ? { 'x-codex-turn-metadata': metadata } : {}),
+      'x-codex-turn-metadata': fingerprint.metadata,
       ...(prefs?.language ? { 'accept-language': prefs.language } : {}),
       'x-codex-beta-features': prefs?.betaFeatures ?? 'remote_compaction_v2',
       ...(state ? { [turnStateHeader]: state } : {}),
-      session_id: key,
+      'x-codex-installation-id': fingerprint.installation,
+      'x-codex-window-id': fingerprint.window,
+      'x-client-request-id': fingerprint.thread,
+      'thread-id': fingerprint.thread,
+      'session-id': fingerprint.session,
+      session_id: fingerprint.session,
       conversation_id: key,
     };
     if (websocket) {

@@ -272,20 +272,42 @@ it.each(['pi', 'deepseek', 'opencode', 'freehand'])(
       });
       expect(body.max_output_tokens).toBe(100);
       const identity = new Headers(init.headers);
-      expect(identity.get('user-agent')).toBe('OctoAlly/' + identity.get('version'));
-      expect(identity.get('originator')).toBe('octoally');
+      expect(identity.get('user-agent')).toBe('codex-tui/' + identity.get('version') + ' (Ubuntu 22.4.0; x86_64) xterm-256color');
+      expect(identity.get('originator')).toBe('codex-tui');
       expect(identity.get('x-codex-routing-hint')).toBe(`model=${body.model}`);
       expect(identity.get('x-codex-beta-features')).toBe('remote_compaction_v2');
       expect(body.prompt_cache_key).not.toBe('random-client-value');
-      expect(new Headers(init.headers).get('session_id')).toBe(body.prompt_cache_key);
+      expect(identity.get('conversation_id')).toBe(body.prompt_cache_key);
+      expect(identity.get('session_id')).toBe(identity.get('session-id'));
+      expect(identity.get('thread-id')).toBe(identity.get('x-client-request-id'));
+      expect(identity.get('x-codex-window-id')).toBe(identity.get('thread-id') + ':0');
+      expect(identity.get('x-codex-installation-id')).toBe(body.client_metadata['x-codex-installation-id']);
+      expect(body.client_metadata).toEqual({
+        'x-codex-installation-id': expect.any(String),
+        session_id: identity.get('session_id'),
+        thread_id: identity.get('thread-id'),
+        turn_id: JSON.parse(identity.get('x-codex-turn-metadata')!).turn_id,
+        'x-codex-window-id': identity.get('x-codex-window-id'),
+        'x-codex-turn-metadata': identity.get('x-codex-turn-metadata'),
+      });
       return body.prompt_cache_key;
     });
     expect(upstream.mock.calls.map(([, init]) => new Headers(init.headers).get(state)))
       .toEqual([null, 'fixture-state', null]);
-    const turns = upstream.mock.calls.map(([, init]) => JSON.parse(new Headers(init.headers).get('x-codex-turn-metadata') ?? 'null'));
-    expect(turns[0]).toEqual({ turn_id: expect.any(String) });
-    expect(turns[0]).toEqual(turns[1]);
-    expect(turns[0]).not.toEqual(turns[2]);
+    const turns = upstream.mock.calls.map(([, init]) => JSON.parse(new Headers(init.headers).get('x-codex-turn-metadata')!));
+    expect(turns[0]).toMatchObject({
+      installation_id: expect.any(String),
+      session_id: expect.any(String),
+      thread_id: expect.any(String),
+      turn_id: expect.any(String),
+      window_id: expect.any(String),
+      turn_started_at_unix_ms: expect.any(Number),
+    });
+    expect(turns[0].thread_id).toBe(turns[1].thread_id);
+    expect(turns[0].thread_id).not.toBe(turns[2].thread_id);
+    expect(new Set(turns.map((turn) => turn.turn_id)).size).toBe(3);
+    expect(turns[0].session_id).toBe(turns[2].session_id);
+    expect(turns[0].installation_id).toBe(turns[2].installation_id);
     expect(calls[0]).toBeTruthy();
     expect(calls[0]).toBe(calls[1]);
     expect(calls[0]).not.toBe(calls[2]);
@@ -324,8 +346,8 @@ it('converts Claude requests with a scope-bound credential and refuses reuse aft
     const result = await send(provider.authToken);
     expect(JSON.parse(upstream.mock.calls[0][1].body).max_output_tokens).toBe(321);
     const identity = new Headers(upstream.mock.calls[0][1].headers);
-    expect(identity.get('originator')).toBe('octoally');
-    expect(identity.get('user-agent')).toBe('OctoAlly/' + identity.get('version'));
+    expect(identity.get('originator')).toBe('codex-tui');
+    expect(identity.get('user-agent')).toBe('codex-tui/' + identity.get('version') + ' (Ubuntu 22.4.0; x86_64) xterm-256color');
     expect(result.statusCode).toBe(200);
     expect(result.json()).toMatchObject({
       content: [{ type: 'text', text: 'hello' }],
@@ -380,8 +402,8 @@ it('uses the selected local account socket and rechecks access while authorizati
       );
     expect((await send()).ok).toBe(true);
     const headers = new Headers(upstream.mock.calls[0][1].headers);
-    expect(headers.get('user-agent')).toMatch(/^octoally-terminal\/0\.167\.0-alpha\.2 OctoAlly\/\d+\.\d+\.\d+$/);
-    expect(headers.get('originator')).toBe('octoally-terminal');
+    expect(headers.get('user-agent')).toBe('codex-tui/0.167.0-alpha.2 (Ubuntu 22.4.0; x86_64) xterm-256color');
+    expect(headers.get('originator')).toBe('codex-tui');
     expect(headers.get('version')).toBe('0.167.0-alpha.2');
     expect(JSON.parse(upstream.mock.calls[0][1].body)).toMatchObject({
       instructions: 'instructions',

@@ -161,7 +161,7 @@ Codex 订阅的 Responses 可在上例加入 `"max_output_tokens":512` 限制输
 
 Codex 订阅直连可带 `Accept-Language` 和 `x-codex-beta-features`，例如 `Accept-Language: zh-CN`。未指定实验功能时上游默认使用 `remote_compaction_v2`，不表示平台提供独立压缩端点。`x-codex-routing-hint` 以最终模型为准，客户端不能覆盖。
 
-直连请求可带 `x-codex-turn-metadata: {"turn_id":"turn-1"}`。仅接收 1024 字节内的可打印 ASCII JSON，`session_id`、`thread_id`、`turn_id` 限 1–256 位字母、数字或 `._:-`，向上游发送隔离后的标识。其他字段及无效值忽略。继续用稳定的会话标识分组，元数据不用于授权或恢复历史。
+直连请求可带 `x-codex-turn-metadata: {"turn_id":"turn-1","sandbox":"workspace-write"}`。仅接收 1024 字节内的可打印 ASCII JSON 对象，字符串、数字、布尔值字段原样转给上游；`installation_id`、`session_id`、`thread_id`、`turn_id`、`window_id` 和 `turn_started_at_unix_ms` 由网关按账号统一生成并覆盖，客户端提交的这些字段不生效。继续用稳定的会话标识分组，元数据不用于授权或恢复历史。
 
 Codex 订阅的 Responses 客户端可选用回合状态。例如使用上例的稳定 `prompt_cache_key`，如果收到 `x-codex-turn-state` 响应头，在同一回合提交工具结果时加入 `x-codex-turn-state: <上次响应头原值>`，同时提交完整历史。也可使用稳定的 `session-id`。状态限同一账号、Key、会话和模型，15 分钟有效。新回合丢弃，不要记录或分享。缺失、失效或不匹配时按完整历史处理。上游 429 若含有效 `Retry-After`，按秒数或 HTTP 日期等待。先确认调用结果，再决定是否重试。
 

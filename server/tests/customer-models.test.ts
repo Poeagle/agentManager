@@ -539,8 +539,8 @@ it('scopes subscription turn state to a key and session, without relaying client
   ]);
   for (const [, init] of upstream.mock.calls) {
     const headers = new Headers(init.headers);
-    expect(headers.get('user-agent')).toMatch(/^codex_cli_rs\/0\.166\.0 OctoAlly\/\d+\.\d+\.\d+$/);
-    expect(headers.get('originator')).toBe('codex_cli_rs');
+    expect(headers.get('user-agent')).toBe('codex-tui/0.166.0 (Ubuntu 22.4.0; x86_64) xterm-256color');
+    expect(headers.get('originator')).toBe('codex-tui');
     expect(headers.get('version')).toBe('0.166.0');
     expect(headers.has('x-client-version')).toBe(false);
     expect(headers.has('x-stainless-os')).toBe(false);
@@ -660,8 +660,8 @@ it('repairs rejected optional reasoning once without replaying accepted or unrel
   expect(upstream).toHaveBeenCalledTimes(9);
 });
 
-it.each([null, 'unknown/0.123.4', 'codex_cli_rs/broken (OS 1.2.3)', 'codex_cli_rs/0.123.4\r\nx: test'])(
-  'uses the gateway identity when the engine identity is absent or invalid (%s)',
+it.each([null, 'unknown/0.123.4', 'codex_cli_rs/broken (OS 1.2.3)', 'codex_cli_rs/0.123.4\r\nx: test', 'codex_cli_rs/0.143.9'])(
+  'uses the canonical Codex identity when the engine version is absent or too old (%s)',
   async (userAgent) => {
     const key = await subscriptionKey('m1', userAgent);
     upstream.mockResolvedValueOnce(
@@ -671,9 +671,9 @@ it.each([null, 'unknown/0.123.4', 'codex_cli_rs/broken (OS 1.2.3)', 'codex_cli_r
     );
     expect((await send(key, question, { version: '9.9.9', originator: 'untrusted' })).statusCode).toBe(200);
     const headers = new Headers(upstream.mock.calls[0][1].headers);
-    expect(headers.get('user-agent')).toMatch(/^OctoAlly\/\d+\.\d+\.\d+$/);
-    expect(headers.get('originator')).toBe('octoally');
-    expect(headers.get('user-agent')).toBe('OctoAlly/' + headers.get('version'));
+    expect(headers.get('user-agent')).toBe('codex-tui/0.146.0 (Ubuntu 22.4.0; x86_64) xterm-256color');
+    expect(headers.get('originator')).toBe('codex-tui');
+    expect(headers.get('version')).toBe('0.146.0');
   },
 );
 
@@ -704,11 +704,19 @@ it('uses client language and beta features but derives routing from the submitte
   expect(headers.get('accept-language')).toBe('zh-CN, en;q=0.8');
   expect(headers.get('x-codex-beta-features')).toBe('fixture_feature');
   expect(headers.get('x-codex-routing-hint')).toBe('model=m1');
-  expect(headers.has('x-codex-turn-metadata')).toBe(false);
+  expect(JSON.parse(headers.get('x-codex-turn-metadata')!)).toMatchObject({
+    private: 'fixture',
+    installation_id: headers.get('x-codex-installation-id'),
+    session_id: headers.get('session-id'),
+    thread_id: headers.get('thread-id'),
+    window_id: headers.get('x-codex-window-id'),
+    turn_id: expect.any(String),
+    turn_started_at_unix_ms: expect.any(Number),
+  });
   expect(JSON.parse(init.body)).not.toHaveProperty('service_tier');
 });
 
-it('isolates subscription turn metadata across keys, sessions and turns and drops private fields', async () => {
+it('replaces client identity in complete subscription turn metadata and keeps one device per account', async () => {
   const key = await subscriptionKey();
   const other = (await issue((await list()).accounts[0].id)).json();
   const header = 'x-codex-turn-metadata';
@@ -716,27 +724,43 @@ it('isolates subscription turn metadata across keys, sessions and turns and drop
     headers: { 'content-type': 'text/event-stream' },
   }));
   const submit = async (client = key, session = 'one', turn = 'first') => {
-    const value = JSON.stringify({ session_id: 'private', thread_id: 'thread', turn_id: turn, installation_id: 'secret' });
+    const value = JSON.stringify({
+      session_id: 'private', thread_id: 'thread', turn_id: turn, installation_id: 'secret',
+      sandbox: 'workspace-write', thread_source: 'user',
+    });
     expect((await send(client, question, { session_id: session, [header]: value })).statusCode).toBe(200);
     const headers = new Headers(upstream.mock.calls.at(-1)![1].headers);
-    const metadata = JSON.parse(headers.get(header) ?? 'null');
-    expect(metadata).toEqual({ session_id: headers.get('session_id'), thread_id: expect.any(String), turn_id: expect.any(String) });
+    const metadata = JSON.parse(headers.get(header)!);
+    expect(metadata).toMatchObject({ sandbox: 'workspace-write', thread_source: 'user' });
+    expect(metadata.installation_id).toBe(headers.get('x-codex-installation-id'));
+    expect(metadata.session_id).toBe(headers.get('session-id'));
+    expect(metadata.thread_id).toBe(headers.get('thread-id'));
+    expect(metadata.window_id).toBe(headers.get('x-codex-window-id'));
+    expect(metadata.turn_id).toBe(JSON.parse(JSON.stringify(metadata)).turn_id);
+    expect(metadata.installation_id).not.toBe('secret');
     expect(metadata.thread_id).not.toBe('thread');
     expect(metadata.turn_id).not.toBe(turn);
     return metadata;
   };
   const first = await submit();
-  expect(await submit()).toEqual(first);
+  const again = await submit();
+  expect(again).toMatchObject({
+    installation_id: first.installation_id, session_id: first.session_id, thread_id: first.thread_id,
+  });
+  expect(again.turn_id).not.toBe(first.turn_id);
   const next = await submit(key, 'one', 'second');
   expect(next.thread_id).toBe(first.thread_id);
   expect(next.turn_id).not.toBe(first.turn_id);
-  for (const separate of [await submit(other), await submit(key, 'two')]) {
-    expect(separate.thread_id).not.toBe(first.thread_id);
-    expect(separate.turn_id).not.toBe(first.turn_id);
-  }
+  const separate = await submit(other);
+  expect(separate.installation_id).toBe(first.installation_id);
+  expect(separate.session_id).toBe(first.session_id);
+  expect(separate.thread_id).not.toBe(first.thread_id);
+  expect((await submit(key, 'two')).thread_id).not.toBe(first.thread_id);
+  const identity = ['installation_id', 'session_id', 'thread_id', 'turn_id', 'turn_started_at_unix_ms', 'window_id'];
   for (const value of ['invalid', 'null', '{"turn_id":123}', JSON.stringify({ turn_id: 'a'.repeat(4096) })]) {
     expect((await send(key, question, { [header]: value })).statusCode).toBe(200);
-    expect(new Headers(upstream.mock.calls.at(-1)![1].headers).has(header)).toBe(false);
+    const headers = new Headers(upstream.mock.calls.at(-1)![1].headers);
+    expect(Object.keys(JSON.parse(headers.get(header)!)).sort()).toEqual(identity);
   }
 });
 
@@ -771,7 +795,9 @@ it.runIf(typeof zlib.zstdDecompressSync === 'function')(
     expect(init.map((i) => new Headers(i.headers).get('content-encoding'))).toEqual([null, 'zstd', 'zstd']);
     expect(JSON.parse(zlib.zstdDecompressSync(init[1].body).toString()).model).toBe('m1');
     expect(init[2].body.length).toBeLessThan(init[0].body.length);
-    expect(zlib.zstdDecompressSync(init[2].body).toString()).toEqual(init[0].body);
+    const [plain, compressed] = [JSON.parse(init[0].body), JSON.parse(zlib.zstdDecompressSync(init[2].body).toString())];
+    expect(compressed).toEqual({ ...plain, client_metadata: compressed.client_metadata });
+    expect(compressed.client_metadata.thread_id).toBe(plain.client_metadata.thread_id);
   },
 );
 
@@ -834,7 +860,8 @@ it('negotiates subscription WebSockets, only falling back before submission on u
     });
     expect(sent[0]).not.toHaveProperty('stream');
     expect(sent[0].max_output_tokens).toBe(120);
-    expect(sent[0]).not.toHaveProperty('client_metadata');
+    expect(sent[0].client_metadata['x-codex-installation-id']).toBe(handshakes[0]['x-codex-installation-id']);
+    expect(sent[0].client_metadata.thread_id).toBe(handshakes[0]['thread-id']);
     expect(handshakes[0]['openai-beta']).toContain('responses_websockets');
     const state = 'x-codex-turn-state';
     const next = await send(
@@ -873,16 +900,23 @@ it('negotiates subscription WebSockets, only falling back before submission on u
     expect(sent).toHaveLength(4);
     expect(fallback).toBeDefined();
     for (const handshake of handshakes) {
-      expect(handshake.originator).toBe('codex_cli_rs');
+      expect(handshake.originator).toBe('codex-tui');
       expect(handshake.version).toBe('0.166.0');
       expect(handshake['x-codex-routing-hint']).toBe('model=m1');
       expect(handshake['x-codex-beta-features']).toBe('remote_compaction_v2');
-      for (const name of ['user-agent', 'originator', 'version', 'x-codex-routing-hint', 'x-codex-beta-features']) {
+      for (const name of [
+        'user-agent', 'originator', 'version', 'x-codex-routing-hint', 'x-codex-beta-features',
+        'x-codex-installation-id', 'session-id',
+      ]) {
         expect(handshake[name]).toBe(fallback!.get(name));
       }
+      expect(handshake['x-client-request-id']).toBe(handshake['thread-id']);
+      expect(handshake['x-codex-window-id']).toBe(handshake['thread-id'] + ':0');
+      expect(JSON.parse(handshake['x-codex-turn-metadata']).thread_id).toBe(handshake['thread-id']);
     }
-    expect(handshakes[0].session_id).toBe(handshakes[1].session_id);
-    expect(handshakes[0].session_id).not.toBe(handshakes[2].session_id);
+    expect(handshakes[0].conversation_id).toBe(handshakes[1].conversation_id);
+    expect(handshakes[0].conversation_id).not.toBe(handshakes[2].conversation_id);
+    expect(handshakes[0].session_id).toBe(handshakes[2].session_id);
   } finally {
     for (const client of ws.clients) client.terminate();
     await Promise.all([
@@ -940,7 +974,7 @@ it('keeps reusable Astra developer instructions in the cached prefix across tool
     expect(forwarded.instructions).toBe(turn.instructions);
     expect(forwarded.input).toEqual(turn.input);
     expect(forwarded.tools).toEqual(localTools);
-    expect(forwarded.prompt_cache_key).toBe(upstream.mock.calls[0][1].headers.session_id);
+    expect(forwarded.prompt_cache_key).toBe(upstream.mock.calls[0][1].headers.conversation_id);
   }
 });
 
@@ -1084,8 +1118,8 @@ it('lets admins issue directly for a Codex subscription with default limits and 
   upstream.mockResolvedValueOnce(new Response(sse, { headers: { 'content-type': 'text/event-stream' } }));
   expect((await send(key, { ...turn, input: replay }, { conversation_id: 'one' })).body).toBe(sse);
   const resumed = JSON.parse(upstream.mock.calls[2][1].body);
-  expect(resumed).toEqual({ ...prefix, input: replay });
-  expect(upstream.mock.calls[2][1].headers.session_id).toBe(prefix.prompt_cache_key);
+  expect({ ...resumed, client_metadata: undefined }).toEqual({ ...prefix, client_metadata: undefined, input: replay });
+  expect(upstream.mock.calls[2][1].headers.conversation_id).toBe(prefix.prompt_cache_key);
   expect((await list()).keys[0]).toMatchObject({ requests: 3, receipts: 3 });
   expect(
     (await app.inject({ url: url + '/' + key.id, method: 'DELETE', headers: { cookie: admin } })).statusCode,

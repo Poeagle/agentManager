@@ -47,7 +47,9 @@ flowchart TB
 
 Codex 官方订阅从已有的账号采样和模型快照生成临时选项，不持久化为 API 配置。Freehand、Pi、OpenCode 和 DeepSeek Harness 通过本机会话网关接入，Claude Code 通过绑定用户和会话的本机 Messages 桥接入。服务端核验授权、官方登录和当前账号，向账号所属引擎取得当次凭据，只发往固定订阅端点，禁止重定向。明确收到 401 时可刷新并重试一次。Grok 与 Gemini 复用已有订阅桥和登录状态。
 
-Codex 订阅转发从本次授权所用账号引擎的 `initialize.userAgent` 提取已知产品名和版本。`User-Agent` 保留该产品和 OctoAlly 网关标识，`originator` 和 `version` 使用同一产品名和版本。握手信息缺失、产品未知或格式异常时，三项均回退到 OctoAlly 和平台包版本。HTTP、WebSocket 握手和回退共用这组请求头，忽略调用方的身份头和引擎的系统、终端等环境信息。原生 Codex 会话仍由引擎自行发送。
+Codex 订阅转发统一使用官方 Codex CLI 出站身份：`User-Agent` 为 `codex-tui/<版本> (Ubuntu 22.4.0; x86_64) xterm-256color`，`originator` 为 `codex-tui`，`version` 与 UA 版本段一致。版本取本次授权所用账号引擎 `initialize.userAgent` 的版本段，缺失、格式异常或低于上游最低版本 0.144.0 时用 0.146.0。HTTP、WebSocket 握手和回退共用这组请求头，忽略调用方的身份头和引擎的系统、终端等环境信息。原生 Codex 会话仍由引擎自行发送。
+
+上游设备指纹按账号收敛。同一订阅账号及登录的 `installation_id` 与 `session_id` 恒定；隔离会话键派生 `thread_id` 和 `window_id`（`<thread_id>:0`）；每次请求生成新的 `turn_id` 和 `turn_started_at_unix_ms`。它们同时写入 `x-codex-installation-id`、`session-id`、`session_id`、`thread-id`、`x-client-request-id`、`x-codex-window-id`、`x-codex-turn-metadata` 和请求体 `client_metadata`。`conversation_id` 继续使用隔离会话键，`prompt_cache_key` 不变。
 
 Codex 订阅支持按 Key 选择直连或 SDK。旧 Key 继续直连。共享网关先按原规则校验账号授权、模型、Key 和限额，只有声明 `acceptsSdk` 的适配器可以启用 SDK。SDK 仅接受以用户消息结束的完整文本历史，支持 instructions、reasoning.effort、Responses 和 Chat 的 JSON 或 SSE 输出。图片、工具调用、输出上限、结构化输出等不兼容参数在手动 Key 计次前返回 400。需要这些能力的客户端请使用直连。SDK 会加入原生上下文，计费 Token 和请求延迟可能发生变化。
 
@@ -65,7 +67,7 @@ SDK 使用 Linux bubblewrap 隔离的 Codex App Server，复用账号引擎核�
 
 `ModelSource.route` 可声明回合状态头。Codex 适配器加密封装上游路由提示，绑定账号登录身份及会话缓存键，15 分钟失效。内部 Responses 网关按原生会话隔离，手动 Key 还要求显式会话标识。客户端在同回合可选回传。无效提示忽略，始终传完整历史。Messages 桥不传此头。网关允许转发上游 429 的有效 `Retry-After`，不因限流自动重发。
 
-与 [Sub2API 的 OAuth 出站身份](https://github.com/Wei-Shaw/sub2api/blob/920c2868da79c98f035e1a8868cab4f971726c4c/backend/internal/config/config.go#L1043-L1051)和[可选指纹归一化](https://github.com/Wei-Shaw/sub2api/blob/920c2868da79c98f035e1a8868cab4f971726c4c/backend/internal/service/openai_codex_fingerprint.go#L62)对照时，分别检查客户端名称、版本和会话隔离。直连 HTTP 和 WebSocket 共用出站头。`x-codex-routing-hint` 只按最终请求体生成，不采用客户端自报的路由；没有有效档位时只写模型。`x-codex-turn-metadata` 只接受 session_id、thread_id、turn_id，复用上游会话键并按登录身份和隔离键派生线程及回合标识；不转发设备和未知字段。适配器同时提取语言和实验功能偏好，未指定实验功能时使用 `remote_compaction_v2`。客户端身份仍由授权引擎和网关生成。测试用模拟上游核对请求头、会话分组、断线和回退路径，不能据此推断真实上游的账号策略。
+与 [Sub2API 的 OAuth 出站身份](https://github.com/Wei-Shaw/sub2api/blob/920c2868da79c98f035e1a8868cab4f971726c4c/backend/internal/config/config.go#L1043-L1051)和[指纹归一化](https://github.com/Wei-Shaw/sub2api/blob/920c2868da79c98f035e1a8868cab4f971726c4c/backend/internal/service/openai_codex_fingerprint.go#L62)对齐：上游端点、官方客户端身份、设备指纹和请求体 `client_metadata` 均按同一方式组装。直连 HTTP 和 WebSocket 共用出站头。`x-codex-routing-hint` 只按最终请求体生成，不采用客户端自报的路由；没有有效档位时只写模型。`x-codex-turn-metadata` 保留客户端提交的其他字段（如 `sandbox`、`thread_source`），但设备、会话、线程、回合和窗口标识一律替换为网关收敛值。适配器同时提取语言和实验功能偏好，未指定实验功能时使用 `remote_compaction_v2`。测试用模拟上游核对请求头、会话分组、断线和回退路径，不能据此推断真实上游的账号策略。
 
 手动 Key 的逐次调用由网关在受理后统一计时。直连和订阅适配器通过 `ModelRequestTiming` 在每次 HTTP 发送前和收到响应头时报告边界，包括订阅刷新后的重试。授权与网络等待分别累计，首个流事件和有效输出由同一条转发流观测。见[调用耗时口径](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。
 

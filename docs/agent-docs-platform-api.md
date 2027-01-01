@@ -1,5 +1,7 @@
 # `agent-docs` 全平台能力设计
 
+7.97.4 起，Codex 订阅直连出站统一为官方 Codex CLI 身份并按账号收敛设备指纹，`x-codex-turn-metadata` 保留客户端其他字段、替换全部身份标识。
+
 7.97.3 起，`upstream.detect` 在 Responses 和 Chat Completions 生成验证失败时保留 HTTP 400，返回 `code=generation_failed`、`modelIds` 和带协议与状态的提示。可用 `probeModel` 指定当前列表中的模型重试。成功时通过验证的模型排在首位。
 
 7.97.2 起，Codex 订阅直连可带 `x-codex-turn-metadata`，只传递隔离后的会话、线程和回合标识。

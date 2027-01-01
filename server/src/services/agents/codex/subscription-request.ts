@@ -1,47 +1,60 @@
-import { createRequire } from 'node:module';
+import { createHash, randomUUID } from 'node:crypto';
 import * as zlib from 'node:zlib';
 import type { ModelRequestOptions } from '../model-source.js';
 import { deriveAgentSecret, openAgentSecret, sealAgentSecret } from '../management-store.js';
 
-const { version: gatewayVersion } = createRequire(import.meta.url)('../../../../package.json');
-const gateway = 'OctoAlly/' + gatewayVersion;
-const engineProduct =
-  /^(codex_cli_rs|octoally-(?:terminal|conversation|engine-health|account-preflight))\/(\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?)(?= |$)/;
+const engineVersion =
+  /^(?:codex_cli_rs|octoally-(?:terminal|conversation|engine-health|account-preflight))\/(\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?)(?= |$)/;
 
-// Only the account engine's leading product is relevant. Its OS, terminal and
-// editor suffixes can contain unrelated versions and private host information.
-export function subscriptionClient(userAgent: string | null): Record<string, string> {
-  const product =
-    userAgent && userAgent.length <= 512 && !/[\r\n]/.test(userAgent) ? engineProduct.exec(userAgent) : null;
-  if (!product) return { 'user-agent': gateway, originator: 'octoally', version: String(gatewayVersion) };
-  const [productId, originator, version] = product;
-  return { 'user-agent': `${productId} ${gateway}`, originator, version };
+// Upstream inference presents the official Codex CLI. The originator must pair
+// with the leading User-Agent product and the version must not fall below the
+// upstream minimum, so the whole identity follows one declared version.
+const codexOriginator = 'codex-tui';
+const codexAgentSuffix = ' (Ubuntu 22.4.0; x86_64) xterm-256color';
+const codexMinVersion = '0.144.0';
+const codexFallbackVersion = '0.146.0';
+
+function atLeast(version: string, minimum: string) {
+  const left = version.split('-')[0].split('.').map(Number);
+  const right = minimum.split('-')[0].split('.').map(Number);
+  for (let i = 0; i < 3; i++) if (left[i] !== right[i]) return left[i] > right[i];
+  return true;
 }
 
-type Turn = NonNullable<ModelRequestOptions['clientPreferences']>['turn'];
+// Only the account engine's declared version is read. Client-reported identity
+// never reaches the upstream, and the engine's OS and terminal suffix is ignored.
+export function subscriptionClient(userAgent: string | null): Record<string, string> {
+  const declared =
+    userAgent && userAgent.length <= 512 && !/[\r\n]/.test(userAgent) ? engineVersion.exec(userAgent)?.[1] : undefined;
+  const version = declared && atLeast(declared, codexMinVersion) ? declared : codexFallbackVersion;
+  return {
+    'user-agent': `${codexOriginator}/${version}${codexAgentSuffix}`,
+    originator: codexOriginator,
+    version,
+  };
+}
 
-function parseTurn(raw?: string): Turn {
+type TurnMetadata = NonNullable<ModelRequestOptions['clientPreferences']>['turn'];
+
+// Client turn metadata is optional context. Keep scalar entries and let the
+// gateway overwrite the identity fields, so no caller-supplied device or
+// session identifier reaches the upstream.
+function parseTurnMetadata(raw?: string): TurnMetadata {
   if (!raw) return;
   try {
-    const obj = JSON.parse(raw);
-    const id = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9._:-]{1,256}$/.test(value) ? value : undefined;
-    const turn = id(obj?.turn_id);
-    const thread = id(obj?.thread_id);
-    const includeSession = !!id(obj?.session_id);
-    if (turn || thread || includeSession) return { id: turn, thread, includeSession };
+    const object = JSON.parse(raw);
+    if (!object || typeof object !== 'object' || Array.isArray(object)) return;
+    const entries = Object.entries(object).filter(
+      ([name, value]) =>
+        /^[A-Za-z0-9_.-]{1,64}$/.test(name) &&
+        ((typeof value === 'string' && value.length <= 1024 && /^[\x20-\x7e]*$/.test(value)) ||
+          typeof value === 'boolean' ||
+          (typeof value === 'number' && Number.isFinite(value))),
+    ) as [string, string | number | boolean][];
+    return entries.length ? Object.fromEntries(entries) : undefined;
   } catch {
     // Optional malformed metadata must not fail the inference request.
   }
-}
-
-export function scopedTurnMetadata(turn: Turn, key: string, login: string) {
-  if (!turn) return;
-  const scoped = (kind: string, value?: string) => value && deriveAgentSecret(JSON.stringify(['codex-turn', key, login, kind, value]));
-  return JSON.stringify({
-    session_id: turn.includeSession ? key : undefined,
-    thread_id: scoped('thread', turn.thread),
-    turn_id: scoped('turn', turn.id),
-  });
 }
 
 export function subscriptionPreferences(headers: NodeJS.Dict<string | string[]>) {
@@ -53,7 +66,50 @@ export function subscriptionPreferences(headers: NodeJS.Dict<string | string[]>)
   return {
     language: read('accept-language'),
     betaFeatures: read('x-codex-beta-features'),
-    turn: parseTurn(read('x-codex-turn-metadata')),
+    turn: parseTurnMetadata(read('x-codex-turn-metadata')),
+  };
+}
+
+function stableUuid(scope: string) {
+  const bytes = createHash('sha256').update(deriveAgentSecret(scope)).digest().subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
+
+export type UpstreamFingerprint = ReturnType<typeof upstreamFingerprint>;
+
+// One device per authorized account and login, one session per login and one
+// thread per isolated conversation. Every request is a new turn of that thread.
+export function upstreamFingerprint(account: string, login: string, key: string, turn?: TurnMetadata) {
+  const installation = stableUuid(JSON.stringify(['codex-installation', account, login]));
+  const session = stableUuid(JSON.stringify(['codex-session', account, login]));
+  const thread = stableUuid(JSON.stringify(['codex-thread', key, login]));
+  const turnId = randomUUID();
+  const window = thread + ':0';
+  const startedAt = Date.now();
+  const metadata = JSON.stringify({
+    ...turn,
+    installation_id: installation,
+    session_id: session,
+    thread_id: thread,
+    turn_id: turnId,
+    window_id: window,
+    turn_started_at_unix_ms: startedAt,
+  });
+  return { installation, session, thread, turn: turnId, window, startedAt, metadata };
+}
+
+// The upstream body carries the same identity as its request headers.
+export function upstreamClientMetadata(fingerprint: UpstreamFingerprint) {
+  return {
+    'x-codex-installation-id': fingerprint.installation,
+    session_id: fingerprint.session,
+    thread_id: fingerprint.thread,
+    turn_id: fingerprint.turn,
+    'x-codex-window-id': fingerprint.window,
+    'x-codex-turn-metadata': fingerprint.metadata,
   };
 }
 

@@ -63,7 +63,7 @@ export type ModelRequestOptions = {
   clientPreferences?: {
     language?: string;
     betaFeatures?: string;
-    turn?: { id?: string; thread?: string; includeSession: boolean };
+    turn?: Record<string, string | number | boolean>;
   };
 };
 
