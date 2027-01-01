@@ -550,6 +550,7 @@ export async function forwardCustomerModel(
   timing: ModelRequestTiming,
   turnState?: string | string[],
   sdk?: import('./model-source.js').SdkRoute,
+  clientPreferences?: import('./model-source.js').ModelRequestOptions['clientPreferences'],
 ) {
   const { route } = source;
   if (path === 'responses' || payload.prompt_cache_key !== undefined) payload.prompt_cache_key = affinity;
@@ -557,7 +558,7 @@ export async function forwardCustomerModel(
   else if (payload.stream) payload.stream_options = { include_usage: true };
   // Attribute the receipt by key without charging the issuer as the sender.
   if (route.send)
-    return route.send(key.issuer, affinity, payload, signal, { cwd: '客户 API', customerKeyId: key.id }, { timing, turnState, sdk });
+    return route.send(key.issuer, affinity, payload, signal, { cwd: '客户 API', customerKeyId: key.id }, { timing, turnState, sdk, clientPreferences });
   const url = providerApiUrl(route.baseUrl, path);
   const init = {
     method: 'POST',

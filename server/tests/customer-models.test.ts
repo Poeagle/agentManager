@@ -5,7 +5,7 @@ import * as zlib from 'node:zlib';
 import WebSocket, { WebSocketServer } from 'ws';
 import * as transport from '../src/services/agents/codex/subscription-transport.js';
 import { retainedCustomerClient } from '../src/services/agents/customer-client.js';
-import { turnStateScope } from '../src/services/agents/codex/subscription-request.js';
+import { routingHint, turnStateScope } from '../src/services/agents/codex/subscription-request.js';
 import Fastify from 'fastify';
 import { authHook, createUser, createSession } from '../src/auth.js';
 import { createTestDatabase } from './helpers/database.js';
@@ -677,6 +677,37 @@ it.each([null, 'unknown/0.123.4', 'codex_cli_rs/broken (OS 1.2.3)', 'codex_cli_r
   },
 );
 
+it('derives routing only from valid final model and effective tier', () => {
+  for (const model of ['', 'm;tier=priority', 'a=b', 'x\ny']) expect(routingHint({ model })).toBeUndefined();
+  for (const tier of ['fast', 'priority', 'flex', 'default', 'other']) {
+    const expected = { fast: ';tier=priority', priority: ';tier=priority', flex: ';tier=flex' }[tier] ?? '';
+    expect(routingHint({ model: ' m1 ', service_tier: tier })).toBe('model=m1' + expected);
+  }
+});
+
+it('uses client language and beta features but derives routing from the submitted model', async () => {
+  const key = await subscriptionKey();
+  upstream.mockResolvedValueOnce(
+    new Response('data: {"type":"response.completed","response":{}}\n\n', {
+      headers: { 'content-type': 'text/event-stream' },
+    }),
+  );
+  const result = await send(key, { ...question, service_tier: 'priority' }, {
+    'accept-language': 'zh-CN, en;q=0.8',
+    'x-codex-beta-features': 'fixture_feature',
+    'x-codex-routing-hint': 'model=other;tier=priority',
+    'x-codex-turn-metadata': '{"private":"fixture"}',
+  });
+  expect(result.statusCode).toBe(200);
+  const init = upstream.mock.calls[0][1];
+  const headers = new Headers(init.headers);
+  expect(headers.get('accept-language')).toBe('zh-CN, en;q=0.8');
+  expect(headers.get('x-codex-beta-features')).toBe('fixture_feature');
+  expect(headers.get('x-codex-routing-hint')).toBe('model=m1');
+  expect(headers.has('x-codex-turn-metadata')).toBe(false);
+  expect(JSON.parse(init.body)).not.toHaveProperty('service_tier');
+});
+
 it('does not accept expired or malformed turn hints', () => {
   const scope = turnStateScope('example', 'fake@example.invalid');
   const ticket = scope.issue('opaque');
@@ -756,7 +787,10 @@ it('negotiates subscription WebSockets, only falling back before submission on u
     const first = await send(
       key,
       { ...question, max_output_tokens: 120 },
-      { session_id: 'one', 'user-agent': 'client-a', version: 'private-a', originator: 'client-a' },
+      {
+        session_id: 'one', 'user-agent': 'client-a', version: 'private-a', originator: 'client-a',
+        'x-codex-routing-hint': 'model=wrong;tier=priority',
+      },
     );
     expect(first.statusCode).toBe(200);
     expect(first.body).toContain('response.completed');
@@ -806,7 +840,9 @@ it('negotiates subscription WebSockets, only falling back before submission on u
     for (const handshake of handshakes) {
       expect(handshake.originator).toBe('codex_cli_rs');
       expect(handshake.version).toBe('0.166.0');
-      for (const name of ['user-agent', 'originator', 'version']) {
+      expect(handshake['x-codex-routing-hint']).toBe('model=m1');
+      expect(handshake['x-codex-beta-features']).toBe('remote_compaction_v2');
+      for (const name of ['user-agent', 'originator', 'version', 'x-codex-routing-hint', 'x-codex-beta-features']) {
         expect(handshake[name]).toBe(fallback!.get(name));
       }
     }

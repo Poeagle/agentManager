@@ -65,7 +65,7 @@ SDK 使用 Linux bubblewrap 隔离的 Codex App Server，复用账号引擎核�
 
 `ModelSource.route` 可声明回合状态头。Codex 适配器加密封装上游路由提示，绑定账号登录身份及会话缓存键，15 分钟失效。内部 Responses 网关按原生会话隔离，手动 Key 还要求显式会话标识。客户端在同回合可选回传。无效提示忽略，始终传完整历史。Messages 桥不传此头。网关允许转发上游 429 的有效 `Retry-After`，不因限流自动重发。
 
-与 [Sub2API 的 OAuth 出站身份](https://github.com/Wei-Shaw/sub2api/blob/920c2868da79c98f035e1a8868cab4f971726c4c/backend/internal/config/config.go#L1043-L1051)和[可选指纹归一化](https://github.com/Wei-Shaw/sub2api/blob/920c2868da79c98f035e1a8868cab4f971726c4c/backend/internal/service/openai_codex_fingerprint.go#L62)对照时，分别检查客户端名称、版本和会话隔离。OctoAlly 保留自己的产品标识，不模拟官方客户端，也不将多位用户归并成同一设备。测试用模拟上游核对请求头、会话分组、断线和回退路径，不能据此推断真实上游的账号策略。
+与 [Sub2API 的 OAuth 出站身份](https://github.com/Wei-Shaw/sub2api/blob/920c2868da79c98f035e1a8868cab4f971726c4c/backend/internal/config/config.go#L1043-L1051)和[可选指纹归一化](https://github.com/Wei-Shaw/sub2api/blob/920c2868da79c98f035e1a8868cab4f971726c4c/backend/internal/service/openai_codex_fingerprint.go#L62)对照时，分别检查客户端名称、版本和会话隔离。直连 HTTP 和 WebSocket 共用出站头。`x-codex-routing-hint` 只按最终请求体生成，不采用客户端自报的路由；没有有效档位时只写模型。适配器只提取语言和实验功能偏好，未指定实验功能时使用 `remote_compaction_v2`。客户端身份仍由授权引擎和网关生成。测试用模拟上游核对请求头、会话分组、断线和回退路径，不能据此推断真实上游的账号策略。
 
 手动 Key 的逐次调用由网关在受理后统一计时。直连和订阅适配器通过 `ModelRequestTiming` 在每次 HTTP 发送前和收到响应头时报告边界，包括订阅刷新后的重试。授权与网络等待分别累计，首个流事件和有效输出由同一条转发流观测。见[调用耗时口径](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。
 

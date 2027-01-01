@@ -598,6 +598,7 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
             log.timing,
             stateHeader ? req.headers[stateHeader] : undefined,
             sdk,
+            source.route.clientPreferences?.(req.headers),
           );
           http = upstream.status;
           const type = upstream.headers.get('content-type')?.split(';')[0].trim().toLowerCase();

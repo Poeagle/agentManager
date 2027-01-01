@@ -60,6 +60,7 @@ export type ModelRequestOptions = {
   sdk?: SdkRoute;
   timing?: ModelRequestTiming;
   turnState?: string | string[];
+  clientPreferences?: { language?: string; betaFeatures?: string };
 };
 
 // Forward only a well-formed delay, never arbitrary upstream header text.
@@ -89,6 +90,7 @@ export interface ModelSource {
     normalizeResponses?: (payload: Record<string, unknown>, originalChat?: Readonly<Record<string, unknown>>) => void;
     // Only adapters that issue scoped, opaque continuation values opt in.
     turnStateHeader?: string;
+    clientPreferences?: (headers: NodeJS.Dict<string | string[]>) => ModelRequestOptions['clientPreferences'];
     send?: (
       user: string,
       conversation: string,

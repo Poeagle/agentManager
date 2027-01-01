@@ -202,7 +202,7 @@ export async function openGateway(
       phase = 'request';
       const result = route.send ? await route.send(context.session.created_by_user_id!,
         JSON.stringify([context.session.agent_id,context.session.id,context.nativeId]),payload,signal,{cwd:context.projectPath ?? '',actor:sender},
-        { sdk, turnState: stateHeader ? req.headers[stateHeader] : undefined }) : await fetch(url, {
+        { sdk, turnState: stateHeader ? req.headers[stateHeader] : undefined, clientPreferences: route.clientPreferences?.(req.headers) }) : await fetch(url, {
         method: 'POST',
         headers: {
           authorization: 'Bearer ' + key,

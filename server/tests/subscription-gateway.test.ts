@@ -274,6 +274,8 @@ it.each(['pi', 'deepseek', 'opencode', 'freehand'])(
       const identity = new Headers(init.headers);
       expect(identity.get('user-agent')).toBe('OctoAlly/' + identity.get('version'));
       expect(identity.get('originator')).toBe('octoally');
+      expect(identity.get('x-codex-routing-hint')).toBe(`model=${body.model}`);
+      expect(identity.get('x-codex-beta-features')).toBe('remote_compaction_v2');
       expect(body.prompt_cache_key).not.toBe('random-client-value');
       expect(new Headers(init.headers).get('session_id')).toBe(body.prompt_cache_key);
       return body.prompt_cache_key;

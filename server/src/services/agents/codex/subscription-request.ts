@@ -17,6 +17,24 @@ export function subscriptionClient(userAgent: string | null): Record<string, str
   return { 'user-agent': `${productId} ${gateway}`, originator, version };
 }
 
+export function subscriptionPreferences(headers: NodeJS.Dict<string | string[]>) {
+  const read = (name: string) => {
+    const raw = headers[name];
+    const value = (Array.isArray(raw) ? raw.join(', ') : raw)?.trim();
+    return value && value.length <= 1024 && /^[\x20-\x7e]+$/.test(value) ? value : undefined;
+  };
+  return { language: read('accept-language'), betaFeatures: read('x-codex-beta-features') };
+}
+
+// Only the final upstream body determines routing. Never trust a caller's hint.
+export function routingHint(request: { model: string; service_tier?: unknown }) {
+  const model = request.model.trim();
+  if (!model || /[;=]|[^\x20-\x7e]/.test(model)) return;
+  const tier = typeof request.service_tier === 'string' ? request.service_tier.trim().toLowerCase() : '';
+  if (tier === 'fast' || tier === 'priority') return `model=${model};tier=priority`;
+  return tier === 'flex' ? `model=${model};tier=flex` : `model=${model}`;
+}
+
 export const turnStateHeader = 'x-codex-turn-state';
 const ttl = 15 * 60_000;
 

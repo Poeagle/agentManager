@@ -11,6 +11,8 @@ import {
   rejectsReasoning,
   subscriptionBody,
   subscriptionClient,
+  subscriptionPreferences,
+  routingHint,
   subscriptionInput,
   turnStateHeader,
   turnStateScope,
@@ -301,8 +303,13 @@ export async function sendSubscription(
       const message = ['订阅登录已变化', '订阅登录不可用'].includes(err?.message) ? err.message : '订阅授权失败';
       throw new ModelSetupError('authorization', 0, message);
     });
+    const hint = routingHint(request);
+    const prefs = options?.clientPreferences;
     const common = {
       ...headers,
+      ...(hint ? { 'x-codex-routing-hint': hint } : {}),
+      ...(prefs?.language ? { 'accept-language': prefs.language } : {}),
+      'x-codex-beta-features': prefs?.betaFeatures ?? 'remote_compaction_v2',
       ...(state ? { [turnStateHeader]: state } : {}),
       session_id: key,
       conversation_id: key,
@@ -406,6 +413,7 @@ export const codexAccounts: AccountSource = {
       },
       acceptsSdk: payload => !!sdkInput(payload),
       turnStateHeader,
+      clientPreferences: subscriptionPreferences,
       send: (...args) => sendSubscription(binding.slice(9), ...args),
     };
   },
