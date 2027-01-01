@@ -43,7 +43,7 @@ export function fontCatalog(faces: LocalFace[]) {
     const name = fontKey(family) + ' ' + fontKey(label);
     const aliases = installed ? [...installed.aliases].join(' ') : '';
     const names = name + ' ' + aliases;
-    const style = !family || family === HUMANIST_FONT ? '宋体' : category(names);
+    const style = !family ? '宋体' : family === HUMANIST_FONT ? '黑体' : category(names);
     const search = [names, style, ...translations.filter(([zh, en]) =>
       names.includes(zh) || names.includes(en)).flat()].join(' ');
     return {family, label, style, source, search, installed: !!installed};

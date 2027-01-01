@@ -243,6 +243,10 @@ test('conversation controls share the project toolbar and rich content remains n
     const scroller=source.locator('.cm-scroller');
     await expect.poll(()=>scroller.evaluate(el=>el.scrollHeight-el.clientHeight)).toBeGreaterThan(264);
     await afterPaint();
+    // Let the touch gesture finish scrolling before positioning the line for the pinch check.
+    const dragScroll = await scroller.evaluateHandle(el => ({
+      finished: new Promise<void>(resolve => el.addEventListener('scrollend', () => resolve(), {once:true})),
+    }));
     const drag=touchScreen(mobile);
     try {
       await drag.start([150,510]);
@@ -252,6 +256,8 @@ test('conversation controls share the project toolbar and rich content remains n
     } finally { await drag.detach(); }
     await expect(source).toBeVisible();
     await expect.poll(()=>scroller.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
+    await dragScroll.evaluate(scroll => scroll.finished);
+    await dragScroll.dispose();
     await scroller.evaluate(el=>el.scrollTop=264);
     await afterPaint();
     await expect.poll(()=>scroller.evaluate(el=>el.scrollTop)).toBe(264);
@@ -655,8 +661,12 @@ test('conversation controls share the project toolbar and rich content remains n
   const firstHeading = feed.locator('h2').first();
   await setFont('人文阅读');
   await expect(firstHeading).toHaveCSS('font-family', /Newsreader Variable.*Noto Serif SC Variable/);
-  await expect(prose).toHaveCSS('font-family', /Source Serif 4 Variable.*Noto Serif SC Variable/);
-  await expect(editor).toHaveCSS('font-family', /Inter Variable.*, "Noto Sans SC Variable", sans-serif/);
+  for (const text of [prose, feed.locator('.session-chat-user-text').first(), editor]) {
+    await expect(text).toHaveCSS('font-family', /Inter Variable.*, "Noto Sans SC Variable", sans-serif/);
+    await expect(text).toHaveCSS('font-size', '16px');
+    await expect(text).toHaveCSS('font-weight', '400');
+  }
+  await expect(prose).toHaveCSS('line-height', '28px');
   await expect(feed.locator('pre code').first()).toHaveCSS('font-family', /JetBrains Mono Variable/);
   await setFont('Arial');
   await expect(firstHeading).toHaveCSS('font-family', /^"?Arial"?,/);

@@ -45,10 +45,13 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
  };
  const prose = '[aria-label="字体预览"]';
  await choose(/人文阅读/);
+ const reply = dialog.getByLabel('字体预览');
+ await expect(reply).toHaveCSS('font-size','16px',{timeout:1500});
+ await expect(reply).toHaveCSS('font-weight','400');
  await expect(dialog.getByText('下一步 · What’s next')).toBeVisible();
  for (const [selector, families] of [
    [`div:has(+ ${prose})`, ['Newsreader', 'Noto Serif SC']],
-   [prose, ['Source Serif 4', 'Noto Serif SC']],
+   [prose, ['Inter', 'Noto Sans SC']],
    [`${prose} + div`, ['Inter', 'Noto Sans SC']],
    [`${prose} ~ code`, ['JetBrains Mono']],
  ] as const) {

@@ -248,7 +248,7 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
                           placeholder="例如 LXGW WenKai 或 朱雀仿宋（预览版）"
                           onChange={event => previewFont(event.target.value, true)}/>
                       </label>}
-                      <p className="text-xs leading-5" style={{color:'var(--text-secondary)'}}>阅读默认和人文阅读用宋体显示回答，界面用黑体。其他选项统一界面和对话字体。代码保留等宽。</p>
+                      <p className="text-xs leading-5" style={{color:'var(--text-secondary)'}}>阅读默认用宋体显示回答。人文阅读保留衬线标题，回答正文和输入框都用黑体。代码保留等宽。</p>
                       {appFontError&&<p role="alert" className="text-xs" style={{color:'var(--error)'}}>{appFontError}</p>}
                       <FontPreview family={appFontError ? '' : appFontFamily} key={appFontFamily}/>
                     </div>

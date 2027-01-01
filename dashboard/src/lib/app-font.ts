@@ -58,7 +58,7 @@ export function applyAppFont(value:string|null|undefined):void {
   const humanist = value?.trim() === HUMANIST_FONT;
   if (humanist) style.setProperty('--reading-heading-font', 'var(--humanist-heading-font)');
   else style.removeProperty('--reading-heading-font');
-  if (humanist || font === DEFAULT_APP_FONT) style.removeProperty('--prose-text');
+  if (font === DEFAULT_APP_FONT) style.removeProperty('--prose-text');
   else style.setProperty('--prose-text', 'var(--app-font-weight) 1rem/var(--type-prose-leading) var(--app-font-family)');
 }
 
