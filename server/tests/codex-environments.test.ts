@@ -630,16 +630,39 @@ describe('Codex account environments and platform ACLs',()=>{
   db.prepare('INSERT INTO codex_usage_dedup_status(account,ready) VALUES(?,1)').run(env);
   db.prepare('INSERT INTO codex_usage_snapshots VALUES(?,1)').run(env);
   db.prepare('INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES(?,?,?)').run(env,day,usageTimezone());
+  const {USAGE_RULE_VERSION}=await import('../src/services/agents/codex/account-usage.js');
+  db.prepare("INSERT INTO codex_usage_rule_versions(account,version,state) VALUES(?,?,'ready')").run(env,USAGE_RULE_VERSION);
+  // A prior day's unpriced Claude receipt must not mark the selected Freehand day incomplete.
+  const previous=new Date(2026,11,27,12);
+  const priorDay=usageDay(previous.getTime());
+  db.prepare("INSERT INTO session_statistics_sources VALUES('login-claude','claude','thread',?,100,'file',0,0,'','','',0,1,1,'null','{}','{}')")
+    .run('claude-provider:_codex_login');
+  db.prepare("INSERT INTO session_tab_usage_sources(tab_id,source,project_id,owner_id) VALUES('tab','login-claude','p',?)").run(owner.id);
+  db.prepare("INSERT INTO session_statistics_requests VALUES('login-claude','missing','generation',0,NULL,0,?)")
+    .run(JSON.stringify({id:'missing',at:previous.toISOString(),tokens,dimensions:{model:'grok-4.7'}}));
   const url='/api/codex/environments/'+env+'/insights?from='+day+'&to='+day;
   try{
     for(const granularity of ['day','hour']){
       await usageReports.refreshUsageReports();
       const result=await app.inject({url:url+'&granularity='+granularity,headers:{cookie:cookies.admin}});
       expect(result.statusCode).toBe(200);
+      expect(result.json().usage).toMatchObject({partial:false,error:null});
+      const earlier=await app.inject({url:url.replaceAll(day,priorDay)+'&granularity='+granularity,headers:{cookie:cookies.admin}});
+      expect(earlier.json().usage).toMatchObject({partial:true,rows:[{date:priorDay}]});
+      const periods=await app.inject({url:url+'&view=periods&granularity='+granularity,headers:{cookie:cookies.admin}});
+      expect(periods.json().usage.partial).toBe(false);
+      const ranked=await app.inject({url:url+'&view=rankings&granularity='+granularity,headers:{cookie:cookies.admin}});
+      expect(ranked.json().usage.partial).toBe(false);
+      const both=await app.inject({url:url.replace(day,priorDay)+'&granularity='+granularity,headers:{cookie:cookies.admin}});
+      expect(both.json().usage.partial).toBe(true);
       const {rows}=result.json().usage;
       expect(rows).toMatchObject([{date:day,project_name:'Project',tokens,api_cost:{amount:0.559864,coverage:{total:25,covered:25}}}]);
       if(granularity==='hour')expect(rows[0].hour).toContain(day+'T23:00:00');
     }
+    db.prepare("UPDATE session_statistics_sources SET caught_up=0 WHERE source='login-claude'").run();
+    await usageReports.refreshUsageReports();
+    const incomplete=await app.inject({url,headers:{cookie:cookies.admin}});
+    expect(incomplete.json().usage.partial).toBe(true);
     expect((await app.inject({url,headers:{cookie:cookies.other}})).statusCode).toBe(403);
   }finally{await usageReports.stopUsageReports();}
  },30000);

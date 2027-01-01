@@ -76,7 +76,7 @@ async function build(targets:ReportTarget[]) {
             hour: cachedGroupUsage(target.ids, 'hour', !target.group, {}, reportSnapshotRowLimit),
           } : buildAccountUsageReports(target.ids[0], reportSnapshotRowLimit,previous,preview,shared)),
         };
-        appendApiUsage(target.ids,next.day,next.hour,reportSnapshotRowLimit);
+        next.partialHours=appendApiUsage(target.ids,next.day,next.hour,reportSnapshotRowLimit);
         if(preview&&(next.day.checked_at!==preview.checkpoint||next.hour.checked_at!==preview.checkpoint))
           throw Error('Stale usage checkpoint');
         if(context&&next.day.initialized&&next.hour.initialized&&next.day.storage.kind==='csv'&&

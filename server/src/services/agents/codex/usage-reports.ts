@@ -27,6 +27,7 @@ export type UsageReport = ReturnType<typeof cachedAccountUsage> | ReturnType<typ
 export type ReportTarget = { key: string; ids: string[]; group: boolean; previousGeneration?:string; waitForCollection?:boolean; deferCache?:boolean };
 type PackedRows = { firstCount?:number; days: [string,{count:number;tokens:number|null}][]; blocks: string[]; rawBytes?:number };
 export type ReportResult = {
+  partialHours?:string[];
   hierarchy?:RankingIndex;
   delta?:{base:string;dates:string[]};
   source_tokens?:ReturnType<typeof import('./usage-sources.js').accountSources>;
@@ -739,6 +740,17 @@ function blockRange(packed:PackedRows,begin:number,end:number){
     offset:first===0?begin:(begin+padding)%usageReportPageSize};
 }
 
+function partialInRange(snapshot:ReportResult,unit:'day'|'hour',{from,to,start_ms,end_ms}:RankRange){
+  if(snapshot[unit].partial)return true;
+  return snapshot.partialHours?.some(hour=>{
+    const date=hour.slice(0,10);
+    if(from&&date<from||to&&date>to)return false;
+    if(start_ms==null&&end_ms==null)return true;
+    const stamp=Date.parse(unit==='hour'?hour:date+'T00:00:00Z');
+    return (start_ms==null||stamp>=start_ms)&&(end_ms==null||stamp<=end_ms);
+  })??false;
+}
+
 export async function readUsageReport(target: ReportTarget, granularity: 'day' | 'hour',
   options: { encodedRows?:(json:string)=>void; metadataOnly?:boolean; since?:string; view?:'periods'; include_rankings?:boolean; from?: string; to?: string; limit?: number; offset?: number; version?:string } = {}) {
   const { from, to, limit, offset } = options;
@@ -758,6 +770,7 @@ export async function readUsageReport(target: ReportTarget, granularity: 'day' |
       : { quota_hours: [], ...(scoped ? { next_offset: null } : {}) }),
   };
   const usage = snapshot[granularity];
+  const partial=failed||partialInRange(snapshot,granularity,options);
   const includes = (date: string) => (!from || date >= from) && (!to || date <= to);
   const start=offset??0, size=scoped?(limit??usageReportPageSize):usageResponseRowLimit;
   if(options.view==='periods'){
@@ -778,7 +791,7 @@ export async function readUsageReport(target: ReportTarget, granularity: 'day' |
       ...(!from&&!to&&snapshot.source_tokens?{source_tokens:snapshot.source_tokens}:{}),
       ...(usage.partial&&(snapshot.packed?.[granularity]?.days.reduce((n,[,day])=>n+day.count,0)??usage.rows.length)>=reportSnapshotRowLimit?{partial_reason:'snapshot_limit'}:{}),
       next_offset:start+size<list.length?start+size:null,
-      report_generated_at:snapshot.generatedAt,partial:usage.partial||failed,
+      report_generated_at:snapshot.generatedAt,partial,
       error:failed?'报表更新失败，已保留上次的结果':usage.error};
   }
   const packed=snapshot.packed?.[granularity];
@@ -822,7 +835,7 @@ export async function readUsageReport(target: ReportTarget, granularity: 'day' |
     ...(!from&&!to&&snapshot.source_tokens?{source_tokens:snapshot.source_tokens}:{}),
     next_offset:start+size<total?start+size:null,
     ...(!options.metadataOnly&&(from||to)?{quota_hours:hours?.filter(sample=>includes(sample.hour.slice(0,10)))}:{}),
-    report_generated_at:snapshot.generatedAt,partial:usage.partial||failed,
+    report_generated_at:snapshot.generatedAt,partial,
     error:failed?'报表更新失败，已保留上次的结果':usage.error,
   };
 }
@@ -908,5 +921,5 @@ export async function readUsageRankings(target:ReportTarget,unit:'hour'|'day',
   const usage=snapshot[unit];
   return {view:'rankings',version,rows:rows.slice(offset,offset+limit),total_rows:rows.length,
     next_offset:offset+limit<rows.length?offset+limit:null,report_generated_at:snapshot.generatedAt,
-    timezone:usage.timezone,initialized:usage.initialized,partial:usage.partial||failed};
+    timezone:usage.timezone,initialized:usage.initialized,partial:failed||partialInRange(snapshot,unit,options)};
 }

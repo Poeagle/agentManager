@@ -108,6 +108,10 @@ function diagnostics(rows:Source[]){
   return {total:rows.length,issues,pending,lag_bytes,reasons,last_change,undated:0,latest:''};
 }
 
+export function providerUsageIncomplete(initialized:boolean,sources:ReturnType<typeof diagnostics>){
+  return !initialized||sources.issues>0||sources.undated>0;
+}
+
 const cache=new WeakMap<Database.Database,Map<string,{json:string;bytes:number}>>();
 export function readProviderUsage(db:Database.Database,agent:string,environments:string[],granularity:'day'|'hour',query:ProviderQuery={},owner=''){
   const timezone=Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -182,7 +186,7 @@ export function readProviderUsage(db:Database.Database,agent:string,environments
         ({...leaf,...metrics,models:[{model,...metrics}]}));
       const {coverage,amount}=daily.api_cost;
       const initialized=received>0||rows.some(row=>row.caught_up);
-      const risk=!initialized||sources.issues>0||sources.undated>0;
+      const risk=providerUsageIncomplete(initialized,sources);
       const today={date,amount,coverage,partial:risk||daily.valid<coverage.total||coverage.covered<coverage.total};
       const prices=page.summary.api_cost.coverage;
       return {...page,rows:legacy,version,range,sources,initialized,timezone,error:null,

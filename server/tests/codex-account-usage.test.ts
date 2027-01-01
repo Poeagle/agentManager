@@ -869,12 +869,14 @@ it.each(['deepseek-v4.1-flash','deepseek-v4.1-flash-1214-uncensored'])('prices %
  initSubscriptionUsage(getDb());
  recordApiReceipt(account,Date.parse(event.at)+3600000,event.cwd,undefined,id,tokens,'other-engine',{unit:'CNY',amount:0.05});
  recordApiReceipt(account,Date.parse(event.at)+3600000,event.cwd,undefined,id,tokens,'unpriced');
+ recordApiReceipt(account,Date.parse(event.at)-86400000,event.cwd,undefined,'unknown',tokens,'prior-missing');
  const mixed=buildAccountUsageReports(account,100);
- appendApiUsage([account],mixed.day,mixed.hour,100);
+ const gaps=appendApiUsage([account],mixed.day,mixed.hour,100);
+ expect(gaps).toHaveLength(1);
  for(const report of [mixed.day,mixed.hour]){
-  expect(report).toMatchObject({api_pricing:{today:{amount:expect.closeTo(0.96,8),coverage:{covered:3,total:3}}}});
+  expect(report).toMatchObject({api_pricing:{today:{partial:false,amount:expect.closeTo(0.96,8),coverage:{covered:3,total:3}}}});
  }
- expect(mixed.hour.rows).toHaveLength(2);
+ expect(mixed.hour.rows).toHaveLength(3);
  const {repairApiReceipts}=await import('../src/services/agents/codex/api-usage-report.js');
  expect(await repairApiReceipts(AbortSignal.abort())).toBe(0);
  expect(await repairApiReceipts(new AbortController().signal)).toBe(1);
