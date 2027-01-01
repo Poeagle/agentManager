@@ -236,7 +236,11 @@ function inlineItem(item: any, chat: boolean): boolean {
   );
 }
 
-function validateInline(body: Record<string, unknown>, chat: boolean) {
+function validateInline(
+  body: Record<string, unknown>,
+  chat: boolean,
+  normalizeTier?: (value: unknown) => string | undefined,
+) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return 'unsupported_input';
   if (!chat) {
     // The gateway owns account selection, cache isolation and transport.
@@ -244,11 +248,16 @@ function validateInline(body: Record<string, unknown>, chat: boolean) {
       'client_metadata',
       'prompt_cache_options',
       'stream_options',
-      'service_tier',
       'access_programs',
       'request_country',
     ])
       delete body[field];
+    if (!normalizeTier || body.service_tier == null) delete body.service_tier;
+    else {
+      const tier = normalizeTier(body.service_tier);
+      if (!tier) return 'unsupported_parameter';
+      body.service_tier = tier;
+    }
     // Native clients advertise optional search/image tools alongside local
     // tools on every turn. Never forward these or satisfy an explicit choice.
     if (
@@ -288,7 +297,7 @@ function validateInline(body: Record<string, unknown>, chat: boolean) {
         'stop',
         'stream_options',
       ]
-    : ['input', 'instructions', 'max_output_tokens', 'text', 'reasoning', 'include'];
+    : ['input', 'instructions', 'max_output_tokens', 'text', 'reasoning', 'include', 'service_tier'];
   if (
     Object.keys(body).some((k) => !common.includes(k) && !allowed.includes(k)) ||
     (body.instructions !== undefined && typeof body.instructions !== 'string') ||
@@ -541,7 +550,9 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
         original.delete(req);
         if (path === 'responses' && body && typeof body === 'object' && !Array.isArray(body))
           source.route.normalizeResponses?.(body);
-        const invalid = validateInline(body, path === 'chat/completions');
+        const invalid = validateInline(
+          body, path === 'chat/completions', key.forwarding === 'sdk' ? undefined : source.route.normalizeServiceTier,
+        );
         if (invalid) {
           req.log.info({ protocol: path, code: invalid }, 'Rejected customer model request');
           return fail(reply, 400, 'Use stateless inline input and client-side tools only', invalid);
@@ -565,6 +576,10 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
         const count = active.get(key.id) ?? 0;
         if (count >= key.concurrency_limit || total >= 64) return fail(reply, 429, 'Request limit reached');
         const group = customerCacheGroup(source, key.id, payload, session);
+        const cacheKey = typeof payload.prompt_cache_key === 'string' && payload.prompt_cache_key.length <= 512
+          ? payload.prompt_cache_key.trim() : undefined;
+        const cacheVariant = path === 'responses' && !sdk && cacheKey && cacheKey !== session.trim()
+          ? cacheKey : undefined;
         const admission = reserveCustomerRequest(
           key.id,
           ip,
@@ -611,7 +626,7 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
             log.timing,
             stateHeader ? req.headers[stateHeader] : undefined,
             sdk,
-            source.route.clientPreferences?.(req.headers),
+            source.route.clientPreferences?.(req.headers, cacheVariant),
           );
           http = upstream.status;
           const type = upstream.headers.get('content-type')?.split(';')[0].trim().toLowerCase();

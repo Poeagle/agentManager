@@ -15,6 +15,7 @@ import {
   subscriptionPreferences,
   routingHint,
   upstreamFingerprint,
+  upstreamServiceTier,
   upstreamClientMetadata,
   isolatedSessionId,
   subscriptionInput,
@@ -22,7 +23,7 @@ import {
   turnStateScope,
 } from './subscription-request.js';
 import { observeSubscription } from './subscription-usage.js';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { cachedAccountStatus, officialSubscription } from './account-status.js';
 import { allCodexEnvironments, engineForEnvironment, getCodexEnvironment, subscriptionAlias } from './environments.js';
 import { runInCodexEngine } from './engine-context.js';
@@ -257,10 +258,10 @@ export async function sendSubscription(
         : undefined;
   const include = payload.include ?? ['reasoning.encrypted_content'];
   const needsReplay = payload.reasoning && Array.isArray(include) && !include.includes('reasoning.encrypted_content');
-  const fingerprint = upstreamFingerprint(account, email, key, options?.clientPreferences?.turn);
-  // The upstream treats the cache key as the session identity. Both carriers
-  // therefore use one isolated value, and the account namespace keeps two
-  // credentials from sharing it.
+  const fingerprint = upstreamFingerprint(account, email, key, options?.clientPreferences);
+  // The body carries an account-scoped cache key in UUID form, while the
+  // session headers carry the short isolated id. Both stay stable per
+  // conversation, and neither is shared across credentials.
   const sessionId = isolatedSessionId(account, email, key);
   const request = {
     model: payload.model,
@@ -273,8 +274,9 @@ export async function sendSubscription(
     parallel_tool_calls: payload.parallel_tool_calls,
     reasoning: payload.reasoning,
     text: payload.text,
+    service_tier: upstreamServiceTier(payload.service_tier),
     include: needsReplay ? [...include, 'reasoning.encrypted_content'] : include,
-    prompt_cache_key: sessionId,
+    prompt_cache_key: fingerprint.cache,
     client_metadata: upstreamClientMetadata(fingerprint),
   };
   const { timing } = options ?? {};
@@ -315,9 +317,6 @@ export async function sendSubscription(
     });
     const hint = routingHint(request);
     const prefs = options?.clientPreferences;
-    // The upstream only reads the underscore session headers on this endpoint.
-    // No hyphenated alias or request id is forwarded, and the legacy
-    // experiment negotiation is dropped.
     const common = {
       ...headers,
       ...(hint ? { 'x-codex-routing-hint': hint } : {}),
@@ -332,7 +331,19 @@ export async function sendSubscription(
     };
     if (websocket) {
       checkAccess();
-      const result = await subscriptionWebSocket(common, request, signal, checkAccess, timing);
+      // Keep the handshake aliases and embedded metadata out of HTTP fallback.
+      const handshake = {
+        ...common,
+        'session-id': fingerprint.session,
+        'thread-id': fingerprint.thread,
+        'x-client-request-id': fingerprint.requestId ?? randomUUID(),
+      };
+      const frame = {
+        ...request,
+        stream: true,
+        client_metadata: { ...request.client_metadata, 'x-codex-turn-metadata': fingerprint.metadata },
+      };
+      const result = await subscriptionWebSocket(handshake, frame, signal, checkAccess, timing);
       if (result) return result;
       websocket = false;
     }
@@ -405,6 +416,7 @@ export const codexAccounts: AccountSource = {
     return {
       baseUrl:'https://chatgpt.com', chat:false, key:'',
       normalizeResponses: normalizeSubscriptionResponses,
+      normalizeServiceTier: upstreamServiceTier,
       sdkPool: {
         state: sdkState,
         retain: retainSdk,

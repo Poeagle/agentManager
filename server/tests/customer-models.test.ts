@@ -704,7 +704,7 @@ it('uses client language and beta features but derives routing from the submitte
       headers: { 'content-type': 'text/event-stream' },
     }),
   );
-  const result = await send(key, { ...question, service_tier: 'priority' }, {
+  const result = await send(key, { ...question, service_tier: 'fast' }, {
     'accept-language': 'zh-CN, en;q=0.8',
     'x-codex-beta-features': 'fixture_feature',
     'x-codex-routing-hint': 'model=other;tier=priority',
@@ -715,7 +715,10 @@ it('uses client language and beta features but derives routing from the submitte
   const headers = new Headers(init.headers);
   expect(headers.get('accept-language')).toBe('zh-CN, en;q=0.8');
   expect(headers.get('x-codex-beta-features')).toBe('fixture_feature');
-  expect(headers.get('x-codex-routing-hint')).toBe('model=m1');
+  // The caller's tier reaches the upstream, and the gateway ignores a
+  // caller-supplied routing hint in favour of the submitted model.
+  expect(headers.get('x-codex-routing-hint')).toBe('model=m1;tier=priority');
+  expect(JSON.parse(init.body).service_tier).toBe('priority');
   expect(JSON.parse(headers.get('x-codex-turn-metadata')!)).toMatchObject({
     private: 'fixture',
     installation_id: headers.get('x-codex-installation-id'),
@@ -725,7 +728,84 @@ it('uses client language and beta features but derives routing from the submitte
     turn_id: expect.any(String),
     turn_started_at_unix_ms: expect.any(Number),
   });
-  expect(JSON.parse(init.body)).not.toHaveProperty('service_tier');
+});
+
+it('normalizes only direct Responses tiers and rejects invalid tiers before charging a key', async () => {
+  const key = await subscriptionKey();
+  for (const service_tier of [' ', 'other', 1, {}, ['fast']]) {
+    const rejected = await send(key, { ...question, service_tier });
+    expect(rejected.statusCode).toBe(400);
+    expect(rejected.json().error.code).toBe('unsupported_parameter');
+  }
+  const chat = { model: 'm1', messages: [{ role: 'user', content: 'hi' }], service_tier: 'fast' };
+  expect((await send(key, chat, {}, 'chat/completions')).statusCode).toBe(400);
+  expect((await list()).keys[0].requests).toBe(0);
+  expect(upstream).not.toHaveBeenCalled();
+  upstream.mockImplementation(async () => new Response('data: {"type":"response.completed","response":{}}\n\n', {
+    headers: { 'content-type': 'text/event-stream' },
+  }));
+  for (const [service_tier, effective] of [
+    [' FAST ', 'priority'], ['priority', 'priority'], ['flex', 'flex'], ['ultrafast', 'ultrafast'],
+    ['auto', 'auto'], ['default', 'default'], ['scale', 'scale'], [null, undefined], [undefined, undefined],
+  ]) {
+    expect((await send(key, { ...question, service_tier })).statusCode).toBe(200);
+    const init = upstream.mock.calls.at(-1)![1];
+    expect(JSON.parse(init.body).service_tier).toBe(effective);
+    const suffix = effective && ['priority', 'flex', 'ultrafast'].includes(effective) ? `;tier=${effective}` : '';
+    expect(new Headers(init.headers).get('x-codex-routing-hint')).toBe('model=m1' + suffix);
+  }
+});
+
+it('scopes a distinct Codex cache key inside the selected session', async () => {
+  const key = await subscriptionKey();
+  upstream.mockImplementation(async () => new Response('data: {"type":"response.completed","response":{}}\n\n', {
+    headers: { 'content-type': 'text/event-stream' },
+  }));
+  const submit = async (session_id: string, prompt_cache_key: string) => {
+    expect((await send(key, { ...question, prompt_cache_key }, { session_id })).statusCode).toBe(200);
+    const init = upstream.mock.calls.at(-1)![1];
+    const body = JSON.parse(init.body);
+    expect(init.body).not.toContain('private-');
+    return { header: new Headers(init.headers).get('session_id'), session: body.client_metadata.session_id, cache: body.prompt_cache_key };
+  };
+  const first = await submit('private-one', 'private-one');
+  const split = await submit('private-one', 'private-cache');
+  expect(split.header).toBe(first.header);
+  expect(split.session).toBe(first.session);
+  expect(split.cache).not.toBe(first.cache);
+  expect(await submit('private-one', 'private-cache')).toEqual(split);
+  expect((await submit('private-other', 'private-cache')).cache).not.toBe(split.cache);
+});
+
+it('keeps complete turn metadata stable across tool continuations without forwarding client IDs', async () => {
+  const key = await subscriptionKey();
+  upstream.mockImplementation(async () => new Response('data: {"type":"response.completed","response":{}}\n\n', {
+    headers: { 'content-type': 'text/event-stream' },
+  }));
+  const submit = async (turn_id: string, turn_started_at_unix_ms: unknown) => {
+    const value = {
+      turn_id, turn_started_at_unix_ms, window_id: 'private-window', sandbox: 'workspace-write',
+      'session-id': 'private-id', 'X-Codex-Installation-Id': 'private-device', 'x-client-request-id': 'private-request',
+    };
+    const result = await send(key, { ...question, prompt_cache_key: 'private-session' }, {
+      session_id: 'private-session', 'x-codex-turn-metadata': JSON.stringify(value),
+    });
+    expect(result.statusCode).toBe(200);
+    const init = upstream.mock.calls.at(-1)![1];
+    const headers = new Headers(init.headers);
+    const metadata = JSON.parse(headers.get('x-codex-turn-metadata')!);
+    expect(metadata.window_id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(metadata.window_id).toBe(headers.get('x-codex-window-id'));
+    expect(metadata.turn_id).toBe(JSON.parse(init.body).client_metadata.turn_id);
+    expect(JSON.stringify(metadata) + init.body).not.toContain('private-');
+    return metadata;
+  };
+  const start = 1798790909033;
+  const first = await submit('private-turn', start);
+  expect(first.turn_started_at_unix_ms).toBe(start);
+  expect(await submit('private-turn', start)).toEqual(first);
+  expect((await submit('private-next', start)).turn_id).not.toBe(first.turn_id);
+  expect((await submit('private-turn', -1)).turn_started_at_unix_ms).toBeGreaterThan(0);
 });
 
 it('replaces client identity in complete subscription turn metadata and keeps one device per account', async () => {
@@ -749,14 +829,17 @@ it('replaces client identity in complete subscription turn metadata and keeps on
     expect(metadata.session_id).toBe(sent.client_metadata.session_id);
     expect(metadata.thread_id).toBe(sent.client_metadata.thread_id);
     expect(metadata.window_id).toBe(headers.get('x-codex-window-id'));
-    // The upstream only reads the underscore session headers on this endpoint,
-    // and its value is the isolated cache key rather than the raw conversation.
     expect(headers.has('session-id')).toBe(false);
     expect(headers.has('thread-id')).toBe(false);
     expect(headers.has('x-client-request-id')).toBe(false);
     expect(headers.has('openai-beta')).toBe(false);
-    expect(headers.get('session_id')).toBe(sent.prompt_cache_key);
-    expect(metadata.turn_id).toBe(JSON.parse(JSON.stringify(metadata)).turn_id);
+    expect(headers.get('session_id')).toMatch(/^[0-9a-f]{16}$/);
+    expect(headers.get('session_id')).toBe(headers.get('conversation_id'));
+    expect(sent.prompt_cache_key).toBe(sent.client_metadata.session_id);
+    expect(sent.client_metadata).toEqual({
+      installation_id: metadata.installation_id, session_id: metadata.session_id,
+      thread_id: metadata.thread_id, turn_id: metadata.turn_id,
+    });
     expect(metadata.installation_id).not.toBe('secret');
     expect(metadata.thread_id).not.toBe('thread');
     expect(metadata.turn_id).not.toBe(turn);
@@ -865,10 +948,12 @@ it('negotiates subscription WebSockets, only falling back before submission on u
     vi.stubEnv('AGENTMANAGER_CODEX_SUBSCRIPTION_TRANSPORT', 'websocket');
     const first = await send(
       key,
-      { ...question, max_output_tokens: 120 },
+      { ...question, max_output_tokens: 120, service_tier: 'fast' },
       {
         session_id: 'one', 'user-agent': 'client-a', version: 'private-a', originator: 'client-a',
+        'x-client-request-id': 'private-request',
         'x-codex-routing-hint': 'model=wrong;tier=priority',
+        'x-codex-turn-metadata': '{"turn_id":"private-turn","sandbox":"workspace-write"}',
       },
     );
     expect(first.statusCode).toBe(200);
@@ -886,9 +971,13 @@ it('negotiates subscription WebSockets, only falling back before submission on u
     expect(wsRequest.method).toBe('WebSocket');
     expect(JSON.parse(wsRequest.payload)).toEqual(sent[0]);
     expect(wsRequest.headers).toContainEqual(['authorization', '[REDACTED]']);
-    expect(sent[0]).not.toHaveProperty('stream');
+    expect(sent[0]).toMatchObject({ stream: true, service_tier: 'priority' });
+    expect(sent[0].client_metadata['x-codex-turn-metadata']).toBe(handshakes[0]['x-codex-turn-metadata']);
+    expect(JSON.stringify(sent[0])).not.toContain('private-turn');
+    expect(sent[0].prompt_cache_key).toBe(handshakes[0]['session-id']);
+    expect(fallback).toBeUndefined();
     expect(sent[0].max_output_tokens).toBe(120);
-    expect(sent[0].client_metadata['x-codex-installation-id']).toBe(handshakes[0]['x-codex-installation-id']);
+    expect(sent[0].client_metadata.installation_id).toBe(handshakes[0]['x-codex-installation-id']);
     expect(sent[0].client_metadata.thread_id).toBe(
       JSON.parse(String(handshakes[0]['x-codex-turn-metadata'])).thread_id,
     );
@@ -897,10 +986,12 @@ it('negotiates subscription WebSockets, only falling back before submission on u
     const next = await send(
       key,
       { ...question, stream: false },
-      { session_id: 'one', [state]: first.headers[state] as string },
+      { session_id: 'one', [state]: first.headers[state] as string, 'x-client-request-id': 'private-request' },
     );
     expect(next.json()).toEqual(done.response);
     expect(handshakes[1][state]).toBe('private-state');
+    expect(handshakes[0]['x-client-request-id']).not.toBe('private-request');
+    expect(handshakes[0]['x-client-request-id']).toBe(handshakes[1]['x-client-request-id']);
     const lost = await send(key, question);
     expect(lost.body).toContain('response.failed');
     const page = await app.inject({ url: url + '/' + key.id + '/calls', headers: { cookie: admin } });
@@ -930,25 +1021,26 @@ it('negotiates subscription WebSockets, only falling back before submission on u
     expect(upstream).toHaveBeenCalledTimes(1);
     expect(sent).toHaveLength(4);
     expect(fallback).toBeDefined();
-    for (const handshake of handshakes) {
+    for (const [index, handshake] of handshakes.entries()) {
       expect(handshake.originator).toBe('codex_cli_rs');
       expect(handshake.version).toBe('0.166.0');
-      expect(handshake['x-codex-routing-hint']).toBe('model=m1');
+      expect(handshake['x-codex-routing-hint']).toBe(index === 0 ? 'model=m1;tier=priority' : 'model=m1');
       expect(handshake['x-codex-beta-features']).toBe('remote_compaction_v2');
       for (const name of [
-        'user-agent', 'originator', 'version', 'x-codex-routing-hint', 'x-codex-beta-features',
+        'user-agent', 'originator', 'version', 'x-codex-beta-features',
         'x-codex-installation-id',
       ]) {
         expect(handshake[name]).toBe(fallback!.get(name));
       }
-      // The hyphenated session lifetime headers are not part of the upstream
-      // contract, and the window belongs to the isolated thread.
-      expect(handshake['session-id']).toBeUndefined();
-      expect(handshake['thread-id']).toBeUndefined();
-      expect(handshake['x-client-request-id']).toBeUndefined();
+      const turn = JSON.parse(handshake['x-codex-turn-metadata']);
+      expect(handshake['session-id']).toBe(turn.session_id);
+      expect(handshake['thread-id']).toBe(turn.thread_id);
+      expect(handshake['x-client-request-id']).toMatch(/^[0-9a-f-]{36}$/);
       expect(handshake.session_id).toBe(handshake.conversation_id);
       expect(JSON.parse(handshake['x-codex-turn-metadata']).window_id).toBe(handshake['x-codex-window-id']);
     }
+    for (const name of ['session-id', 'thread-id', 'x-client-request-id', 'openai-beta'])
+      expect(fallback!.has(name)).toBe(false);
     expect(handshakes[0].conversation_id).toBe(handshakes[1].conversation_id);
     expect(handshakes[0].conversation_id).not.toBe(handshakes[2].conversation_id);
     expect(handshakes[0].session_id).toBe(handshakes[0].conversation_id);
@@ -1009,7 +1101,9 @@ it('keeps reusable Astra developer instructions in the cached prefix across tool
     expect(forwarded.instructions).toBe(turn.instructions);
     expect(forwarded.input).toEqual(turn.input);
     expect(forwarded.tools).toEqual(localTools);
-    expect(forwarded.prompt_cache_key).toBe(upstream.mock.calls[0][1].headers.conversation_id);
+    expect(forwarded.prompt_cache_key).toBe(forwarded.client_metadata.session_id);
+    expect(upstream.mock.calls[index][1].headers.conversation_id).toBe(upstream.mock.calls[0][1].headers.conversation_id);
+    expect(forwarded.prompt_cache_key).toBe(JSON.parse(upstream.mock.calls[0][1].body).prompt_cache_key);
   }
 });
 
@@ -1154,7 +1248,8 @@ it('lets admins issue directly for a Codex subscription with default limits and 
   expect((await send(key, { ...turn, input: replay }, { conversation_id: 'one' })).body).toBe(sse);
   const resumed = JSON.parse(upstream.mock.calls[2][1].body);
   expect({ ...resumed, client_metadata: undefined }).toEqual({ ...prefix, client_metadata: undefined, input: replay });
-  expect(upstream.mock.calls[2][1].headers.conversation_id).toBe(prefix.prompt_cache_key);
+  expect(upstream.mock.calls[2][1].headers.conversation_id).toMatch(/^[0-9a-f]{16}$/);
+  expect(upstream.mock.calls[2][1].headers.conversation_id).toBe(upstream.mock.calls[1][1].headers.conversation_id);
   expect((await list()).keys[0]).toMatchObject({ requests: 3, receipts: 3 });
   expect(
     (await app.inject({ url: url + '/' + key.id, method: 'DELETE', headers: { cookie: admin } })).statusCode,

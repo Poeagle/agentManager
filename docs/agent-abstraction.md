@@ -49,7 +49,9 @@ Codex 官方订阅从已有的账号采样和模型快照生成临时选项，�
 
 Codex 订阅转发统一使用官方 Codex CLI 出站身份：`User-Agent` 为 `codex_cli_rs/<版本> (Ubuntu 22.4.0; x86_64) xterm-256color`，`originator` 为 `codex_cli_rs`，`version` 与 UA 版本段一致。上游会按客户端身份风控分层，`codex-tui` 身份会被降载，因此统一用 CLI 身份。版本取本次授权所用账号引擎 `initialize.userAgent` 的版本段，缺失、格式异常或低于上游最低版本 0.144.0 时用 0.177.3。HTTP、WebSocket 握手和回退共用这组请求头，忽略调用方的身份头和引擎的系统、终端等环境信息。原生 Codex 会话仍由引擎自行发送。
 
-上游设备指纹按账号收敛。同一订阅账号及登录的 `installation_id` 恒定，`session_id`、`thread_id` 与 `window_id`（`<thread_id>:0`）按隔离会话派生，每次请求生成新的 `turn_id` 和 `turn_started_at_unix_ms`。请求只带 `x-codex-installation-id`、`x-codex-window-id`、`x-codex-turn-metadata` 与下划线的 `session_id`、`conversation_id`，不发送上游不接受的 `session-id`、`thread-id`、`x-client-request-id`，也不发送 `OpenAI-Beta: responses=experimental`。`session_id`、`conversation_id` 和请求体 `prompt_cache_key` 使用同一个 16 位十六进制隔离值；请求体 `client_metadata` 携带与头部同源的身份。
+同一订阅账号及登录共用 `installation_id`。每个隔离会话分别派生会话、线程、窗口 UUID。两个下划线头 `session_id`、`conversation_id` 使用同一个 16 位十六进制值。请求体 `client_metadata` 带 `installation_id`、`session_id`、`thread_id`、`turn_id`，与 `x-codex-turn-metadata` 中的值一致。`prompt_cache_key` 默认使用会话 UUID。客户同时传入会话头和不同的缓存键时，仍按头分组，在该会话内为缓存键单独派生 UUID。提供完整回合 ID 和有效毫秒时间戳时，同回合的工具续写可复用隔离后的回合 ID。缺失时生成新 ID。
+
+HTTP 不发送 `session-id`、`thread-id`、`x-client-request-id` 或 `OpenAI-Beta`。WebSocket 握手额外带这三个身份头和 `OpenAI-Beta: responses_websockets=2026-02-06`，首帧 `response.create` 使用 `stream: true`，并在 `client_metadata` 内嵌与握手一致的 `x-codex-turn-metadata`。回退 HTTP 时不携带这些额外字段。
 
 Codex 订阅支持按 Key 选择直连或 SDK。旧 Key 继续直连。共享网关先按原规则校验账号授权、模型、Key 和限额，只有声明 `acceptsSdk` 的适配器可以启用 SDK。SDK 仅接受以用户消息结束的完整文本历史，支持 instructions、reasoning.effort、Responses 和 Chat 的 JSON 或 SSE 输出。图片、工具调用、输出上限、结构化输出等不兼容参数在手动 Key 计次前返回 400。需要这些能力的客户端请使用直连。SDK 会加入原生上下文，计费 Token 和请求延迟可能发生变化。
 
@@ -67,7 +69,9 @@ SDK 使用 Linux bubblewrap 隔离的 Codex App Server，复用账号引擎核�
 
 `ModelSource.route` 可声明回合状态头。Codex 适配器加密封装上游路由提示，绑定账号登录身份及会话缓存键，15 分钟失效。内部 Responses 网关按原生会话隔离，手动 Key 还要求显式会话标识。客户端在同回合可选回传。无效提示忽略，始终传完整历史。Messages 桥不传此头。网关允许转发上游 429 的有效 `Retry-After`，不因限流自动重发。
 
-与 [Sub2API 的 OAuth 出站身份](https://github.com/Wei-Shaw/sub2api/blob/920c2868da79c98f035e1a8868cab4f971726c4c/backend/internal/config/config.go#L1043-L1051)和[指纹归一化](https://github.com/Wei-Shaw/sub2api/blob/920c2868da79c98f035e1a8868cab4f971726c4c/backend/internal/service/openai_codex_fingerprint.go#L62)对齐：上游端点、官方客户端身份、设备指纹和请求体 `client_metadata` 均按同一方式组装。直连 HTTP 和 WebSocket 共用出站头。`x-codex-routing-hint` 只按最终请求体生成，不采用客户端自报的路由；没有有效档位时只写模型。`x-codex-turn-metadata` 保留客户端提交的其他字段（如 `sandbox`、`thread_source`），但设备、会话、线程、回合和窗口标识一律替换为网关收敛值。适配器同时提取语言和实验功能偏好，未指定实验功能时使用 `remote_compaction_v2`。测试用模拟上游核对请求头、会话分组、断线和回退路径，不能据此推断真实上游的账号策略。
+对照 Sub2API `73c6954c` 的 OAuth HTTP 透传和 WebSocket v2 转发。平台在客户端未提供身份时仍生成隔离标识和缓存键，并默认请求加密推理内容。WebSocket 帧内使用网关隔离后的回合身份。两侧的身份派生规则及缺省字段有差异。
+
+直连 Responses 通过 `ModelSource.route.normalizeServiceTier` 声明服务档位。Codex 将 `fast` 归一为 `priority`，其他支持值为 `priority`、`flex`、`ultrafast`、`auto`、`default`、`scale`。手动 Key 的无效非空档位在计次前返回 400，省略或 `null` 则不发送。`x-codex-routing-hint` 只按最终请求体生成，不采用客户端自报的路由；没有有效档位时只写模型。`x-codex-turn-metadata` 保留客户端提交的其他字段（如 `sandbox`、`thread_source`），但设备、会话、线程、回合和窗口标识一律替换为网关收敛值。适配器同时提取语言和实验功能偏好，未指定实验功能时使用 `remote_compaction_v2`。测试用模拟上游核对请求头、会话分组、断线和回退路径，不能据此推断真实上游的账号策略。
 
 手动 Key 的逐次调用由网关在受理后统一计时。直连和订阅适配器通过 `ModelRequestTiming` 在每次 HTTP 发送前和收到响应头时报告边界，包括订阅刷新后的重试。授权与网络等待分别累计，首个流事件和有效输出由同一条转发流观测。见[调用耗时口径](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。
 
@@ -1018,7 +1022,7 @@ Pi、OpenCode 和 DeepSeek Harness 直接使用平台回环端口和账号固定
 
 客户用 Bearer Key 访问 `GET /models`，其中 `protocol` 表示模型的原生协议。手动 Key 可用 `POST /chat/completions` 调用所有授权模型。原生 Chat 请求直接转发。对于 Responses 模型，网关在受理前转换消息、内嵌图片和函数调用，按转换后的内容计算缓存分组，复用原有的授权、限额与上游适配器。返回普通 Chat 回复或逐段 SSE，按上游回执记一次用量。客户端不请求用量块时仍计量。调用记录保留客户端协议和脱敏的 Chat 内容。流式失败发送脱敏错误，缺少终止事件不视为成功。`POST /responses` 只接受原生 Responses 模型。内部运行时仍使用绑定的协议。
 
-客户提交无状态输入，由客户端执行工具。Chat Completions 只支持函数工具。Responses 的用户消息、函数和自定义工具结果支持内嵌 PNG、JPEG、WebP、GIF 图片，校验数据格式和文件头，内嵌图片在新请求快照中保留为 JSON 字符串。Responses 还支持自定义工具、命名空间、客户端工具查找以及内联的加密推理和调用历史。网关去掉历史项的上游 ID，保留配对的 `call_id`，不转发客户端元数据、缓存选项、流选项与服务档位。随本地工具自动附带的网页搜索、图片生成声明会移除。显式要求托管工具、引用上游会话或远端文件均在受理前拒绝。Responses 请求的缓存键按账号、客户 Key、模型和客户提供的会话标识隔离。同一 Key 下每段对话应使用独立、稳定的标识。依次读取会话请求头、`prompt_cache_key`。两者都缺失时，结合模型、指令、开头的系统和开发者消息、工具及首条用户消息分组，后续追问不参与计算。相同开场可能同组，不能据此识别人或恢复历史。共享 Responses 桥接对会话头按 Provider 和模型派生标识，避免丢失仅随请求头传入的会话信息。上游决定实际命中。模型网关与协议桥接共用 64 MiB 请求体上限，包含完整历史和 Base64 图片。手动 Key 在解析前认证，所有在途手动请求的正文合计最多预留 256 MiB，缺少长度时按 64 MiB 预留，结束或断开时释放。超过单次限制返回 413，预留空间不足返回 429，均不消耗调用额度。转发最长 10 分钟，每个手动 Key 的并发上限为 1–8，默认 4，全进程最多 64 个。UTC 日限在转发前扣一次，失败也占次数，不重发。查模型不扣次数。Codex 订阅回执也会按 agents 和 Key 名称汇总至账号报表，不归入签发人的项目。Token 只累计收到的用量回执，缺失缓存数据时显示未知。Codex 订阅流式响应的类型头缺失或异常时，适配器检查开头最多 8 KiB 的事件格式。确认后原样转发，无法识别时返回脱敏的 `response.failed`。调用记录中的 HTTP 状态来自上游，转发前失败时保留请求的流式标记。撤销阻止后续请求，已发出的请求可继续完成。管理员可在撤销且在途请求结束后单独删除手动 Key，同时清除该 Key 的 IP 统计、调用记录和加密正文。上游账号及独立的订阅报表不受影响。
+客户提交无状态输入，由客户端执行工具。Chat Completions 只支持函数工具。Responses 的用户消息、函数和自定义工具结果支持内嵌 PNG、JPEG、WebP、GIF 图片，校验数据格式和文件头，内嵌图片在新请求快照中保留为 JSON 字符串。Responses 还支持自定义工具、命名空间、客户端工具查找以及内联的加密推理和调用历史。网关去掉历史项的上游 ID，保留配对的 `call_id`，不直接转发客户端元数据、缓存选项和流选项。仅声明服务档位支持的直连 Responses 路由会转发有效档位。随本地工具自动附带的网页搜索、图片生成声明会移除。显式要求托管工具、引用上游会话或远端文件均在受理前拒绝。Responses 请求的缓存键按账号、客户 Key、模型和客户提供的会话标识隔离。同一 Key 下每段对话应使用独立、稳定的标识。依次读取会话请求头、`prompt_cache_key`。两者都缺失时，结合模型、指令、开头的系统和开发者消息、工具及首条用户消息分组，后续追问不参与计算。相同开场可能同组，不能据此识别人或恢复历史。共享 Responses 桥接对会话头按 Provider 和模型派生标识，避免丢失仅随请求头传入的会话信息。上游决定实际命中。模型网关与协议桥接共用 64 MiB 请求体上限，包含完整历史和 Base64 图片。手动 Key 在解析前认证，所有在途手动请求的正文合计最多预留 256 MiB，缺少长度时按 64 MiB 预留，结束或断开时释放。超过单次限制返回 413，预留空间不足返回 429，均不消耗调用额度。转发最长 10 分钟，每个手动 Key 的并发上限为 1–8，默认 4，全进程最多 64 个。UTC 日限在转发前扣一次，失败也占次数，不重发。查模型不扣次数。Codex 订阅回执也会按 agents 和 Key 名称汇总至账号报表，不归入签发人的项目。Token 只累计收到的用量回执，缺失缓存数据时显示未知。Codex 订阅流式响应的类型头缺失或异常时，适配器检查开头最多 8 KiB 的事件格式。确认后原样转发，无法识别时返回脱敏的 `response.failed`。调用记录中的 HTTP 状态来自上游，转发前失败时保留请求的流式标记。撤销阻止后续请求，已发出的请求可继续完成。管理员可在撤销且在途请求结束后单独删除手动 Key，同时清除该 Key 的 IP 统计、调用记录和加密正文。上游账号及独立的订阅报表不受影响。
 
 手动 Key 的校验仍用摘要。新签发的密钥用平台凭据密钥加密存储，只有签发管理员可按需查看有效密钥，撤销时清空密文。旧版只保留摘要的 Key 继续有效，无法恢复原文。按 Key 聚合来源 IP，模型列表探测单独计数。超过 256 个地址后新增地址汇总到其他来源。
 

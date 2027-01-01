@@ -241,6 +241,7 @@ it.each(['pi', 'deepseek', 'opencode', 'freehand'])(
             model,
             input: [{ role: 'user', content: 'hello' }],
             prompt_cache_key: 'random-client-value',
+            service_tier: 'fast',
             tools: [{ type: 'function', name: 'read' }],
             stream,
             max_output_tokens: 100,
@@ -278,23 +279,26 @@ it.each(['pi', 'deepseek', 'opencode', 'freehand'])(
       const identity = new Headers(init.headers);
       expect(identity.get('user-agent')).toBe('codex_cli_rs/' + identity.get('version') + ' (Ubuntu 22.4.0; x86_64) xterm-256color');
       expect(identity.get('originator')).toBe('codex_cli_rs');
-      expect(identity.get('x-codex-routing-hint')).toBe(`model=${body.model}`);
+      expect(body.service_tier).toBe('priority');
+      expect(identity.get('x-codex-routing-hint')).toBe(`model=${body.model};tier=priority`);
       expect(identity.get('x-codex-beta-features')).toBe('remote_compaction_v2');
+      // Body and headers each carry a scoped identity: the body uses the UUID
+      // cache key, the headers the short isolated session id.
       expect(body.prompt_cache_key).not.toBe('random-client-value');
-      expect(identity.get('conversation_id')).toBe(body.prompt_cache_key);
+      expect(identity.get('conversation_id')).not.toBe(body.prompt_cache_key);
+      expect(body.prompt_cache_key).toBe(body.client_metadata.session_id);
       // Only the underscore session headers reach this upstream endpoint.
-      expect(identity.get('session_id')).toBe(body.prompt_cache_key);
+      expect(identity.get('session_id')).toBe(identity.get('conversation_id'));
       expect(identity.get('session-id')).toBeNull();
       expect(identity.get('thread-id')).toBeNull();
       expect(identity.get('x-client-request-id')).toBeNull();
       expect(identity.get('openai-beta')).toBeNull();
-      expect(identity.get('x-codex-installation-id')).toBe(body.client_metadata['x-codex-installation-id']);
+      expect(identity.get('x-codex-installation-id')).toBe(body.client_metadata.installation_id);
       expect(body.client_metadata).toEqual({
-        'x-codex-installation-id': expect.any(String),
+        installation_id: expect.any(String),
         session_id: JSON.parse(identity.get('x-codex-turn-metadata')!).session_id,
         thread_id: JSON.parse(identity.get('x-codex-turn-metadata')!).thread_id,
         turn_id: JSON.parse(identity.get('x-codex-turn-metadata')!).turn_id,
-        'x-codex-window-id': identity.get('x-codex-window-id'),
       });
       return body.prompt_cache_key;
     });
@@ -316,8 +320,12 @@ it.each(['pi', 'deepseek', 'opencode', 'freehand'])(
     expect(turns[0].session_id).toBe(turns[1].session_id);
     expect(turns[0].session_id).not.toBe(turns[2].session_id);
     expect(turns[0].installation_id).toBe(turns[2].installation_id);
-    expect(turns[0].window_id).toBe(turns[0].thread_id + ':0');
+    expect(turns[0].window_id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(turns[0].window_id).toBe(turns[1].window_id);
+    expect(turns[0].window_id).not.toBe(turns[2].window_id);
     expect(calls[0]).toBeTruthy();
+    // The cache key follows the isolated conversation, so reconnecting keeps it
+    // and a different conversation starts a new one.
     expect(calls[0]).toBe(calls[1]);
     expect(calls[0]).not.toBe(calls[2]);
     await request('third', true, true);

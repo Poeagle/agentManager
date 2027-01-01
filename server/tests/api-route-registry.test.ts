@@ -178,6 +178,9 @@ it('classifies every registered API route and rejects obsolete dashboard operati
     const responses = catalog.describe('POST /api/v1/responses',grants);
     expect(responses).toMatchObject({transport:'user',parameters:expect.stringContaining('client tool_search')});
     expect(responses?.parameters).toContain('response.failed');
+    expect(responses?.parameters).toContain('service_tier (fast maps to priority');
+    expect(catalog.search('Codex 订阅直连服务档位',grants,1,'POST')).toMatchObject([
+      {endpoint_id:'POST /api/v1/responses',transport:'user'}]);
     expect(responses?.invoke).toBeUndefined();
     expect(catalog.search('客户调用 Responses 模型',grants,1,'POST')).toMatchObject([
       {endpoint_id:'POST /api/v1/responses',transport:'user'}]);

@@ -35,12 +35,13 @@ export function subscriptionClient(userAgent: string | null): Record<string, str
   };
 }
 
-type TurnMetadata = NonNullable<ModelRequestOptions['clientPreferences']>['turn'];
+type ClientPreferences = NonNullable<ModelRequestOptions['clientPreferences']>;
+const identityAlias = /^(?:(?:x-codex-)?(?:installation|window|session|thread|turn|conversation)[_-]id|x-client-request-id|x-codex-turn-metadata)$/i;
 
 // Client turn metadata is optional context. Keep scalar entries and let the
 // gateway overwrite the identity fields, so no caller-supplied device or
 // session identifier reaches the upstream.
-function parseTurnMetadata(raw?: string): TurnMetadata {
+function parseTurnMetadata(raw?: string): ClientPreferences['turn'] {
   if (!raw) return;
   try {
     const object = JSON.parse(raw);
@@ -48,6 +49,7 @@ function parseTurnMetadata(raw?: string): TurnMetadata {
     const entries = Object.entries(object).filter(
       ([name, value]) =>
         /^[A-Za-z0-9_.-]{1,64}$/.test(name) &&
+        (!identityAlias.test(name) || name === 'turn_id') &&
         ((typeof value === 'string' && value.length <= 1024 && /^[\x20-\x7e]*$/.test(value)) ||
           typeof value === 'boolean' ||
           (typeof value === 'number' && Number.isFinite(value))),
@@ -58,13 +60,15 @@ function parseTurnMetadata(raw?: string): TurnMetadata {
   }
 }
 
-export function subscriptionPreferences(headers: NodeJS.Dict<string | string[]>) {
+export function subscriptionPreferences(headers: NodeJS.Dict<string | string[]>, cacheVariant?: string) {
   const read = (name: string) => {
     const raw = headers[name];
     const value = (Array.isArray(raw) ? raw.join(', ') : raw)?.trim();
     return value && value.length <= 1024 && /^[\x20-\x7e]+$/.test(value) ? value : undefined;
   };
   return {
+    cacheVariant,
+    requestId: read('x-client-request-id'),
     language: read('accept-language'),
     betaFeatures: read('x-codex-beta-features'),
     turn: parseTurnMetadata(read('x-codex-turn-metadata')),
@@ -81,15 +85,23 @@ function stableUuid(scope: string) {
 
 export type UpstreamFingerprint = ReturnType<typeof upstreamFingerprint>;
 
-// One device per authorized account and login, one session per login and one
-// thread per isolated conversation. Every request is a new turn of that thread.
-export function upstreamFingerprint(account: string, login: string, key: string, turn?: TurnMetadata) {
+// The installation belongs to the login. Each conversation has its own session,
+// thread and window. A complete turn can span several tool submissions.
+export function upstreamFingerprint(account: string, login: string, key: string, prefs?: ClientPreferences) {
+  const turn = prefs?.turn;
   const installation = stableUuid(JSON.stringify(['codex-installation', account, login]));
   const session = stableUuid(JSON.stringify(['codex-session', key, login]));
+  const cache = prefs?.cacheVariant
+    ? stableUuid(JSON.stringify(['codex-cache', key, login, prefs.cacheVariant]))
+    : session;
   const thread = stableUuid(JSON.stringify(['codex-thread', key, login]));
-  const turnId = randomUUID();
-  const window = thread + ':0';
-  const startedAt = Date.now();
+  const window = stableUuid(JSON.stringify(['codex-window', key, login]));
+  const start = turn?.turn_started_at_unix_ms;
+  const validStart = typeof start === 'number' && Number.isSafeInteger(start) && start > 0;
+  const startedAt = validStart ? start : Date.now();
+  const turnId = validStart && typeof turn?.turn_id === 'string' && turn.turn_id.trim()
+    ? stableUuid(JSON.stringify(['codex-turn', key, login, turn.turn_id, start]))
+    : randomUUID();
   const metadata = JSON.stringify({
     ...turn,
     installation_id: installation,
@@ -99,11 +111,13 @@ export function upstreamFingerprint(account: string, login: string, key: string,
     window_id: window,
     turn_started_at_unix_ms: startedAt,
   });
-  return { installation, session, thread, turn: turnId, window, startedAt, metadata };
+  const requestId = prefs?.requestId
+    ? stableUuid(JSON.stringify(['codex-request', key, login, prefs.requestId]))
+    : undefined;
+  return { installation, session, cache, thread, turn: turnId, window, metadata, requestId };
 }
 
-// The upstream only accepts underscore session headers on a Codex OAuth call.
-// Its value is a short isolated digest, never the prompt cache key.
+// HTTP and WebSocket share the same short session headers.
 export function isolatedSessionId(account: string, login: string, key: string) {
   return createHash('sha256')
     .update(JSON.stringify(['codex-upstream-session', account, login, key]))
@@ -111,23 +125,27 @@ export function isolatedSessionId(account: string, login: string, key: string) {
     .slice(0, 16);
 }
 
-// The request body repeats the identity that its headers already carry.
 export function upstreamClientMetadata(fingerprint: UpstreamFingerprint) {
   return {
-    'x-codex-installation-id': fingerprint.installation,
-    'x-codex-window-id': fingerprint.window,
+    installation_id: fingerprint.installation,
     session_id: fingerprint.session,
     thread_id: fingerprint.thread,
     turn_id: fingerprint.turn,
   };
 }
 
+export function upstreamServiceTier(value: unknown) {
+  if (typeof value !== 'string') return undefined;
+  const tier = value.trim().toLowerCase();
+  if (tier === 'fast') return 'priority';
+  return ['priority', 'flex', 'auto', 'default', 'scale', 'ultrafast'].includes(tier) ? tier : undefined;
+}
+
 // Only the final upstream body determines routing. Never trust a caller's hint.
 export function routingHint(request: { model: string; service_tier?: unknown }) {
   const model = request.model.trim();
   if (!model || /[;=]|[^\x20-\x7e]/.test(model)) return;
-  const raw = typeof request.service_tier === 'string' ? request.service_tier.trim().toLowerCase() : '';
-  const tier = raw === 'fast' ? 'priority' : raw;
+  const tier = upstreamServiceTier(request.service_tier);
   return tier === 'priority' || tier === 'flex' || tier === 'ultrafast' ? `model=${model};tier=${tier}` : `model=${model}`;
 }
 

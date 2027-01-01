@@ -70,6 +70,9 @@ export type ModelRequestOptions = {
   clientPreferences?: {
     language?: string;
     betaFeatures?: string;
+    requestId?: string;
+    // A separate prompt cache key is scoped inside the resolved conversation.
+    cacheVariant?: string;
     turn?: Record<string, string | number | boolean>;
   };
 };
@@ -99,11 +102,16 @@ export interface ModelSource {
     sdkPool?: SdkPool;
     acceptsSdk?: (payload: Record<string, unknown>) => boolean;
     promptCacheKey?: boolean;
+    // Direct Responses only. Return the upstream tier or undefined for an invalid value.
+    normalizeServiceTier?: (value: unknown) => string | undefined;
     // Translate supported aliases before the gateway validates inline tools and groups the request.
     normalizeResponses?: (payload: Record<string, unknown>, originalChat?: Readonly<Record<string, unknown>>) => void;
     // Only adapters that issue scoped, opaque continuation values opt in.
     turnStateHeader?: string;
-    clientPreferences?: (headers: NodeJS.Dict<string | string[]>) => ModelRequestOptions['clientPreferences'];
+    clientPreferences?: (
+      headers: NodeJS.Dict<string | string[]>,
+      cacheVariant?: string,
+    ) => ModelRequestOptions['clientPreferences'];
     send?: (
       user: string,
       conversation: string,
