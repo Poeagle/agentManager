@@ -472,23 +472,23 @@ it('discovers and updates a Provider multiplier with settings write only', async
   getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('rate-tab','fixture','Rate','running','session','claude',?)").run(admin.id);
   const launch = agentDocsLaunch(getSession('rate-tab')!)!;
   const headers = { authorization: 'Bearer ' + launch.environment.AGENT_MANAGER_COLLABORATION_SESSION };
-  const endpoint_id = 'PUT /api/agent-management/:agentId/providers/:providerId';
+  const endpoint_id = 'PUT /api/agent-management/upstreams';
   const q = '设置 Provider 计费倍率';
   const search = await app.inject({ url: '/api/agent-docs/apis?' + new URLSearchParams({q,method:'PUT',limit:'1'}), headers });
   expect(search.json().endpoints[0]?.endpoint_id).toBe(endpoint_id);
-  const {getAgent} = await import('../src/services/agents/index.js');
-  await getAgent('pi').management.createProvider({id:'rate',kind:'api',apiKey:'fixture',
-    fields:{baseUrl:'https://gateway.invalid/v1',models:['fixture']}});
-  const payload = { endpoint_id, path_params:{agentId:'pi',providerId:'rate'},
-    body:{fields:{providerRateMultiplier:'0.09'}}, request_id:'rate-change' };
-  const saved = await app.inject({method:'POST',url:'/api/agent-docs/invoke',headers,payload});
-  expect(saved.statusCode).toBe(200);
-  expect(saved.json().result.data.state.providers[0].fields).toContainEqual(expect.objectContaining({key:'providerRateMultiplier',value:'0.09'}));
-  const denied = await invocation({...payload,request_id:'rate-denied',body:{fields:{providerRateMultiplier:'2'}}});
+  const body={action:'save_key',name:'rate',baseUrl:'https://gateway.invalid/v1',fields:{protocol:'responses',models:['fixture']}};
+  const invoke=(payload:object)=>app.inject({method:'POST',url:'/api/agent-docs/invoke',headers,payload});
+  const created=await invoke({endpoint_id,body:{...body,apiKey:'fixture'},request_id:'rate-add'});
+  const id=created.json().result.data.keyId;
+  const payload={endpoint_id,body:{...body,id,fields:{...body.fields,providerRateMultiplier:'0.09'}},request_id:'rate-change'};
+  const saved=await invoke(payload);
+  const rate=expect.objectContaining({key:'providerRateMultiplier',value:'0.09'});
+  expect(saved.json().result.data.upstreams[0].keys[0].fields).toContainEqual(rate);
+  const denied=await invocation({...payload,request_id:'rate-denied',body:{...payload.body,fields:{...body.fields,providerRateMultiplier:'2'}}});
   expect(denied.json()).toMatchObject({result:{status:'rejected',status_code:403}});
-  const read = await app.inject({method:'POST',url:'/api/agent-docs/invoke',headers,
-    payload:{endpoint_id:'GET /api/agent-management/:agentId/providers/:providerId',path_params:payload.path_params}});
-  expect(read.json().data.provider.fields).toContainEqual(expect.objectContaining({key:'providerRateMultiplier',value:'0.09'}));
+  const read=await invoke({endpoint_id:'GET /api/agent-management',query:{view:'upstreams'}});
+  expect(read.json().data.upstreams[0].keys[0].fields).toContainEqual(rate);
+  expect(read.json().data.agents[0]).not.toHaveProperty('state');
 });
 
 it('discovers and invokes Claude Provider reports with the caller’s permissions', async () => {
@@ -2003,9 +2003,9 @@ it('issues a customer key only over private transport and revokes it as the curr
   const token = agentDocsLaunch(getSession('customer-tab')!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
   const headers = {authorization:'Bearer '+token};
   const invoke = (payload:object)=>app.inject({url:'/api/agent-docs/invoke',method:'POST',headers,payload});
-  const {getAgent} = await import('../src/services/agents/index.js');
-  await getAgent('pi').management.createProvider({id:'fixture',kind:'api',apiKey:'fixture',
-    fields:{baseUrl:'https://gateway.invalid/v1',models:['fixture']}});
+  const {changeUpstreams}=await import('../src/services/agents/api-upstreams.js');
+  await changeUpstreams({action:'save_key',name:'fixture',apiKey:'fixture',baseUrl:'https://gateway.invalid/v1',
+    fields:{protocol:'responses',models:['fixture']}},admin.id);
   const list = {endpoint_id:'GET /api/agent-management/customer-keys'};
   const inventory = (await invoke(list)).json().data;
   const account = inventory.accounts[0].id;

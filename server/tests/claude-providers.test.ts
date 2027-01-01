@@ -127,13 +127,14 @@ it('checks every selected model without preflighting the wider detected catalog'
   ]);
   expect(readAgentManagement('claude').providers[0]).toMatchObject({fields:{models:['claude-fable-5','claude-haiku-4-5','claude-sonnet-5-5'],defaultModel:'claude-haiku-4-5'}});
 });
-it('keeps a valid configuration when an ambiguous provider preflight fails',async()=>{
+it('refuses independent API creation before any Claude network operation',async()=>{
   vi.stubGlobal('fetch',vi.fn().mockRejectedValue(new Error('network timeout')));
   await expect(claudeManagement({id:'claude',label:'Claude'} as any).createProvider({
     id:'deepseek',apiKey:'secret',
     fields:{baseUrl:'https://api.deepseek.com/anthropic',models:['deepseek-chat'],defaultModel:'deepseek-chat'},
-  })).rejects.toThrow('配置已保存，可稍后重新测试连接');
-  expect(claudeProviderForEnvironment('claude-provider:deepseek')).toMatchObject({models:['deepseek-chat']});
+  })).rejects.toMatchObject({statusCode:409});
+  expect(fetch).not.toHaveBeenCalled();
+  expect(readAgentManagement('claude').providers).toEqual([]);
 });
 
 describe('Claude managed providers',()=>{

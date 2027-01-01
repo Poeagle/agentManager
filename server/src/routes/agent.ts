@@ -99,7 +99,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.104.0',
+    version:'7.105.0',
     updatedAt:'2027-01-01',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -1282,9 +1282,14 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     if (req.query.view!==undefined) return reply.code(400).send({error:'Unknown view',fields:['view']});
     return {...getAgentApiContract(),agents:agentDescriptors()};
   });
-  app.get('/agent-management',async(req,reply)=>{
+  app.get<{Querystring:{view?:string}}>('/agent-management',async(req,reply)=>{
     if(!requirePermission(req,reply,'settings','read'))return;
     const agents=agentDescriptors();
+    if(req.query.view!==undefined && req.query.view!=='upstreams')return reply.code(400).send({error:'Unknown view',fields:['view']});
+    if(req.query.view==='upstreams'){
+      const engines=agents.filter(a=>getAgent(a.id).management.initializeApiKey);
+      return {agents:engines.map(agent=>({agent})),apiEngines:engines.map(a=>a.id),upstreams:listUpstreams()};
+    }
     if (selectsOnly(req,'agents.agent.id')) return {agents:agents.map(agent=>({agent}))};
     const management=await Promise.all(agents.map(async agent=>{
       const port=getAgent(agent.id).management;
@@ -1344,17 +1349,10 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     if(!requirePermission(req,reply,'settings','write'))return;
     try{
       const agent=getAgent(req.params.agentId);
+      if(req.body?.endpoint!==undefined||req.body?.apiKey!==undefined)return reply.code(409).send({error:'请在 API 上游探测 Key'});
       if(agent.management.detectModels) return {models:await agent.management.detectModels(req.body)};
       return reply.code(409).send({error:'当前 Agent 不支持独立模型探测'});
     }catch(error){return reply.code((error as any)?.statusCode||400).send({error:error instanceof Error?error.message:'模型探测失败'});}
-  });
-  app.post<{Params:{agentId:string};Body:{providerId?:string;endpoint?:string;apiKey?:string}}>('/agent-management/:agentId/detect-provider',async(req,reply)=>{
-    if(!requirePermission(req,reply,'settings','write'))return;
-    try{
-      const management=getAgent(req.params.agentId).management;
-      if(!management.detectProvider)return reply.code(409).send({error:'当前 Agent 不支持协议探测'});
-      return await management.detectProvider(req.body||{});
-    }catch(error){return reply.code((error as any)?.statusCode||400).send({error:error instanceof Error?error.message:'Provider 探测失败'});}
   });
   app.get<{Params:{agentId:string}}>('/agent-management/:agentId/model-configs',async(req,reply)=>{
     if(!requirePermission(req,reply,'settings','read'))return;
@@ -1403,13 +1401,11 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
   });
 
   registerSubscriptionRoutes(app);
-  app.post<{Params:{agentId:string};Body:{id?:string;name?:string;kind?:string;enabled?:boolean;apiKey?:string;fields?:Record<string,string|boolean|string[]|null>}}>('/agent-management/:agentId/providers',async(req,reply)=>{
+  app.put<{Params:{agentId:string;providerId:string};Body:{name?:string;fields?:Record<string,string|boolean|string[]|null>}}>('/agent-management/:agentId/providers/:providerId',async(req,reply)=>{
     if(!requirePermission(req,reply,'settings','write'))return;
-    try{return {state:await getAgent(req.params.agentId).management.createProvider(req.body||{},req.user!.id)};}
-    catch(error){return reply.code((error as any)?.statusCode||400).send({error:error instanceof Error?error.message:'添加 Provider 失败'});}
-  });
-  app.put<{Params:{agentId:string;providerId:string};Body:{name?:string;kind?:string;enabled?:boolean;apiKey?:string;fields?:Record<string,string|boolean|string[]|null>}}>('/agent-management/:agentId/providers/:providerId',async(req,reply)=>{
-    if(!requirePermission(req,reply,'settings','write'))return;
+    const port=getAgent(req.params.agentId).management;
+    if(!port.canEditAccount?.(req.params.providerId,req.body))
+      return reply.code(409).send({error:'API 配置由上游管理'});
     try{return {state:await getAgent(req.params.agentId).management.updateProvider(req.params.providerId,req.body||{},undefined,req.user!.id)};}
     catch(error){return reply.code((error as any)?.statusCode||400).send({error:error instanceof Error?error.message:'保存 Provider 失败'});}
   });
@@ -1423,8 +1419,11 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       return provider?{provider}:reply.code(404).send({error:'Provider 不存在'});
     }catch(error){return reply.code((error as any)?.statusCode||400).send({error:error instanceof Error?error.message:'读取 Provider 状态失败'});}
   });
-  app.put<{Params:{agentId:string;providerId:string};Body:{name?:string;kind?:string;enabled?:boolean;apiKey?:string;fields?:Record<string,string|boolean|string[]|null>}}>('/agent-management/:agentId/providers/:providerId/update-stream',async(req,reply)=>{
+  app.put<{Params:{agentId:string;providerId:string};Body:{name?:string;fields?:Record<string,string|boolean|string[]|null>}}>('/agent-management/:agentId/providers/:providerId/update-stream',async(req,reply)=>{
     if(!requirePermission(req,reply,'settings','write'))return;
+    const port=getAgent(req.params.agentId).management;
+    if(!port.canEditAccount?.(req.params.providerId,req.body))
+      return reply.code(409).send({error:'API 配置由上游管理'});
     reply.hijack();
     reply.raw.writeHead(200,{
       'Content-Type':'application/x-ndjson; charset=utf-8',
@@ -1452,6 +1451,9 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
   });
   app.delete<{Params:{agentId:string;providerId:string}}>('/agent-management/:agentId/providers/:providerId',async(req,reply)=>{
     if(!requirePermission(req,reply,'settings','write'))return;
+    const port=getAgent(req.params.agentId).management;
+    if(!port.canEditAccount?.(req.params.providerId,req.body))
+      return reply.code(409).send({error:'API 配置由上游管理'});
     try{return {state:await getAgent(req.params.agentId).management.deleteProvider(req.params.providerId,req.user!.id)};}
     catch(error){return reply.code((error as any)?.statusCode||400).send({error:error instanceof Error?error.message:'删除 Provider 失败'});}
   });

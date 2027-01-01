@@ -42,7 +42,7 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
   'DELETE /api/agent-management/customer-keys/:id/record': {input:{id:pathParam},fields:['ok']},
   'DELETE /api/agent-management/customer-keys/:id': {input:{id:pathParam},fields:['ok']},
   'GET /api/agent-management': {
-    input: {},
+    input: {view:query('upstreams')},
     fields: ['agents','upstreams','apiEngines'],
   },
   'PUT /api/agent-management/upstreams': {
@@ -67,12 +67,8 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
     fields: ['state'],
   },
   'POST /api/agent-management/:agentId/detect-models': {
-    input: {refresh: body('boolean'), all: body('boolean'), providerId: body(), endpoint: body(), apiKey: body()},
+    input: {refresh: body('boolean'), all: body('boolean'), providerId: body()},
     fields: ['models'],
-  },
-  'POST /api/agent-management/:agentId/detect-provider': {
-    input: {providerId: body(), endpoint: body(), apiKey: body()},
-    fields: ['protocol', 'models'],
   },
   'PUT /api/agent-management/:agentId/environment': {
     input: {values: body('object'), clear: body('string[]'), restart: body('boolean')},
@@ -86,10 +82,6 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
     input: {models: body('array',true)},
     fields: ['models'],
   },
-  'POST /api/agent-management/:agentId/providers': {
-    input: {id: body(), name: body(), kind: body(), enabled: body('boolean'), apiKey: body(), fields: body('object')},
-    fields: ['state'],
-  },
   'DELETE /api/agent-management/:agentId/providers/:providerId': {
     input: {},
     fields: ['state'],
@@ -99,7 +91,7 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
     fields: ['provider'],
   },
   'PUT /api/agent-management/:agentId/providers/:providerId': {
-    input: {name: body(), kind: body(), enabled: body('boolean'), apiKey: body(), fields: body('object')},
+    input: {name: body(), fields: body('object')},
     fields: ['state'],
   },
   'POST /api/agent-management/:agentId/providers/:providerId/action': {

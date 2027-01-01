@@ -1,3 +1,4 @@
+import {apiSecret, sealed} from '../api-keys.js';
 import {changeApiBindings} from '../api-usage-history.js';
 import { directEndpoint, messagesUrl, protocolSelector } from '../model-routing.js';
 import { authorizedApiProvider } from '../shared-api.js';
@@ -11,7 +12,6 @@ import {runtimeProviders,canUseApiKey,importedProvider} from '../provider-intero
 import {environmentRecord} from '../environment-access.js';
 import { getDb } from '../../../db/index.js';
 import {
-  openAgentSecret,
   readAgentManagement,
   sealAgentSecret,
   updateAgentManagement,
@@ -292,12 +292,7 @@ function providerOrThrow(providerId: string): StoredProvider {
 }
 
 export function claudeProviderApiKey(providerId: string): string {
-  const row = getDb()
-    .prepare('SELECT value FROM settings WHERE key=?')
-    .get(secretKey(providerId)) as { value: string } | undefined;
-  return row?.value
-    ? openAgentSecret(row.value, secretPurpose(providerId))
-    : '';
+  return apiSecret('claude',providerId);
 }
 
 export function nativeClaudeProviderState(): AgentProviderState {
@@ -561,9 +556,7 @@ export function claudeProviderState(
   const configured = !!(
     options.resolveSecret
       ? claudeProviderApiKey(provider.id)
-      : getDb()
-          .prepare('SELECT 1 FROM settings WHERE key=? AND length(value)>0')
-          .get(secretKey(provider.id))
+      : sealed('claude',provider.id)
   );
   const address = stringField(provider, 'baseUrl');
   return {

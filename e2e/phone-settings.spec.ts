@@ -28,7 +28,7 @@ for (const shell of [false, true]) {
         authentication:{mode:'api', method:'API Key'}, fields:[{key:'protocol',value:['responses','gemini','anthropic_messages','chat_completions','gemini'][index]},{key:'baseUrl',value:'https://gateway.invalid/v1'},{key:'providerRateMultiplier',value:'0.2'}],
       }));
       codex.providers = [...providers, ...codex.providers];
-      catalog.upstreams = [{
+      catalog.upstreams = [{id:'gateway',name:'gateway.invalid',baseUrl:'https://gateway.invalid/v1',initialize:[],keys:providers},{
         id:'demo',name:'Studio',baseUrl:'https://studio.invalid/v1',initialize:[],
         keys:['Pro','Build'].map((name,index)=>({...providers[index],name,id:'sample-key-'+index,
           models:['demo-model'],defaultModel:'demo-model',fields:[{key:'protocol',value:index?'gemini':'responses'}]})),
@@ -41,7 +41,7 @@ for (const shell of [false, true]) {
       }}));
       await page.route('**/api/codex/environments', route=>route.fulfill({json:{environments:
         providers.map(({name,id})=>({id:'provider:'+id,name,enabled:true,kind:'provider',auth_mode:'api'}))}}));
-      await page.route('**/api/agent-management', route=>route.fulfill({json:catalog}));
+      await page.route('**/api/agent-management{,?view=upstreams}', route=>route.fulfill({json:catalog}));
       await page.route('**/api/agent-management/codex/providers/sample-*', route=>
         route.fulfill({json:{provider:providers.find(item=>route.request().url().endsWith(item.id))}}));
       await page.route('**/api/codex/environments/*sample-*/insights*', route=>route.fulfill({json:{usage:{
@@ -178,7 +178,7 @@ for (const shell of [false, true]) {
           await expect(content.getByRole('tab',{name:'其他接入'})).toHaveCount(0);
           const more=content.getByRole('button',{name:'筛选和更多配置'});
           await more.tap();
-          await expect(content.getByRole('button',{name:'Anthropic Messages'})).toBeVisible();
+          await expect(content.getByRole('button',{name:'Anthropic Messages'})).toHaveCount(0);
           await more.tap();
           await content.getByRole('button',{name:'新增上游'}).tap();
           const editor=page.getByRole('dialog',{name:'新增上游'});
@@ -223,7 +223,7 @@ for (const shell of [false, true]) {
           await content.evaluate(el=>el.scrollTop=0);
           await atlas.getByRole('button',{name:/查看/}).tap();
           await expect(group.getByText('余额 $91.10 · 已过期')).toBeVisible();
-          await expect(group.getByRole('button',{name:/编辑 Atlas/})).toBeVisible();
+          await expect(group.getByRole('button',{name:/编辑 Key Atlas/})).toBeVisible();
           await page.screenshot({path:info.outputPath('key-details-large.png')});
           await atlas.getByRole('button',{name:/收起/}).tap();
           await expect(group.getByText('余额 $91.10 · 已过期')).toHaveCount(0);
@@ -244,10 +244,8 @@ for (const shell of [false, true]) {
           await expect(models).toHaveAttribute('aria-expanded','true');
           await models.tap();
           await expect(models).toHaveAttribute('aria-expanded','false');
-          await list.getByRole('button',{name:/编辑 .* · Claude/}).first().tap();
-          const edit = page.getByRole('dialog',{name:/编辑 Provider · /});
-          await expect(edit.getByRole('form',{name:'Claude Provider 配置'})).toBeVisible();
-          await edit.getByRole('button',{name:/关闭编辑 Provider/}).tap();
+          await expect(list.getByRole('button',{name:/编辑 .* · Claude/})).toHaveCount(0);
+          await expect(list.getByText('Anthropic',{exact:true}).first()).toBeVisible();
         }
         await expect(content.getByText('正在加载…', { exact: true })).toHaveCount(0);
         await expect(content).not.toBeEmpty();
@@ -267,7 +265,7 @@ for (const shell of [false, true]) {
             await expect(list.locator('thead')).toHaveCount(1);
             for (const target of [content.getByRole('button',{name:'Usage',exact:true}),
               content.getByRole('button',{name:'添加官方账号'}), content.getByRole('button',{name:'重新检测'}),
-              list.getByRole('button',{name:/编辑 .* · Claude/}).first(), list.getByRole('button',{name:/模型/}).first()]) {
+              list.getByRole('button',{name:/模型/}).first()]) {
               const box = await target.boundingBox();
               expect(box?.width).toBeGreaterThanOrEqual(44);
               expect(box?.height).toBeGreaterThanOrEqual(44);
@@ -400,10 +398,14 @@ test.describe('mobile account sessions',()=>{
         await dialog.getByRole('button',{name:'Provider',exact:true}).tap();
         await expect(dialog.getByRole('button',{name:/新增上游|添加 Key|Anthropic Messages/})).toHaveCount(0);
         await dialog.getByRole('tab',{name:'官方账号'}).tap();
-        await expect(dialog.getByRole('button',{name:/查看 .* · Claude/}).first()).toBeVisible();
+        const claude=dialog.getByRole('row').filter({hasText:'Claude'}).first();
+        const models=claude.getByRole('button',{name:/的模型/});
+        await models.tap();
+        await expect(models).toHaveAttribute('aria-expanded','true');
+        await expect(dialog.getByRole('button',{name:'编辑',exact:true})).toHaveCount(0);
         await expect(dialog.getByRole('button',{name:/添加官方账号|编辑 .* ·/})).toHaveCount(0);
         await expect(dialog.getByRole('button',{name:'Usage',exact:true})).toHaveCount(0);
-        expect((await page.request.post('/api/agent-management/claude/providers',{data:{}})).status()).toBe(403);
+        expect((await page.request.put('/api/agent-management/upstreams',{data:{}})).status()).toBe(403);
         await dialog.getByRole('button',{name:'返回管理分类'}).tap();
       }
       await dialog.getByRole('button',{name:'我的账户'}).tap();

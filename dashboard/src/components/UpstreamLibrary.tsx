@@ -36,10 +36,6 @@ type Entry = {
   id: string;
   provider: UpstreamKey;
   duplicate?: number;
-  origin?: string;
-  content?: (row: KeyData) => ReactNode;
-  status?: string;
-  balanceId?: string;
 };
 type Group = ApiUpstream & { entries: Entry[] };
 type Editor =
@@ -54,7 +50,7 @@ function normalize(raw: string) {
   }
 }
 const field = (p: AgentProviderState, key: string) => String(p.fields.find((f) => f.key === key)?.value ?? '');
-function groupByUrl(upstreams: ApiUpstream[], legacy: Entry[]) {
+function groupByUrl(upstreams: ApiUpstream[]) {
   const groups = new Map<string, Group>();
   for (const upstream of upstreams) {
     const url = normalize(upstream.baseUrl);
@@ -72,21 +68,6 @@ function groupByUrl(upstreams: ApiUpstream[], legacy: Entry[]) {
         })),
       ),
     });
-  }
-  const represented = new Set(
-    upstreams.flatMap((u) => u.keys.flatMap((k) => [k, ...(k.variants ?? [])].flatMap((v) => v.sources ?? []))),
-  );
-  for (const item of legacy) {
-    if (represented.has(item.id)) continue;
-    const url = normalize(field(item.provider, 'baseUrl'));
-    if (!groups.has(url))
-      groups.set(url, {
-        ...blank,
-        baseUrl: url,
-        name: URL.canParse(url) ? new URL(url).host : '未配置地址',
-        entries: [],
-      });
-    groups.get(url)!.entries.push(item);
   }
   return [...groups.values()];
 }
@@ -228,24 +209,20 @@ function UpstreamForm({
 export function UpstreamLibrary({
   phone = false,
   upstreams,
-  legacy,
   engines,
   readOnly,
   refresh,
   loading,
   renderKey,
   nav,
-  addProvider,
 }: {
   phone?: boolean;
   upstreams: ApiUpstream[];
-  legacy: Entry[];
   engines: EngineOption[];
   readOnly: boolean;
   refresh: () => void;
   loading: boolean;
   nav: ReactNode;
-  addProvider: ReactNode;
   renderKey: (props: KeyEditor) => ReactNode;
 }) {
   const client = useQueryClient();
@@ -258,8 +235,7 @@ export function UpstreamLibrary({
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<UpstreamResult>();
   const failures = receipt?.initialization.filter((item) => item.status === 'failed') ?? [];
-  const groups = groupByUrl(upstreams, legacy);
-  const nativeBindings = legacy.filter((entry) => entry.provider.kind === 'native');
+  const groups = groupByUrl(upstreams);
   const labels = [...new Set(groups.flatMap((g) => g.entries.map((e) => field(e.provider, 'group'))).filter(Boolean))];
   const filter = labels.includes(groupFilter) ? groupFilter : '';
   const save = useMutation({
@@ -283,7 +259,7 @@ export function UpstreamLibrary({
       setClosed([]);
     }
     client.setQueryData(
-      ['agent-management-list'],
+      ['agent-management-list','api'],
       (old: object | undefined) => old && { ...old, upstreams: result.upstreams },
     );
     for (const query of [
@@ -316,11 +292,11 @@ export function UpstreamLibrary({
   const visible = groups.flatMap((g) => {
     const all = matches([g.name, g.baseUrl]);
     const entries = g.entries.filter(
-      ({ provider: p, origin }) =>
+      ({ provider: p }) =>
         (!filter || field(p, 'group') === filter) &&
         (status === 'all' || p.enabled === (status === 'on')) &&
         (all ||
-          matches([p.name, ...(p.aliases ?? []), origin || '', field(p, 'account'), field(p, 'group'), ...p.models])),
+          matches([p.name, ...(p.aliases ?? []), field(p, 'account'), field(p, 'group'), ...p.models])),
     );
     return entries.length || (all && !filter && status === 'all') ? [{ ...g, visible: entries }] : [];
   });
@@ -388,7 +364,6 @@ export function UpstreamLibrary({
           >
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
           </button>
-          {(!phone || tools) && addProvider}
           {!readOnly && (
             <button
               type="button"
@@ -444,7 +419,7 @@ export function UpstreamLibrary({
           groups={visible}
           readOnly={readOnly}
           phone={phone}
-          nativeBindings={nativeBindings}
+
           open={open}
           closed={closed}
           toggle={(url) => setClosed((old) => (old.includes(url) ? old.filter((item) => item !== url) : [...old, url]))}
@@ -558,10 +533,7 @@ function keyData(entry: Entry & { parent: Group }, columnCount: number, info?: C
             : '—';
   return {
     provider: p,
-    displayName: duplicate ? p.name + ' · ' + duplicate : p.name.trim() || entry.origin || '未命名 Key',
-    needsSetup: !!entry.content && !entry.parent.baseUrl && !p.defaultModel && !p.models.length &&
-      !account && !group && !rate && info?.amount == null && info?.todayRequests == null &&
-      info?.todayActualCost == null && info?.totalActualCost == null,
+    displayName: duplicate ? p.name + ' · ' + duplicate : p.name.trim() || '未命名 Key',
     columnCount,
     info,
     account,
@@ -592,7 +564,6 @@ type KeyActions = {
   phone: boolean;
   readOnly: boolean;
   edit: (provider: UpstreamKey) => void;
-  nativeBindings: Entry[];
   remove: (provider: UpstreamKey) => void;
 };
 
@@ -603,7 +574,6 @@ function KeyTable({
   toggle,
   phone,
   readOnly,
-  nativeBindings,
 }: {
   groups: (Group & { visible: Entry[] })[];
   open: (next: Editor) => void;
@@ -611,7 +581,6 @@ function KeyTable({
   toggle: (url: string) => void;
   phone: boolean;
   readOnly: boolean;
-  nativeBindings: Entry[];
 }) {
   const entries = groups.flatMap((group) => group.visible.map((entry) => ({ ...entry, parent: group })));
 
@@ -632,7 +601,7 @@ function KeyTable({
   const bindings = entries.map((entry) => {
     const p = entry.provider;
     if (readOnly || !p.enabled || closed.includes(entry.parent.baseUrl)) return undefined;
-    return entry.content ? entry.balanceId : 'provider:' + p.id;
+    return 'provider:' + p.id;
   });
   const ids = [...new Set(bindings.filter((id): id is string => !!id))];
   const balances = useQueries({ queries: ids.map(engineBalanceOptions) });
@@ -640,7 +609,7 @@ function KeyTable({
   const rows = entries.map((entry, index) => {
     const binding = bindings[index];
     const key = keyData(entry, columnCount, binding ? byId.get(binding) : undefined);
-    return { entry, ...key, status: entry.status ?? key.status };
+    return { entry, ...key };
   });
   const table = useTableModel(rows, columns);
   // Sort/filter Key values once, then put the children back under their own parent.
@@ -734,15 +703,13 @@ function KeyTable({
               {expanded &&
                 items.map((row) => {
                   const { entry } = row;
-                  return entry.content ? (
-                    <Fragment key={entry.id}>{entry.content(row)}</Fragment>
-                  ) : (
+                  return (
                     <KeyRow
                       key={entry.id}
                       row={row}
                       phone={phone}
                       readOnly={readOnly}
-                      nativeBindings={nativeBindings}
+
                       edit={(current) => open({ type: 'key', group: g, current })}
                       remove={(current) => open({ type: 'delete', group: g, current })}
                     />
@@ -776,14 +743,13 @@ function KeyRow({
   row,
   readOnly,
   edit,
-  nativeBindings,
   remove,
 }: KeyActions & {
   row: KeyData;
 }) {
   const [expanded, setExpanded] = useState(false);
   const { provider: p, displayName, info, account, group, rate, status, money } = row;
-  const native = nativeBindings.find((entry) => p.sources?.includes(entry.id));
+  const native = p.sources?.includes('codex:native');
   const binding = 'provider:' + p.id;
   const client = useQueryClient();
   const refresh = useMutation({
@@ -846,7 +812,7 @@ function KeyRow({
       {!readOnly && (
         <TableActionButton
           aria-label={'删除 Key ' + displayName}
-          title={native ? `本机 ${native.origin} 默认配置仍引用此 Key，无法删除` : undefined}
+          title={native ? '本机默认配置仍引用此 Key，无法删除' : undefined}
           disabled={!!native}
           onClick={() => remove(p)}
         >

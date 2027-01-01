@@ -910,16 +910,13 @@ export const api = {
   agentManagement: {
     saveUpstream:(input:Record<string,unknown>)=>fetchJSON<UpstreamResult>('/agent-management/upstreams',{method:'PUT',body:JSON.stringify(input)}),
     detectKey:(options:{probeModel?:string;upstreamId?:string;baseUrl?:string;providerId?:string;apiKey?:string;protocol?:'responses'|'chat_completions'|'gemini'|'anthropic_messages'})=>fetchJSON<DetectedAgentProvider|{protocol:'anthropic_messages';models:DetectedAgentModel[]}>('/agent-management/upstreams/detect',{method:'POST',body:JSON.stringify(options)}),
-    list: () => fetchJSON<{ upstreams?:ApiUpstream[];apiEngines?:string[];agents: Array<{ agent: AgentDescriptor; state: AgentManagementState }> }>('/agent-management'),
+    list: (view?:'upstreams') => fetchJSON<{ upstreams?:ApiUpstream[];apiEngines?:string[];agents: Array<{ agent: AgentDescriptor; state: AgentManagementState }> }>(view==='upstreams'?'/agent-management?view=upstreams':'/agent-management'),
     modelCatalog: () => fetchJSON<{ models: Array<AgentModelMetadata & { vendor:string; model:string; providers:string[]; updated_at?:string }> }>('/agent-management/model-catalog'),
     get: (agentId: string) => fetchJSON<{ state: AgentManagementState }>(`/agent-management/${encodeURIComponent(agentId)}`),
     provider: (agentId: string, providerId: string) =>
       fetchJSON<{ provider: AgentProviderState }>(`/agent-management/${encodeURIComponent(agentId)}/providers/${encodeURIComponent(providerId)}`),
-    detectModels: (agentId: string, options: { providerId?: string; endpoint?: string; apiKey?: string; all?: boolean } = {}) => fetchJSON<{ models: DetectedAgentModel[] }>(`/agent-management/${encodeURIComponent(agentId)}/detect-models`, {
+    detectModels: (agentId: string, options: { providerId?: string; all?: boolean } = {}) => fetchJSON<{ models: DetectedAgentModel[] }>(`/agent-management/${encodeURIComponent(agentId)}/detect-models`, {
       method: 'POST', body: JSON.stringify({ refresh: true, ...options }),
-    }),
-    detectProvider: (agentId: string, options: { providerId?: string; endpoint?: string; apiKey?: string } = {}) => fetchJSON<DetectedAgentProvider>(`/agent-management/${encodeURIComponent(agentId)}/detect-provider`, {
-      method: 'POST', body: JSON.stringify(options),
     }),
     updateDefaults: (agentId: string, defaults: Record<string, string | boolean | string[] | null>) =>
       fetchJSON<{ state: AgentManagementState }>(`/agent-management/${encodeURIComponent(agentId)}`, {
@@ -953,15 +950,11 @@ export const api = {
       fetchJSON<{ email: string; models: string[]; restarted: boolean; warning?: string; provider: AgentProviderState | null }>(`/agent-management/${encodeURIComponent(agentId)}/gemini-subscription/complete`, {
         method: 'POST', body: JSON.stringify(input),
       }),
-    createProvider: (agentId: string, input: { id?: string; name?: string; kind?: string; enabled?: boolean; apiKey?: string; fields?: Record<string, string | boolean | string[] | null> }) =>
-      fetchJSON<{ state: AgentManagementState }>(`/agent-management/${encodeURIComponent(agentId)}/providers`, {
-        method: 'POST', body: JSON.stringify(input),
-      }),
-    updateProvider: (agentId: string, providerId: string, input: { name?: string; kind?: string; enabled?: boolean; apiKey?: string; fields?: Record<string, string | boolean | string[] | null> }) =>
+    updateProvider: (agentId: string, providerId: string, input: { name?: string; fields?: Record<string, string | boolean | string[] | null> }) =>
       fetchJSON<{ state: AgentManagementState }>(`/agent-management/${encodeURIComponent(agentId)}/providers/${encodeURIComponent(providerId)}`, {
         method: 'PUT', body: JSON.stringify(input),
       }),
-    updateProviderStream: (agentId: string, providerId: string, input: { name?: string; kind?: string; enabled?: boolean; apiKey?: string; fields?: Record<string, string | boolean | string[] | null> }, onProgress?: (progress: AgentOperationProgress) => void) =>
+    updateProviderStream: (agentId: string, providerId: string, input: { name?: string; fields?: Record<string, string | boolean | string[] | null> }, onProgress?: (progress: AgentOperationProgress) => void) =>
       streamProviderOperation(`/agent-management/${encodeURIComponent(agentId)}/providers/${encodeURIComponent(providerId)}/update-stream`, input, 'PUT', onProgress),
     deleteProvider: (agentId: string, providerId: string) =>
       fetchJSON<{ state: AgentManagementState }>(`/agent-management/${encodeURIComponent(agentId)}/providers/${encodeURIComponent(providerId)}`, { method: 'DELETE' }),

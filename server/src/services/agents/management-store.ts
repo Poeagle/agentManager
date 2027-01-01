@@ -103,6 +103,9 @@ export function forEngine(p: StoredProvider, agent: string): StoredProvider {
 // Resolve compatibility bindings at read time. Persist only the binding and
 // its local access/launch settings, even when another provider is updated.
 const referenceFields = new Set(['sharedKeyId','priorRateVersions','sharedSince','legacyBinding','allowedUsers','envKey','codexHome','command','launchArgs']);
+export function keyFields(fields:StoredProvider['fields']) {
+  return Object.fromEntries(Object.entries(fields).filter(([key])=>key!=='baseUrl'&&!referenceFields.has(key)));
+}
 function reference(provider: StoredProvider): StoredProvider {
   if (!provider.fields?.sharedKeyId) return provider;
   const fields = Object.fromEntries(Object.entries(provider.fields).filter(([key]) => referenceFields.has(key)));

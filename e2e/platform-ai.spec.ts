@@ -599,7 +599,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   expect(saved.ok()).toBe(true);
   const {channel} = await saved.json();
   const channelId = channel.id as string;
-  await configureTransferTarget(page,'channel-transfer');
+  const transferKey=await configureTransferTarget(page,'channel-transfer');
   expect((await page.request.post('/api/platform-ai/bindings', {data: {
     channel_id: channelId, external_user_id: 'fixture-owner', user_id: user.id,
   }})).ok()).toBe(true);
@@ -974,7 +974,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   const controls = await (await page.request.get(`/api/sessions/${sessionId}/controls`)).json();
   expect(controls.engine_transfer).toMatchObject({mode:'brief',source_label:'Codex'});
   expect(controls.engine_transfer.history_bytes).toBeGreaterThan(0);
-  expect(controls).toMatchObject({provider:'_codex_transfer-grok',model:'grok-4.7'});
+  expect(controls).toMatchObject({provider:'_codex_'+transferKey,model:'grok-4.7'});
   await nav.getByRole('button',{name:'研发企微群',exact:true}).click();
   const renamedWorkspace=page.getByRole('region',{name:'研发汇报渠道 渠道工作区'});
   await expect(renamedWorkspace.getByRole('combobox',{name:'选择 Engine'})).toHaveValue('codex');

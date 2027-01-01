@@ -11,7 +11,7 @@
 用当前用户调用 `platform_api`，读取需要设置读权限，探测和保存需要写权限。先查 `agent_config.list`，确认地址尚不存在再创建。
 
 ```json
-{"action":"call","resource":"agent_config","operation":"list","select":["upstreams.id","upstreams.name","upstreams.baseUrl","apiEngines"]}
+{"action":"call","resource":"agent_config","operation":"list","query":{"view":"upstreams"},"select":["upstreams.id","upstreams.name","upstreams.baseUrl","apiEngines"]}
 ```
 
 确认需要新增后再调用写入操作。
@@ -50,37 +50,23 @@
 
 按返回字段展示余额 `amount`、币种 `currency`、今日和累计费用 `todayActualCost`、`totalActualCost`、请求数 `todayRequests`、`totalRequests`、Token 数 `todayTokens`、`totalTokens`。可选字段包括 `keyName`、`groupName`、`accountName`、`planName`、`upstreamRate`、`valid`、`expiresAt`、`quotaLimit`、`quotaUsed`、`concurrency`。可选的 `todayInputTokens`、`todayOutputTokens`、`todayCacheReadTokens` 及对应的 `total` 前缀字段为输入、输出和缓存读取量。`rpm`、`tpm` 和 `upstreamStatus` 表示请求速率、Token 速率和上游状态。仅限流的 Key 可能没有余额。保留零值，缺项视为未知。`todayCacheWriteTokens`、`totalCacheWriteTokens` 为缓存写入，`todayCost`、`totalCost` 为标准费用。`dailyUsage` 和 `modelStats` 仅覆盖上游返回的日期和模型，普通 Key 的聚合读数无法还原逐次调用。按需查平均耗时 `averageDurationMs`、分组倍率 `groupRate`、基础倍率 `resolvedRate`、峰时开关 `peakRateEnabled`、倍率观测时间 `rateObservedAt` 和赠送、充值余额 `grantedBalance`、`toppedUpBalance`。
 
-## 调整旧版 Provider 计费倍率
+## 调整上游 Key 计费倍率
 
-Codex、Claude、openCode、dsh、Pi 和 Freehand 共用此操作。按引擎和 ID 用 `provider.read` 检查 `provider.fields` 中的 `providerRateMultiplier`。官方 API 固定 1×，只读。第三方网关没有单独定价时按官方参考价折算。受支持的上游启动时和每 30 秒按实际 Key 同步余额和用量，同一凭据的重复绑定共享采集。Sub2API 同时读取有效倍率 `upstreamRate`，同步成功立即用于后续计费。手动值有效至下次成功同步，失败沿用已有费率。
-
-有设置写权限时，创建可附 `fields.providerRateMultiplier`，仅修改倍率用以下请求。字符串必须为正数，整数最多 4 位，小数最多 6 位。空串清除倍率，恢复按参考原价估算。无效值或修改官方倍率返回 400，权限不足返回 403。
+所有引擎都使用 `upstream.update`。按 `agent_config.list` 的 `view=upstreams` 读取上游和 Key，不检查引擎状态。`save_key` 是完整保存，不是局部补丁：沿用实际名称、启用及可选模型、默认模型和协议，保留初始化和各引擎默认值，省略密钥。下例仅适用于目录只有 model-a 的 Key。
 
 ```json
-{"action":"call","resource":"provider","operation":"update","request_id":"rate-change-1","path_params":{"agentId":"pi","providerId":"<实际 ID>"},"body":{"fields":{"providerRateMultiplier":"0.09"}}}
+{"action":"call","resource":"upstream","operation":"update","request_id":"rate-change-1","body":{"action":"save_key","id":"<Key ID>","upstreamId":"<上游 ID>","name":"研发","fields":{"protocol":"responses","models":["model-a"],"availableModels":["model-a"],"defaultModel":"model-a","providerRateMultiplier":"0.09"}}}
 ```
 
-从返回的 `state.providers` 核对目标配置，按需用 `provider.read` 复查。仅改倍率无需探测、重填密钥或重启。新费率用于后续请求，历史费用保持原值。
+官方 API 固定 1×。第三方倍率为正数字符串，整数最多 4 位、小数最多 6 位，空串清除。按返回的 `upstreams[].keys[].fields` 核对。更改只影响后续请求，Sub2API 有效倍率同步成功后以最新值为准。
 
-## openCode、dsh、Pi 或 Freehand
-
-新建共享 Key 使用上方的 API 上游流程。以下接口兼容已有引擎独立配置。编辑时留空保留原密钥，更换地址须重新填写。不要在对话中索要或输出密钥。
-
-用当前用户调用 `platform_api`。读取配置需要设置读权限，探测和写入需要设置写权限，权限不足返回 403。
+`provider.update` 只改官方账号名称或订阅模型。例如重命名处于账号模式的原生 Codex：
 
 ```json
-{"action":"call","resource":"agent_config","operation":"list","select":["agents.agent.id","agents.state.providerManagement","agents.state.providers.id"]}
+{"action":"call","resource":"provider","operation":"update","request_id":"rename-account-1","path_params":{"agentId":"codex","providerId":"native"},"body":{"name":"研发账号"}}
 ```
 
-`state.providerManagement.editor=api` 表示在目标引擎直接管理。对 `agentId=opencode`、`deepseek`、`pi` 或 `freehand`，用 `agent_config.detect_provider` 传已保存的 `providerId`，或通过安全客户端传 `endpoint` 和 `apiKey`。`provider.create` 接收 `id`、`name`、`kind=api`、`apiKey`、`fields`，其中包含 `baseUrl`、`protocol`（`responses` 或 `chat_completions`）、`models`，可附 `availableModels` 和已启用的 `defaultModel`。同一引擎内 ID 或名称重复返回 409，参数错误返回 400。
-
-```json
-{"action":"call","resource":"provider","operation":"update","request_id":"rename-provider-1","path_params":{"agentId":"pi","providerId":"<实际 ID>"},"body":{"name":"Pi Provider"}}
-```
-
-用 `provider.read` 核对配置，用 `project.list` 的 `launch_providers` 选择[会话](sessions.md)环境。只有用户要求时才用 `provider.delete` 删除配置和密钥，使用中返回 409。
-
-历史 `shared_api` 仅在用户要求转为独立配置时由有来源权限的管理员对原记录调用 `provider.update`，请求体仅传 `{"kind":"api"}`。一次复制当前连接、密钥、启用模型和使用权限，原 Provider 保留，之后分别维护。
+`provider.delete` 仅用于移除订阅。独立的引擎 API 新增和协议探测接口已移除，历史绑定只用于恢复和授权，不能用账号入口修改 Key（409）。
 
 探测 xindu.xyz 的 /v1/responses 时，平台将首次验证的输出上限设为 16 Token。遇到 402 时停止探测，单独核对模型所在分组的调用额度。
 
@@ -95,9 +81,9 @@ Freehand、Pi、OpenCode 和 dsh 通过 API Key 直连 xindu.xyz 的 Responses �
 - 协议为 `gemini` 的 Codex Provider 由本机 Responses 桥接转发到 Gemini `generateContent` 或 `streamGenerateContent`。官方主机 `generativelanguage.googleapis.com` 使用 `x-goog-api-key`，其他兼容地址使用 Bearer。`cloudcode-pa.googleapis.com` 是订阅入口，外层带 project，内层才是 generateContent。Claude 共享该 Provider 时仍调用 `/v1/messages`，先转成 Responses 再进入这条桥。探测在 OpenAI 模型列表无效或主机为官方 Gemini 时读取 `/models`，并用最多 8 个输出 token 的最小生成确认协议，400 给出的不超过 64 的 `maxOutputTokens` 下限会重试一次。
 - Codex 与 Claude 环境列表会显示另一 Agent 中已启用且当前用户有权使用的 Provider。Claude Code 的 Anthropic Messages 请求可经 Responses 或 Chat Completions 上游运行，Codex Responses 请求可经 Anthropic Messages Provider 运行。流式文本、工具调用和工具结果会映射回目标协议。
 - 上游是 `api.x.ai` 或 `cli-chat-proxy.grok.com` 且协议为 Responses 时，同一入口会改写 `tools[].type=custom`，并把返回的 `function_call` 恢复成 `custom_tool_call`。保存的地址以 `/responses` 结尾时不会再拼一次。
-- Grok 订阅由有设置写权限的用户在 Codex 新增 Provider 页授权。网页在 `/api/agent-management/codex/grok-subscription/` 下依次 POST `start`（`automatic:true`，返回 `sessionId`、`authUrl`、`state`、`automatic`）、`models`（同一用户的 `sessionId`，等待时返回 `pending`，手动授权可附 `callback`，取消传 `cancel:true`）和 `complete`（如 `{"sessionId":"…","models":["grok-4.7"],"defaultModel":"grok-4.7"}`，可附 `providerId`、`name`）。预览后由用户选择并保存，默认模型须在已选列表中。旧客户端仍可直接传 `callback` 完成登录。过期后重新开始，保存后检查 `restarted` 和 `warning`。
+- Grok 订阅由有设置写权限的用户在官方账号页授权。网页在 `/api/agent-management/codex/grok-subscription/` 下依次 POST `start`（`automatic:true`，返回 `sessionId`、`authUrl`、`state`、`automatic`）、`models`（同一用户的 `sessionId`，等待时返回 `pending`，手动授权可附 `callback`，取消传 `cancel:true`）和 `complete`（如 `{"sessionId":"…","models":["grok-4.7"],"defaultModel":"grok-4.7"}`，可附 `providerId`、`name`）。预览后由用户选择并保存，默认模型须在已选列表中。旧客户端仍可直接传 `callback` 完成登录。过期后重新开始，保存后检查 `restarted` 和 `warning`。
 
-- Gemini 订阅同样由有设置写权限的用户在 Codex 新增 Provider 页授权。网页在 `/api/agent-management/codex/gemini-subscription/` 下依次 POST `start`（`automatic:true`，返回 `sessionId`、`authUrl`、`state`、`automatic`）、`models`（同一用户的 `sessionId`，等待时返回 `pending`，手动授权可附 `callback`，取消传 `cancel:true`）和 `complete`（如 `{"sessionId":"…","models":["gemini-2.5-flash"],"defaultModel":"gemini-2.5-flash"}`，可附 `providerId`、`name`）。登录使用 Google 账号，本机密封保存刷新令牌和 Code Assist 项目。Codex 仍发 Responses，本机桥把它包进 `generateContent` 后发往 `cloudcode-pa.googleapis.com`。Claude 共用这个 Provider 时先转成 Responses，再走同一条桥。过期后重新开始，保存后检查 `restarted` 和 `warning`。
+- Gemini 订阅同样由有设置写权限的用户在官方账号页授权。网页在 `/api/agent-management/codex/gemini-subscription/` 下依次 POST `start`（`automatic:true`，返回 `sessionId`、`authUrl`、`state`、`automatic`）、`models`（同一用户的 `sessionId`，等待时返回 `pending`，手动授权可附 `callback`，取消传 `cancel:true`）和 `complete`（如 `{"sessionId":"…","models":["gemini-2.5-flash"],"defaultModel":"gemini-2.5-flash"}`，可附 `providerId`、`name`）。登录使用 Google 账号，本机密封保存刷新令牌和 Code Assist 项目。Codex 仍发 Responses，本机桥把它包进 `generateContent` 后发往 `cloudcode-pa.googleapis.com`。Claude 共用这个 Provider 时先转成 Responses，再走同一条桥。过期后重新开始，保存后检查 `restarted` 和 `warning`。
 
 ## 客户模型 API
 

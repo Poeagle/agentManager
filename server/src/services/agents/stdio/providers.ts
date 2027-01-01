@@ -1,32 +1,25 @@
-import {changeApiBindings} from '../api-usage-history.js';
 import { modelEffortChoices, modelAccount, type ModelSource } from '../model-source.js';
 import { refreshStoredProviderBilling } from '../provider-billing.js';
-import { providerModelMetadata, providerRateFields, saveModelRates } from '../provider-pricing.js';
-import { getDb } from '../../../db/index.js';
-import { environmentAccessChanged, environmentUserOverride } from '../environment-access.js';
+import { providerModelMetadata, providerRateFields } from '../provider-pricing.js';
+import { environmentUserOverride } from '../environment-access.js';
 import {
   readAgentManagement,
-  updateAgentManagement,
-  sealAgentSecret,
   type StoredProvider,
 } from '../management-store.js';
-import { applyImageOverride, modelImageOverride, saveApiWindows, saveModelCapabilities, saveModelImageOverrides } from '../model-capabilities.js';
+import { applyImageOverride, modelImageOverride } from '../model-capabilities.js';
 import type {
   AgentManagementPort,
   AgentManagementState,
   AgentProviderState,
-  AgentProviderInput,
 } from '../types.js';
 import type { Driver } from './protocol.js';
 
-import {apiAlias,apiSourceById,assertKeyUnused,apiSources,forEngine,apiSecret,apiSecretName,sealed as sealedCredential} from '../api-keys.js';
-import { fail, endpoint, modelList, credential } from '../api-validation.js';
+import {apiAlias,apiSourceById,apiSources,forEngine,apiSecret,sealed as sealedCredential} from '../api-keys.js';
+import { fail, credential } from '../api-validation.js';
 export function managedProviders(agent: string, owner: ModelSource, limits?: Driver['modelLimits']) {
   const all = () => readAgentManagement(agent).providers;
   const binding = (p: StoredProvider) =>
     (p.kind === 'shared_api' || p.fields.legacyBinding ? 'linked:' : 'api:') + agent + ':' + p.id;
-  const secretName = (id: string) => apiSecretName(agent, id);
-  const purpose = (id: string) => agent + '-provider:' + id;
   function sealed(id: string) {
     return sealedCredential(agent, id);
   }
@@ -48,7 +41,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
       status: configured && enabled ? 'ready' : 'warning',
       statusText:
         kind === 'shared_api'
-          ? '待转为独立配置'
+          ? '历史绑定'
           : !enabled
             ? '已停用'
             : configured
@@ -140,99 +133,6 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
       return owner.route(owner.bindingFor(apiAlias(agent,p.id)), options);
     },
   };
-  function convert(p: StoredProvider, user?: string) {
-    if (!user || !getDb().prepare("SELECT 1 FROM users WHERE id=? AND role='admin' AND disabled=0").get(user))
-      fail('仅管理员可转换旧配置', 403);
-    const original = owner.bindingFor(p.id);
-    const item = owner.choices(user).find((o) => o.id === original);
-    if (!item) fail('原 Provider 不可用或没有使用权限', 403);
-    const users = getDb().prepare('SELECT id FROM users WHERE disabled=0 LIMIT 1001').all() as {
-      id: string;
-    }[];
-    if (users.length > 1000) fail('无法安全迁移使用权限', 409);
-    const allowedUsers = users
-      .filter((u) => owner.choices(u.id).some((o) => o.id === original))
-      .map((u) => u.id);
-    const route = owner.route(original);
-    if (route.send || route.delegated) fail("订阅账号无法转换为 API Key");
-    return {
-      apiKey: route.key,
-      allowedUsers,
-      fields: {
-        baseUrl: route.baseUrl,
-        protocol: route.chat ? 'chat_completions' : 'responses',
-        models: item.models,
-        defaultModel: item.defaultModel,
-      },
-    };
-  }
-  function save(id: string, input: AgentProviderInput, create: boolean, user?: string) {
-    if (
-      typeof id !== 'string' ||
-      !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(id) ||
-      (input.id !== undefined && input.id !== id)
-    )
-      fail('Provider ID 无效');
-    if (input.kind !== undefined && input.kind !== 'api') fail('只支持 API Key');
-    changeApiBindings(() => updateAgentManagement(agent, (current) => {
-      const prior = current.providers.find((p) => p.id === id);
-      if (create && prior) fail('Provider ID 已存在', 409);
-      if (!create && !prior) fail('Provider 不存在', 404);
-      const old = prior?.fields;
-      if (old?.sharedKeyId) fail('请在上游中编辑共享 Key',409);
-      const name = typeof input.name === 'string' ? input.name.trim() : (prior?.name ?? id);
-      if (!name || name.length > 80 || /[\u0000-\u001f]/.test(name)) fail('显示名称无效');
-      if (current.providers.some((p) => p.id !== id && p.name === name)) fail('显示名称已存在', 409);
-      if (prior?.kind === 'shared_api' && (input.kind !== 'api' || Object.keys(input).length !== 1))
-        fail('请先转换旧配置');
-      const migration = prior?.kind === 'shared_api' ? convert(prior, user) : undefined;
-      const data: StoredProvider['fields'] = migration?.fields ?? input.fields ?? {};
-      const baseUrl = endpoint(data.baseUrl ?? old?.baseUrl);
-      const apiKey = migration?.apiKey ?? input.apiKey;
-      if (apiKey !== undefined && typeof apiKey !== 'string') fail('API Key 无效');
-      if (!apiKey && (create || baseUrl !== old?.baseUrl || !sealed(id)))
-        fail('新增或更换地址时请填写 API Key');
-      const models = modelList(data.models ?? old?.models);
-      const available = modelList(
-        data.availableModels ?? [
-          ...new Set([...(Array.isArray(old?.availableModels) ? old.availableModels : []), ...models]),
-        ],
-      );
-      if (models.some((m) => !available.includes(m))) fail('启用的模型不在可选列表中');
-      const defaultModel = data.defaultModel ?? models.find((m) => m === old?.defaultModel) ?? models[0];
-      if (typeof defaultModel !== 'string' || !models.includes(defaultModel)) fail('默认模型必须已启用');
-      const protocol = data.protocol ?? old?.protocol ?? 'responses';
-      if (protocol !== 'responses' && protocol !== 'chat_completions') fail('只支持 OpenAI 兼容协议');
-      if (input.enabled !== undefined && typeof input.enabled !== 'boolean') fail('启用状态无效');
-      const fields: StoredProvider['fields'] = {
-        baseUrl,
-        protocol,
-        models,
-        availableModels: available,
-        defaultModel,
-      };
-      if (migration || old?.legacyBinding) {
-        fields.legacyBinding = true;
-        fields.allowedUsers = migration?.allowedUsers ?? old?.allowedUsers ?? [];
-      }
-      if (data.providerRateMultiplier !== undefined) fields.providerRateMultiplier = data.providerRateMultiplier;
-      else if (old?.baseUrl === baseUrl && old.providerRateMultiplier !== undefined)
-        fields.providerRateMultiplier = old.providerRateMultiplier;
-      saveModelRates(fields, old?.baseUrl === baseUrl ? old : undefined);
-      saveModelCapabilities(fields, old, data.modelCapabilities, available);
-      saveApiWindows(fields, old, data.modelContextOverrides, available);
-      saveModelImageOverrides(fields, old, data.modelImageOverrides, available);
-      if (apiKey)
-        getDb()
-          .prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)')
-          .run(secretName(id), sealAgentSecret(credential(apiKey), purpose(id)));
-      const next = { id, name, kind: 'api', enabled: input.enabled ?? prior?.enabled ?? true, fields };
-      if (prior) Object.assign(prior, next);
-      else current.providers.push(next);
-      return current;
-    }));
-    environmentAccessChanged();
-  }
   function management(base: AgentManagementState): Partial<AgentManagementPort> {
     const inspect = async () => ({
       ...base,
@@ -247,50 +147,6 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
         all()
           .filter((p) => p.kind === 'api' && p.enabled)
           .map(describe),
-      detectProvider: async (input = {}) => {
-        const prior = input.providerId
-          ? all().find((p) => p.id === input.providerId && p.kind === 'api')
-          : undefined;
-        if (input.providerId && !prior) fail('Provider 不存在', 404);
-        const address = endpoint(input.endpoint ?? prior?.fields.baseUrl);
-        if (!input.apiKey && (!prior || address !== prior.fields.baseUrl))
-          fail('新增或更换地址时请填写 API Key');
-        const secret = input.apiKey ? credential(input.apiKey) : key(prior!.id);
-        const result = await owner
-          .probe(address, secret)
-          .catch(() => fail('探测失败，请检查地址、API Key 和兼容协议'));
-        if (JSON.stringify(result).includes(secret)) fail('探测结果包含敏感信息');
-        if (result.protocol === 'gemini') fail('只支持 OpenAI 兼容协议');
-        return result;
-      },
-      createProvider: async (input, user) => {
-        save(input.id ?? '', input, true, user);
-        return inspect();
-      },
-      updateProvider: async (id, input, _progress, user) => {
-        save(id, input, false, user);
-        return inspect();
-      },
-      deleteProvider: async (id) => {
-        changeApiBindings(() => updateAgentManagement(agent, (current) => {
-          const p = current.providers.find((item) => item.id === id);
-          if (!p) fail('Provider 不存在', 404);
-          if (p.fields.sharedKeyId) fail('请在上游中管理共享 Key',409);
-          if (
-            getDb()
-              .prepare(
-                "SELECT 1 FROM sessions WHERE agent_environment_id=? AND status IN ('pending','launching','running','detached','released') LIMIT 1",
-              )
-              .get(binding(p))
-          )
-            fail('仍有 agent 使用此 Provider，请先关闭', 409);
-          assertKeyUnused(apiAlias(agent,id));
-          getDb().prepare('DELETE FROM settings WHERE key=?').run(secretName(id));
-          return { ...current, providers: current.providers.filter((item) => item.id !== id) };
-        }));
-        environmentAccessChanged();
-        return inspect();
-      },
     };
   }
   function metadataFor(id: string) {

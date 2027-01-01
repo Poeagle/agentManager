@@ -3,7 +3,7 @@ import { createHash, randomBytes, createHmac } from 'node:crypto';
 import { getDb } from '../../db/index.js';
 import { openAgentSecret, readAgentManagement, storedManagement, storedLibraryKeys, library, type StoredProvider } from './management-store.js';
 
-// Engine-local keys retain their original identity, grant, and sealed credential.
+// Historical engine bindings retain their original identity and grant.
 // The alias is a routing ID only. It must never be accepted as a stored engine ID.
 export {library,forEngine} from './management-store.js';
 const localSources = new Set<string>();
@@ -25,7 +25,7 @@ export function apiSecretName(agent: string, id: string) {
   return 'agent_management_' + agent + '_provider_secret:' + id;
 }
 export function credentialOwner(agent: string, id: string): [string,string] {
-  if (agent !== library && (id === legacyBinding(agent)?.native || localSources.has(agent))) {
+  if (agent !== library && (legacyBinding(agent) || localSources.has(agent))) {
     const ref = storedManagement(agent).providers.find(p => p.id === id)?.fields?.sharedKeyId;
     if (typeof ref === 'string') return [library,ref];
   }
@@ -59,7 +59,7 @@ export function libraryKeys(): StoredProvider[] {
 }
 
 export function apiSources() {
-  const keys: StoredProvider[] = libraryKeys().map((p) => ({ ...p, kind: 'shared' }));
+  const keys: StoredProvider[] = libraryKeys().filter(p=>p.id.startsWith('_key_')).map((p) => ({ ...p, kind: 'shared' }));
   for (const agent of localSources) {
     for (const p of readAgentManagement(agent).providers) {
       if (p.kind !== 'api' || !p.fields?.baseUrl || !Array.isArray(p.fields.models) || !p.fields.models.length) continue;
@@ -189,18 +189,20 @@ function identity(agent: string, id: string) {
 
 // Native API bindings participate in authorized selection and metering. The
 // upstream editor may only mutate ordinary keys, never a native connection.
-export function keyInventory(scope: 'runtime' | 'editable' = 'runtime') {
+export function keyInventory(scope: 'runtime' | 'editable' | 'migration' = 'runtime') {
   const upstreams = upstreamRows();
   const urls = new Map(upstreams.map((p) => [p.id, String(p.fields.baseUrl)]));
   const names = new Map(upstreams.map((p) => [String(p.fields.baseUrl), p.name]));
   const labels = new Map<string, string>();
   const groups = new Map<string, KeyRef[]>();
-  for (const agent of [library, ...legacySources(), ...localSources]) {
+  const engines = scope === 'editable' ? [] : [...legacySources(), ...localSources];
+  if (scope !== 'migration') engines.unshift(library);
+  for (const agent of engines) {
     const binding=legacyBinding(agent);
     for (const p of readAgentManagement(agent).providers) {
       if (
         !p.fields ||
-        (scope === 'editable' && (p.fields.sharedKeyId || p.id === binding?.native)) ||
+        (scope === 'migration' && (p.fields.sharedKeyId || p.id === binding?.native)) ||
         (p.fields.authMode && p.fields.authMode !== 'api') ||
         p.id === binding?.reserved ||
         (localSources.has(agent) && p.kind !== 'api')
@@ -222,7 +224,7 @@ export function keyInventory(scope: 'runtime' | 'editable' = 'runtime') {
       const token = identity(agent, p.id);
       if (!token) continue;
       const route = binding?.routePrefix ? binding.routePrefix + p.id : localSources.has(agent) ? apiAlias(agent, p.id) : p.id;
-      if (route === p.fields.sharedKeyId) continue;
+
       const local = localSources.has(agent)
         ? (p.fields.legacyBinding ? 'linked:' : 'api:') + agent + ':' + p.id
         : binding?.bindingPrefix
@@ -231,6 +233,8 @@ export function keyInventory(scope: 'runtime' | 'editable' = 'runtime') {
       const label = accountLabel(names.get(url) || parsed.host, p.name, p.fields);
       if (route !== 'native') labels.set('provider:' + route, label);
       if (local) labels.set(local, label);
+      // Keep local metering labels, but never count a migrated route twice.
+      if (route === p.fields.sharedKeyId) continue;
       const key = url + ' ' + token;
       const entries = groups.get(key) ?? [];
       entries.push({ agent, record: p, route, url, local });
@@ -276,7 +280,7 @@ export function uniqueKeyChoices<T extends { id?: string; api_key_id?: string; e
     // its original binding, and a restricted user can only select visible rows.
     const migrated = canonical.agent === library && Array.isArray(canonical.record.fields.apiBindings);
     if (!prior || (current && choice.id === current) ||
-        (choice.enabled !== false && (prior.enabled === false || (migrated && choice === binding)))) {
+        (choice.enabled !== false && (prior.enabled === false || (migrated && choice === binding && byRoute.get(prior.api_key_id ?? '') === canonical)))) {
       selected.set(name, choice);
     }
   }

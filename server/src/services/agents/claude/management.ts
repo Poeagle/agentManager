@@ -12,8 +12,6 @@ import {
   claudeRuntimeProvider,
   claudeProviderState,
   claudeProviderApiKey,
-  createClaudeProvider,
-  deleteClaudeProvider,
   detectClaudeProviderModels,
   enabledClaudeProviders,
   ensureNativeClaudeProvider,
@@ -21,9 +19,6 @@ import {
   nativeClaudeProviderApiKey,
   persistDetectedClaudeModels,
   toggleClaudeProvider,
-  verifyAndCreateClaudeProvider,
-  updateClaudeProvider,
-  updateNativeClaudeProvider,
 } from './providers.js';
 import { readAgentManagement } from '../management-store.js';
 import { providerModelMetadata } from '../provider-pricing.js';
@@ -155,9 +150,9 @@ export function claudeManagement(descriptor: AgentDescriptor): AgentManagementPo
       providers: state.providers,
       providerManagement: {
         ...state.providerManagement,
-        create: true,
-        update: true,
-        delete: true,
+        create: false,
+        update: false,
+        delete: false,
         actions: ['enable', 'disable', 'test'],
         fields: [],
       },
@@ -214,30 +209,6 @@ export function claudeManagement(descriptor: AgentDescriptor): AgentManagementPo
     },
     update: async input => ({ ...await base.update(input), environment: environment() }),
     action: async action => ({ ...await base.action(action), environment: environment() }),
-    createProvider: async input => {
-      await verifyAndCreateClaudeProvider(input).catch(async (error) => {
-        // A temporary network failure must not strand an otherwise valid
-        // configuration. Explicit model/protocol rejection still fails closed.
-        const code = (error as { code?: string })?.code;
-        if (code === 'model_protocol_unavailable') throw error;
-        createClaudeProvider(input);
-        throw Object.assign(
-          Error(`${error instanceof Error ? error.message : '模型预检失败'}；配置已保存，可稍后重新测试连接。`),
-          { statusCode: 502 },
-        );
-      });
-      return inspect(true);
-    },
-    updateProvider: async (providerId, input) => {
-      if (providerId === 'anthropic') updateNativeClaudeProvider(input);
-      else
-      updateClaudeProvider(providerId, input);
-      return inspect(true);
-    },
-    deleteProvider: async providerId => {
-      deleteClaudeProvider(providerId);
-      return inspect(true);
-    },
     providerAction: async (providerId, action) => {
       if(providerId==='anthropic')throw Object.assign(Error('原生 Provider 由 Claude Code 环境配置管理，不能停用或删除'),{statusCode:409});
       if (action === 'test') {

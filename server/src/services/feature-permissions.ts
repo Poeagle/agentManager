@@ -135,7 +135,7 @@ export function featureRequirement(method: string, path: string) {
     if (['channels','bindings'].includes(action)) features.push('channel_config');
     if (['project-notifications','notification-targets'].includes(action)) features.push('channel_notifications');
   }
-  if (family === 'agent-management' && /\/(action|action-stream|detect-models|detect-provider)$/.test(path)) features.push('engine_control');
+  if (family === 'agent-management' && /\/(action|action-stream|detect-models)$/.test(path)) features.push('engine_control');
   if (family === 'agent-management' && sub === 'config-file' && method === 'POST') level='read';
   if (family === 'codex') {
     if (detail === 'preflight') features.push('session_controls');

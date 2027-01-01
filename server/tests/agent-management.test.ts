@@ -172,9 +172,9 @@ describe('agent management routes', () => {
     getDb().prepare('INSERT INTO api_keys(id,user_id,name,token_hash,grants,created_at,expires_at) VALUES(?,?,?,?,?,?,?)').run('test-key',adminId,'test',hashApiKey(key),JSON.stringify({settings:'write',agent_api:'read'}),new Date().toISOString(),new Date(Date.now()+3600000).toISOString());
     const headers={authorization:`Bearer ${key}`};
     expect((await app.inject({url:'/api/agent-management/management_fixture',headers})).statusCode).toBe(200);
-    expect((await app.inject({method:'POST',url:'/api/agent-management/management_fixture/providers',headers,payload:{}})).statusCode).toBe(403);
+    expect((await app.inject({method:'PUT',url:'/api/agent-management/upstreams',headers,payload:{action:'save_upstream',name:'sample',baseUrl:'https://gateway.invalid'}})).statusCode).toBe(403);
     getDb().prepare('UPDATE api_keys SET grants=? WHERE id=?').run(JSON.stringify({settings:'write',agent_api:'write'}),'test-key');
-    expect((await app.inject({method:'POST',url:'/api/agent-management/management_fixture/providers',headers,payload:{}})).statusCode).toBe(200);
+    expect((await app.inject({method:'PUT',url:'/api/agent-management/upstreams',headers,payload:{action:'save_upstream',name:'sample',baseUrl:'https://gateway.invalid'}})).statusCode).toBe(200);
   });
 
   it('reads and writes declared files and reports state', async () => {

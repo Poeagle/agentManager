@@ -1,3 +1,5 @@
+import {apiAlias} from '../src/services/agents/api-keys.js';
+import {migrateEngineKeys} from '../src/services/agents/api-upstreams.js';
 import { config } from '../src/config.js';
 import { runnerGateway } from '../src/services/agents/runner/gateway.js';
 import {sessionEnvironmentRoutes} from '../src/routes/session-environments.js';
@@ -32,7 +34,7 @@ import { sessionRoutes } from '../src/routes/sessions.js';
 import { authHook, createSession, createUser } from '../src/auth.js';
 import { getDb } from '../src/db/index.js';
 import { detachManagedAgents } from '../src/services/agents/host.js';
-import { sealAgentSecret, writeAgentManagement } from '../src/services/agents/management-store.js';
+import { sealAgentSecret, readAgentManagement, writeAgentManagement } from '../src/services/agents/management-store.js';
 import type { AgentStreamSnapshot } from '../src/services/agents/events.js';
 import { managedProviders } from '../src/services/agents/stdio/providers.js';
 import { TurnUsage } from '../src/services/agents/stdio/usage.js';
@@ -68,6 +70,23 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       defaultModel: 'model1',
       baseUrl: 'http://127.0.0.1:1/v1',
     },
+  };
+  // Historical route IDs exercise restore and access checks. New writes use the upstream API.
+  function seedBinding(input:typeof data, target=agent){
+    const {apiKey,...record}=input;
+    const current=readAgentManagement(target);
+    current.providers.push({...record,enabled:true});
+    writeAgentManagement(target,current);
+    getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run('agent_management_'+target+'_provider_secret:'+input.id,sealAgentSecret(apiKey,target+'-provider:'+input.id));
+  }
+  const saveKey=(fields:Record<string,unknown>,headers=write,id='fixture',extra:object={})=>{
+    migrateEngineKeys();
+    const prior=readAgentManagement(agent).providers.find(p=>p.id===id)!;
+    const models=fields.models as string[]??prior.fields.models as string[];
+    const defaultModel=models.includes(String(prior.fields.defaultModel))?prior.fields.defaultModel:models[0];
+    const {baseUrl,...patch}=fields;
+    return app.inject({url:'/api/agent-management/upstreams',method:'PUT',headers,payload:{action:'save_key',id:apiAlias(agent,id),name:prior.name,baseUrl:baseUrl??prior.fields.baseUrl,...extra,
+      fields:{models,defaultModel,protocol:prior.fields.protocol??'responses',...patch}}});
   };
   beforeEach(async () => {
     db = createTestDatabase();
@@ -127,9 +146,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
         'agentmanager_session=' +
         createSession(createUser({ username: 'manager', password: 'password1', role: 'admin' }).id),
     };
-    const response = await app.inject({ url: path, method: 'POST', headers: write, payload: data });
-    expect(response.statusCode).toBe(200);
-    expect(response.body).not.toContain(data.apiKey);
+    seedBinding(data);
   });
   afterEach(async () => {
     detachManagedAgents();
@@ -173,7 +190,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
 
   it('limits a bound input lookup to the selected account and rechecks access', async () => {
     const second = {...data, id:'second', name:'Second', apiKey:'second-fixture'};
-    expect((await app.inject({url:path, method:'POST', headers:write, payload:second})).statusCode).toBe(200);
+    seedBinding(second);
     const {source} = managedProviders(agent, modelAccounts);
     const ids = (id?:string) => source.choices(user,id).map(item => item.id);
     expect(ids()).toEqual(expect.arrayContaining([binding, 'api:'+agent+':second']));
@@ -187,16 +204,24 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
   it('offers the same model efforts in project creation and collaboration', async () => {
     const model = 'gpt-6.3-astra';
     const fields = {...data.fields, defaultModel: model, models: [model, 'model2']};
-    expect((await app.inject({url: path+'/fixture', method: 'PUT', headers: write, payload: {...data, fields}})).statusCode).toBe(200);
+    expect((await saveKey(fields)).statusCode).toBe(200);
     const catalog = (await app.inject({url: '/api/projects', headers: {cookie}})).json().agents;
-    const provider = catalog.find((a: {id:string}) => a.id === agent).launch_providers.find((p: {id:string}) => p.id === binding);
+    const route = 'provider:' + apiAlias(agent, 'fixture');
+    const choices = catalog.find((a: {id:string}) => a.id === agent).launch_providers;
+    const provider = choices.find((p: {id:string}) => p.id === route);
+    expect(provider?.binding_aliases).toContain(binding);
+    expect(choices.some((p: {id:string}) => p.id === binding)).toBe(false);
     const [option] = await engine.launch.modelOptions!(user, 'test', false, binding);
     expect(option.models[0].reasoning_efforts).toContain('medium');
     expect(provider.reasoning_efforts?.[model]).toEqual(option.models[0].reasoning_efforts);
     const query = new URLSearchParams({project_id:'test',agent_id:agent,environment_id:binding});
     const lookup = () => app.inject({url:'/api/sessions/launch-models?'+query, headers:{cookie}});
     expect((await lookup()).json().models).toEqual(option.models);
+    query.set('environment_id',route);
+    expect((await lookup()).json().models).toEqual(option.models);
     deny();
+    expect((await lookup()).statusCode).toBe(404);
+    query.set('environment_id',binding);
     expect((await lookup()).statusCode).toBe(404);
   });
 
@@ -299,10 +324,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       } finally { await connection.close(); }
     }
     expect(tokens.size).toBe(1);
-    const second = await app.inject({method:'POST',url:path,headers:write,payload:{
-      ...data,id:'second',name:'Second',apiKey:'fixture-second',
-    }});
-    expect(second.statusCode).toBe(200);
+    seedBinding({...data,id:'second',name:'Second',apiKey:'fixture-second'});
     expect((await controls()).account_target.environments.map((e:any)=>e.name)).toEqual(['127.0.0.1:1 · Second']);
   });
   it('switches the account in the same engine and keeps public history and permissions',async()=>{
@@ -311,9 +333,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     const root='/api/sessions/'+session.id;
     const controls=async()=>(await app.inject({url:root+'/controls',headers})).json();
     const environment_id='api:'+agent+':second';
-    expect((await app.inject({method:'POST',url:path,headers:write,payload:{
-      ...data,id:'second',name:'Second',apiKey:'fixture-second',fields:{...data.fields,models:['model2'],defaultModel:'model2'},
-    }})).statusCode).toBe(200);
+    seedBinding({...data,id:'second',name:'Second',apiKey:'fixture-second',fields:{...data.fields,models:['model2'],defaultModel:'model2'}});
     expect((await controls()).account_target).toMatchObject({current:binding,environments:[]});
     getDb().prepare("UPDATE users SET role='admin' WHERE id=?").run(user);
     const before=await controls();
@@ -367,8 +387,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     const root = '/api/sessions/' + session.id;
     const controls = async () => (await app.inject({ url: root + '/controls', headers })).json();
     expect((await controls()).engine_targets.map((a: any) => a.id)).toContain(target);
-    const add = await app.inject({ url: '/api/agent-management/' + target + '/providers', method:'POST', headers: write, payload: data });
-    expect(add.statusCode).toBe(200);
+    seedBinding(data,target);
     try {
       const before = await controls();
       expect(before.engine_targets).toContainEqual(expect.objectContaining({ id: target, environments: expect.arrayContaining([{id: environment_id, name:'127.0.0.1:1 · Fixture'}]) }));
@@ -436,39 +455,14 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     expect((await engine.controls.read(context)).model).toBe('model2');
     expect((await update({action:'delete_key',id:keyId})).statusCode).toBe(409);
   });
-  it('owns credentials and model edits independently without changing the source or other engines', async () => {
-    const url = path + '/fixture';
-    const update = (payload: unknown) =>
-      app.inject({ url, method: 'PUT', headers: write, payload: payload as any });
-    expect(
-      (await app.inject({ url: path, method: 'POST', headers: { cookie }, payload: data })).statusCode,
-    ).toBe(403);
-    expect((await app.inject({ url: path, method: 'POST', headers: write, payload: data })).statusCode).toBe(
-      409,
-    );
-    expect((await update({ fields: { baseUrl: 'https://other.invalid' } })).statusCode).toBe(400);
-    expect(
-      (
-        await app.inject({
-          url: path.replace('providers', 'detect-provider'),
-          method: 'POST',
-          headers: write,
-          payload: { providerId: 'fixture', endpoint: 'https://other.invalid' },
-        })
-      ).statusCode,
-    ).toBe(400);
+  it('rotates the shared key without changing the historical binding or other credentials', async () => {
+    migrateEngineKeys();
+    expect((await app.inject({url:path,method:'POST',headers:{cookie},payload:data})).statusCode).toBe(404);
+    expect((await app.inject({url:path,method:'POST',headers:write,payload:data})).statusCode).toBe(404);
+    expect((await saveKey({baseUrl:'https://other.invalid'})).statusCode).toBe(400);
     const own = managedProviders(agent, modelAccounts).source;
     expect(own.route(binding).key === data.apiKey).toBe(true);
-    const saved = await update({
-      name: 'Edited',
-      apiKey: 'rotated-fixture',
-      fields: {
-        models: ['model2'],
-        defaultModel: 'model2',
-        availableModels: ['model1', 'model2'],
-        protocol: 'chat_completions',
-      },
-    });
+    const saved=await saveKey({models:['model2'],defaultModel:'model2',availableModels:['model1','model2'],protocol:'chat_completions'},write,'fixture',{name:'Edited',apiKey:'rotated-fixture'});
     expect(saved.body).not.toContain('rotated-fixture');
     expect(own.route(binding).key === 'rotated-fixture').toBe(true);
     expect(own.route(binding).chat).toBe(true);
@@ -476,7 +470,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     expect(saved.body).not.toContain(data.apiKey);
     expect(engine.environment!.choices!(user)[0]).toMatchObject({ name: 'Edited', models: ['model2'] });
     expect(modelAccounts.choices(user)[0]).toMatchObject({ name: 'Fixture', models: ['model1', 'model2'] });
-    expect((await app.inject({ url, method: 'DELETE', headers: write })).statusCode).toBe(200);
+    expect((await app.inject({url:'/api/agent-management/upstreams',method:'PUT',headers:write,payload:{action:'delete_key',id:apiAlias(agent,'fixture')}})).statusCode).toBe(200);
     expect(engine.environment!.choices!(user).map(p=>p.id)).toEqual(['provider:fixture']);
   });
   it('records shared provider requests once under the selected API key and project', async () => {
@@ -543,9 +537,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
   });
   it('validates Provider rates and prices each gateway request at its own rate', async () => {
     (await import('../src/services/agents/codex/account-status.js')).initAccountStatus();
-    const url = path + '/fixture';
-    const change = (fields: object, headers = write) =>
-      app.inject({ url, method: 'PUT', headers, payload: { fields } });
+    const change=saveKey;
     const rate = (providerRateMultiplier: unknown) => change({ providerRateMultiplier });
     expect((await change({ providerRateMultiplier: '2' }, { cookie })).statusCode).toBe(403);
     for (const value of ['0', '1.1234567', -1, null])
@@ -601,16 +593,15 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
   });
   it('applies the latest successful gateway rate after a temporary manual change', async () => {
     const model = 'gpt-6.2-sol';
-    const response = await app.inject({ url: path, method: 'POST', headers: write,
-      payload: { ...data, id: 'auto', name: 'Auto', fields: { baseUrl: 'https://xindu.xyz/v1', models: [model] } } });
-    expect(response.statusCode).toBe(200);
+    seedBinding({...data,id:'auto',name:'Auto',fields:{...data.fields,baseUrl:'https://xindu.xyz/v1',models:[model],defaultModel:model}});
+    migrateEngineKeys();
     const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
       Response.json({ billing_scope: 'token', resolved_rate_multiplier: 0.4, effective_rate_multiplier: 0.4 }));
     try {
       const read = () => managedProviders(agent, modelAccounts).metadataFor('api:' + agent + ':auto')(model);
       await engine.management.refreshProviderBilling!('auto');
       expect(read().api_pricing?.provider_multiplier).toBe(0.4);
-      await engine.management.updateProvider('auto', { fields: { providerRateMultiplier: '0.6' } });
+      expect((await saveKey({providerRateMultiplier:'0.6'},write,'auto')).statusCode).toBe(200);
       expect(read().api_pricing?.provider_multiplier).toBe(0.6);
       await engine.management.refreshProviderBilling!('auto');
       expect(upstream).toHaveBeenCalledTimes(2);
@@ -620,26 +611,16 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       upstream.mockRestore();
     }
   });
-  it('converts old links once without breaking the saved session handle', async () => {
+  it('retains old links without allowing a new independent credential', async () => {
     writeAgentManagement(agent, {
       defaults: {},
       providers: [{ id: 'fixture', name: 'Old', kind: 'shared_api', enabled: true, fields: {} }],
     });
-    const url = path + '/fixture';
-    const convert = () => app.inject({ url, method: 'PUT', headers: write, payload: { kind: 'api' } });
     const own = managedProviders(agent, modelAccounts).source;
-    const oldKey = modelAccounts.route('provider:fixture').key;
-    await expect(
-      engine.management.updateProvider('fixture', { kind: 'api' }, undefined, user),
-    ).rejects.toMatchObject({ statusCode: 403 });
-    expect((await convert()).statusCode).toBe(200);
-    writeAgentManagement('codex', { defaults: {}, providers: [] });
-    const option = engine.environment!.choices!(user)[0];
-    expect(own.route(option.id).key === oldKey).toBe(true);
-    expect(own.choices(createUser({ username: 'late', password: 'password1' }).id)).toEqual([]);
-    expect(option).toMatchObject({ name: 'Old', id: 'linked:' + agent + ':fixture' });
-    expect((await create(option.id)).statusCode).toBe(200);
-    expect((await app.inject({ url, method: 'DELETE', headers: write })).statusCode).toBe(409);
+    const option='linked:'+agent+':fixture';
+    expect((await app.inject({url:path+'/fixture',method:'PUT',headers:write,payload:{kind:'api'}})).statusCode).toBe(409);
+    expect(own.route(option).key===modelAccounts.route('provider:fixture').key).toBe(true);
+    expect((await create(option)).statusCode).toBe(200);
   });
   if (agent === 'pi') it('refuses to launch without the per-call approval hook', async () => {
     const binary = join(db.dir, 'no-approval.cjs');
@@ -1117,10 +1098,10 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
         await vi.waitFor(async()=>expect((await engine.runtime.read(c)).state).toBe('idle'));
       }
       const expectedWindow = ['pi','deepseek'].includes(agent) ? 128000 : 250000;
-      await engine.management.updateProvider('fixture', { fields: {
+      await saveKey({
         modelCapabilities: JSON.stringify({model2:{context_window:1050000}}),
         modelContextOverrides: JSON.stringify({model2:{context_window:250000}}),
-      }});
+      });
       const {resourceMeter} = await import('../src/services/agent-resource-meter.js');
       expect((await resourceMeter(session)).context_window).toBe(expectedWindow);
       expect((await engine.controls.read(c)).usage?.window).toBe(expectedWindow);
@@ -1535,7 +1516,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     const {warmAutomaticSwitches} = await import('../src/services/agents/automatic-standbys.js');
     const fields = {...data.fields, modelCapabilities:JSON.stringify({model2:{context_window:1050000}}),
       modelContextOverrides:JSON.stringify({model2:{context_window:128000}})};
-    expect((await app.inject({url:path+'/fixture',method:'PUT',headers:write,payload:{...data,fields}})).statusCode).toBe(200);
+    expect((await saveKey(fields)).statusCode).toBe(200);
     getDb().prepare("UPDATE users SET role='admin' WHERE id=?").run(user);
     const {session} = (await create(binding)).json();
     const c = agentContext({...session, project_path:db.dir});
@@ -1797,8 +1778,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
   it('uses the configured engine window for the footer and keeps the official capacity separate', async () => {
     const model = 'gpt-6.2-sol';
     const fields = { ...data.fields, models: [model], defaultModel: model };
-    expect((await app.inject({ url: path + '/fixture', method: 'PUT', headers: write,
-      payload: { ...data, fields } })).statusCode).toBe(200);
+    expect((await saveKey(fields)).statusCode).toBe(200);
     const { session } = (await create(binding, model)).json();
     const c = agentContext({ ...session, project_path: db.dir });
     detachManagedAgents();
@@ -1825,8 +1805,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       models: ['model1', model],
       modelCapabilities: JSON.stringify({ [model]: { context_window: 65000, input_modalities: ['text'] } }),
     };
-    expect((await app.inject({ url: path + '/fixture', method: 'PUT', headers: write,
-      payload: { ...data, fields } })).statusCode).toBe(200);
+    expect((await saveKey(fields)).statusCode).toBe(200);
     const { session } = (await create(binding, model)).json();
     const response = await app.inject({ url: '/api/sessions/' + session.id + '/controls', headers: write });
     expect(response.statusCode).toBe(200);
@@ -1850,8 +1829,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
   it('dispatches an effort-only first task on the provider default without a model lookup by the caller', async () => {
     const model = 'gpt-6.3-astra';
     const fields = { ...data.fields, defaultModel: model, models: [model, 'model2'] };
-    expect((await app.inject({ url: path + '/fixture', method: 'PUT', headers: write,
-      payload: { ...data, fields } })).statusCode).toBe(200);
+    expect((await saveKey(fields)).statusCode).toBe(200);
     const { session } = (await create(binding)).json();
     const token = agentDocsLaunch(manager.getSession(session.id)!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
     const dispatch = async (request_id: string, reasoning_effort: string) => {
@@ -1885,8 +1863,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       { model_id: model, reasoning_efforts: ['default', 'low', 'medium', 'high'] },
       { model_id: 'model2', reasoning_efforts: [] },
     ] });
-    expect((await app.inject({ url: path + '/fixture', method: 'PUT', headers: write,
-      payload: { ...data, fields: { ...fields, protocol: 'chat_completions' } } })).statusCode).toBe(200);
+    expect((await saveKey({...fields,protocol:'chat_completions'})).statusCode).toBe(200);
     expect((await options()).models[0].reasoning_efforts).toEqual([]);
     expect(await dispatch('unsupported-effort', 'medium')).toMatchObject({
       launch_status: 'rejected', initial_message_status: 'rejected',
@@ -1894,12 +1871,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
   });
   it('offers faster reasoning only on compatible Responses models and restores the selection', async () => {
     const model = 'gpt-6.3-astra';
-    const edit = (protocol: string) => app.inject({
-      url: path + '/fixture',
-      method: 'PUT',
-      headers: write,
-      payload: { ...data, fields: { ...data.fields, protocol, models: [...data.fields.models, model] } },
-    });
+    const edit=(protocol:string)=>saveKey({...data.fields,protocol,models:[...data.fields.models,model]});
     expect((await edit('responses')).statusCode).toBe(200);
     const { session } = (await create(binding)).json();
     const c = agentContext({ ...session, project_path: db.dir });
@@ -2214,9 +2186,9 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     expect(manager.isSessionActive(session.id)).toBe(true);
   });
   if (agent === 'freehand') it('applies the configured window on launch and refreshes only between turns on the same session', async () => {
-    const setWindow = (value: number | null) => engine.management.updateProvider('fixture', {fields: {
+    const setWindow = (value: number | null) => saveKey({
       modelContextOverrides: JSON.stringify(value === null ? {} : {model2:{context_window:value}}),
-    }});
+    });
     await setWindow(256000);
     const {session} = (await create(binding)).json();
     const c = agentContext({...session, project_path:db.dir});

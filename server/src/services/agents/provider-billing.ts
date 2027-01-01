@@ -1,5 +1,5 @@
 import {walletDetails,type WalletDetails} from './balance-protocol.js';
-import {library,libraryKeys} from './api-keys.js';
+import {credentialOwner,library,libraryKeys} from './api-keys.js';
 import {readAgentManagement,updateAgentManagement,type StoredProvider} from './management-store.js';
 import {providerBillingSnapshot,saveProviderBillingSnapshot,type ProviderBillingSnapshot} from './provider-pricing.js';
 
@@ -55,6 +55,7 @@ export async function readProviderBilling(baseUrl:string,key:string,options:{fet
 }
 
 export function applyObservedBilling(agentId:string,id:string,baseUrl:string,snapshot:ProviderBillingSnapshot,versions:StoredProvider['fields'][string]|undefined,now=Date.now()){
+ [agentId,id]=credentialOwner(agentId,id);
  const provider=(agentId===library?libraryKeys():readAgentManagement(agentId).providers).find(p=>p.id===id);
  if(!provider?.enabled||provider.fields.baseUrl!==baseUrl||provider.fields.modelRateVersions!==versions)return;
  const previous=providerBillingSnapshot(provider.fields);

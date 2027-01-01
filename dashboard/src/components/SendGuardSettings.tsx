@@ -70,7 +70,7 @@ export function SendGuardSettings({value,canEdit}:{value:string|undefined;canEdi
   const [editor,setEditor]=useState<{index:number;rule:SendGuardRule}|null>(null);
   const rules=policy.rules;
   const catalog=useQuery({
-    queryKey:['agent-management-list'],queryFn:api.agentManagement.list,
+    queryKey:['agent-management-list'],queryFn:()=>api.agentManagement.list(),
     enabled:editor!==null||rules.some(rule=>rule.provider_ids!==undefined),retry:false,
   });
   const providers=new Map<string,string>(catalog.data?.agents.flatMap(({agent,state})=>(state.providers??[]).map(provider=>[

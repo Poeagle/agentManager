@@ -247,10 +247,9 @@ export function stdioAdapter(
       defaults: [],
       diagnostics: [],
       providerManagement: {
-        editor: 'api',
-        create: true,
-        delete: true,
-        update: true,
+        create: false,
+        delete: false,
+        update: false,
         fields: [],
         actions: [],
       },

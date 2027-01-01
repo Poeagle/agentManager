@@ -43,7 +43,6 @@ import {
 import { nativeEngineConfig, updateNativeEngineConfig } from './native-engine-config.js';
 import { displayEngineCommand, normalizeEngineArgs, normalizeEngineCommand } from './engine-command.js';
 import { durableProcessCommand, matchesEngineProcess, processAlive, inspectProcess, socketPid, resolveUnixSocketPath, terminateDetachedProcess, waitForSocketReady } from './process-lifecycle.js';
-import { detectProviderProtocol } from '../provider-probe.js';
 import { codexEngineBaseUrl, codexEngineUsesLocalBridge } from './xai-responses.js';
 import {sealed,libraryKeys,apiSources,sealedApiSecret,routeSecret,assertKeyUnused} from '../api-keys.js';
 import {deriveAgentSecret} from '../management-store.js';
@@ -1447,17 +1446,11 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
         { id: 'update', label: '升级', kind: 'primary', confirm: '将执行 codex update', available: !!executable },
       ],
       providerManagement: {
-        create: true,
+        create: false,
         update: true,
         delete: true,
         actions: ['start', 'stop', 'restart', 'test'],
-        fields: [
-          { key: 'baseUrl', label: 'OpenAI 兼容 API 地址', type: 'text', required: true, placeholder: 'https://api.example.com/v1' },
-          { key: 'envKey', label: 'API Key 环境变量', type: 'text', description: '只保存环境变量名，不保存密钥内容。' },
-          { key: 'codexHome', label: '独立 CODEX_HOME', type: 'text', placeholder: '~/.codex-agentmanager/provider-id' },
-          { key: 'models', label: '模型', type: 'string-list', required: true, placeholder: '每行一个模型 ID' },
-          { key: 'defaultModel', label: '默认模型', type: 'text' },
-        ],
+        fields: [],
       },
       applySemantics: {
         settings: 'new_session',
@@ -1470,6 +1463,18 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
 
   return {
     program: { registry: 'npm', packageName: '@openai/codex', binary: 'codex', command: () => nativeEngineConfig().command },
+    canEditAccount(id, input) {
+      const account=id==='native'?nativeCodexConnectionConfig().authMode!=='api':
+        grokCredentialConfigured(id)||geminiCredentialConfigured(id);
+      if(!account)return false;
+      if(input===undefined)return id!=='native';
+      if(!input||typeof input!=='object'||Array.isArray(input))return false;
+      const {fields}=input as AgentProviderInput;
+      if(Object.keys(input).some(k=>k!=='name'&&k!=='fields'))return false;
+      if(fields===undefined)return true;
+      const allowed=['models','availableModels','defaultModel','modelImageOverrides','modelContextOverrides','modelCapabilities'];
+      return id!=='native'&&!!fields&&Object.keys(fields).every(k=>allowed.includes(k));
+    },
     async initializeApiKey(id) {
       await ensureSharedEngine(id);
       return 'started';
@@ -1642,13 +1647,6 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
       return inspect(false);
     },
     detectModels: async input => {
-      if (input?.endpoint) {
-        const endpoint = new URL(input.endpoint);
-        if (!['http:', 'https:'].includes(endpoint.protocol)) throw Object.assign(Error('Responses API 地址无效'), { statusCode: 400 });
-        const apiKey = input.apiKey?.trim() || (input.providerId && input.providerId !== 'native' && !input.providerId.startsWith('_key_') ? providerApiKey(input.providerId) : '');
-        if (!apiKey) throw Object.assign(Error('请先输入 API Key'), { statusCode: 400 });
-        return probeProviderModels(endpoint.toString(), apiKey);
-      }
       if(input?.providerId==='native'){
         const native=nativeCodexConnectionConfig();
 
@@ -1684,27 +1682,6 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
       }
       const { readEngineModelsForProvider } = await import('./controls.js');
       return readEngineModelsForProvider(input?.providerId, true);
-    },
-    detectProvider: async input => {
-      const provider = input?.providerId && input.providerId !== 'native'
-        ? readAgentManagement('codex').providers.find(item => item.id === input.providerId)
-        : undefined;
-      const endpoint = input?.endpoint?.trim()
-        || (provider && stringField(provider, 'baseUrl'));
-      if (!endpoint) throw Object.assign(Error('请输入 Provider API 地址'), { statusCode: 400 });
-      let parsed: URL;
-      try { parsed = new URL(endpoint); } catch { throw Object.assign(Error('Provider API 地址无效'), { statusCode: 400 }); }
-      if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
-        throw Object.assign(Error('Provider API 地址无效'), { statusCode: 400 });
-      }
-      const apiKey = input?.apiKey?.trim() || (provider ? providerApiKey(provider.id) : '');
-      if (!apiKey) throw Object.assign(Error('请先输入 API Key'), { statusCode: 400 });
-      try {
-        return await detectProviderProtocol(parsed.toString(), apiKey);
-      } catch (error) {
-        if (error && typeof error === 'object' && 'statusCode' in error) throw error;
-        throw Object.assign(Error(`Provider 探测失败：${error instanceof Error ? error.message : String(error)}`), { statusCode: 502 });
-      }
     },
     refreshProviderBilling:async providerId=>refreshStoredProviderBilling('codex',provider=>providerApiKey(provider.id),{providerId}),
     catalogProviders(){

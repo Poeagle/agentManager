@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { getDb, mainWrite } from '../../db/index.js';
 import {
-  apiAlias,
+  apiAlias, apiSourceAgents,
   keyInventory,
   type KeyRef,
   apiSecret,
@@ -22,7 +22,7 @@ import {canUseApiKey} from './provider-interop.js';
 import { credential, endpoint, fail, modelList } from './api-validation.js';
 import {
   readAgentManagement,
-  storedManagement,
+  storedManagement, keyFields, writeAgentManagement,
   sealAgentSecret,
   updateAgentManagement,
   type StoredProvider,
@@ -122,7 +122,8 @@ function describe(p: StoredProvider, baseUrl: string, fixed: boolean): AgentProv
 
 function fixedProtocol(members: KeyRef[]) {
   if (members.some(m => hasNativeBinding(m.record.fields.apiBindings))) return 'responses';
-  return members.map(m => legacyBinding(m.agent)?.protocol).find(Boolean);
+  return members.flatMap(m => Array.isArray(m.record.fields.apiBindings) ? m.record.fields.apiBindings : [])
+    .map(binding => legacyBinding(binding.split(':')[0])?.protocol).find(Boolean);
 }
 
 function describeKey(members: KeyRef[]) {
@@ -142,8 +143,7 @@ function describeKey(members: KeyRef[]) {
   fields.protocol = fixed || fields.protocol || 'responses';
   return {
     ...describe({ ...record, id: route, fields }, url, !!fixed),
-    sources: members.flatMap(m => m.agent !== library ? [m.agent + ':' + m.record.id]
-      : Array.isArray(m.record.fields.apiBindings) ? m.record.fields.apiBindings : []),
+    sources: members.flatMap(m => Array.isArray(m.record.fields.apiBindings) ? m.record.fields.apiBindings : []),
     aliases: [...new Set(members.map((m) => m.record.name))],
   };
 }
@@ -158,11 +158,8 @@ export function listUpstreams() {
   }));
   for (const members of keyInventory('editable').all) {
     const url = members[0].url;
-    let row = rows.find((x) => x.baseUrl === url);
-    if (!row) {
-      row = { id: '', name: new URL(url).host, baseUrl: url, initialize: [], keys: [] };
-      rows.push(row);
-    }
+    const row = rows.find(x => x.baseUrl === url);
+    if (!row) continue;
     const key = describeKey(members);
     const existing = row.keys.find((k) => k.name.trim() === key.name.trim());
     if (!existing) row.keys.push(key);
@@ -235,6 +232,74 @@ function parentFor(data: { upstreamId?: string; baseUrl?: string; id?: string })
   const parent = { id: randomUUID(), name, kind: 'api', enabled: true, fields: { baseUrl, initialize: [] } };
   updateAgentManagement('api-upstreams', (value) => ({ ...value, providers: [...value.providers, parent] }));
   return parent;
+}
+
+// Upgrade the storage owner, not the route: grants, active sessions and metering
+// refer to the old IDs. The engine record becomes a launch/access reference only.
+export function migrateEngineKeys() {
+  const db=getDb();
+  return mainWrite(db,()=>{
+    const candidates=keyInventory('migration').all.flat();
+    const local=apiSourceAgents();
+    const stores=new Map<string,ReturnType<typeof storedManagement>>();
+    for(const agent of new Set([library,'api-upstreams',...local,...candidates.map(m=>m.agent)])) {
+      const row=db.prepare('SELECT value FROM settings WHERE key=?').get('agent_management_'+agent) as {value:string}|undefined;
+      const data=storedManagement(agent);
+      if(row){
+        const raw=JSON.parse(row.value);
+        if(!Array.isArray(raw.providers)||raw.providers.length!==data.providers.length||
+          new Set(data.providers.map(p=>p.id)).size!==data.providers.length)fail('配置格式异常，迁移已取消',409);
+      }
+      stores.set(agent,data);
+    }
+    const keys=stores.get(library)!;
+    const changed=new Set<string>();
+    for(const {agent,record,route,url} of candidates){
+      const parent=parentFor({baseUrl:url})!;
+      if(keys.providers.some(p=>p.id===route)||db.prepare('SELECT 1 FROM settings WHERE key=?').get(apiSecretName(library,route)))
+        fail('上游 Key 标识冲突，迁移已取消',409);
+      const fields=keyFields(record.fields);
+      fields.upstreamId=parent.id;
+      fields.apiBindings=[agent+':'+record.id];
+      fields.protocol=legacyBinding(agent)?.protocol||fields.protocol||'responses';
+      keys.providers.push({id:route,name:record.name,kind:'api',enabled:record.enabled,fields});
+      const secret=apiSecret(agent,record.id);
+      if(!secret)fail('无法迁移旧凭据',409);
+      db.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(apiSecretName(library,route),sealAgentSecret(secret,library+'-provider:'+route));
+      if(db.prepare('DELETE FROM settings WHERE key=?').run(apiSecretName(agent,record.id)).changes!==1)fail('旧凭据迁移失败',409);
+      const ref=stores.get(agent)!.providers.find(p=>p.id===record.id)!;
+      ref.fields.sharedKeyId=route;
+      ref.enabled=true;
+      changed.add(agent);
+    }
+    if(candidates.length)writeAgentManagement(library,keys);
+    // Remove only empty drafts. Historical links and partial configurations are not drafts.
+    for(const agent of local){
+      const store=stores.get(agent)!;
+      store.providers=store.providers.filter(p=>{
+        const f=p.fields;
+        if(p.kind!=='api'||!f||f.sharedKeyId||f.legacyBinding||f.baseUrl||f.defaultModel||f.models?.toString()||f.availableModels?.toString()||
+          db.prepare('SELECT 1 FROM settings WHERE key=?').get(apiSecretName(agent,p.id))||
+          db.prepare('SELECT 1 FROM sessions WHERE agent_environment_id IN (?,?,?) LIMIT 1').get('api:'+agent+':'+p.id,'linked:'+agent+':'+p.id,'provider:'+apiAlias(agent,p.id)))return true;
+        changed.add(agent);
+        return false;
+      });
+    }
+    for(const agent of changed)writeAgentManagement(agent,stores.get(agent)!);
+    return candidates.length;
+  });
+}
+
+function keyReferences(member:KeyRef){
+  const bindings=member.record.fields.apiBindings;
+  if(member.agent!==library||!Array.isArray(bindings))return [];
+  return bindings.flatMap(binding=>{
+    const [agent,id]=binding.split(':');
+    const ref=storedManagement(agent).providers.find(p=>p.id===id&&p.fields.sharedKeyId===member.route);
+    if(!ref)return [];
+    const prefix=legacyBinding(agent)?.bindingPrefix;
+    return [{agent,id,local:prefix?prefix+id:(ref.fields.legacyBinding?'linked:':'api:')+binding}];
+  });
 }
 
 // Explicit local maintenance only. Reuse the openCode route so its existing
@@ -368,25 +433,23 @@ export async function changeUpstreams(body: unknown, user: string) {
         if (hasNativeBinding(m.record.fields.apiBindings))
           fail('本机原生连接仍引用此 Key',409);
         assertKeyUnused(m.route);
-        if (
-          m.local &&
-          getDb()
-            .prepare(
-              "SELECT 1 FROM sessions WHERE agent_environment_id=? AND status IN ('pending','launching','running','detached','released') LIMIT 1",
-            )
-            .get(m.local)
-        )
-          fail('仍有 agent 使用此 Key，请先关闭', 409);
+        for(const ref of keyReferences(m)){
+          if(getDb().prepare("SELECT 1 FROM sessions WHERE agent_environment_id=? AND status IN ('pending','launching','running','detached','released') LIMIT 1").get(ref.local))
+            fail('仍有 agent 使用此 Key，请先关闭',409);
+        }
         release.push(m.route);
       }
     }
     if (data.action === 'delete_key') {
       for (const m of members ?? []) {
-        updateAgentManagement(m.agent, (current) => ({
+        for(const {agent,id} of keyReferences(m)){
+          updateAgentManagement(agent,current=>({...current,providers:current.providers.filter(p=>p.id!==id)}));
+        }
+        updateAgentManagement(library, (current) => ({
           ...current,
           providers: current.providers.filter((p) => p.id !== m.record.id),
         }));
-        getDb().prepare('DELETE FROM settings WHERE key=?').run(apiSecretName(m.agent, m.record.id));
+        getDb().prepare('DELETE FROM settings WHERE key=?').run(apiSecretName(library, m.record.id));
       }
       return;
     }
@@ -396,7 +459,7 @@ export async function changeUpstreams(body: unknown, user: string) {
     savedUrl = url;
     if (members && members[0].url !== url) fail('Key 不能转移到其他上游');
     if (
-      inventory.all.some(
+      !members?.some(m=>m.route===data.id && m.record.name.trim()===data.name) && inventory.all.some(
         (group) => group !== members && group.some((m) => m.url === url && m.record.name.trim() === data.name),
       )
     )
@@ -413,9 +476,8 @@ export async function changeUpstreams(body: unknown, user: string) {
         ? targets.filter((agent) => !selected?.record.enabled || !existing.includes(agent))
         : [];
     for (const member of members ?? [undefined]) {
-      const agent = member?.agent ?? library;
       const id = member?.record.id ?? keyId;
-      updateAgentManagement(agent, (current) => {
+      updateAgentManagement(library, (current) => {
         const prior = current.providers.find((p) => p.id === id);
         const account = data.account ?? prior?.fields.account ?? '',
           group = data.group ?? prior?.fields.group ?? '';
@@ -474,13 +536,12 @@ export async function changeUpstreams(body: unknown, user: string) {
         saveApiWindows(fields, previousFields, f.modelContextOverrides, available);
         saveModelCapabilities(fields, previousFields, f.modelCapabilities, available);
         saveModelImageOverrides(fields, previousFields, f.modelImageOverrides, available);
-        if (agent === library) delete fields.baseUrl;
-        if (legacyBinding(agent)?.importsWindows && f.modelContextOverrides !== undefined) fields.apiWindowsImported = true;
+        delete fields.baseUrl;
         if (!prior || data.apiKey) {
           const key = credential(data.apiKey);
           getDb()
             .prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)')
-            .run(apiSecretName(agent, id), sealAgentSecret(key, agent + '-provider:' + id));
+            .run(apiSecretName(library, id), sealAgentSecret(key, library + '-provider:' + id));
         }
         const item = {
           id,

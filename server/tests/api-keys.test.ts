@@ -14,7 +14,7 @@ beforeEach(async()=>{
   app=Fastify();app.addHook('onRequest',authHook);
   await app.register(authRoutes,{prefix:'/api'});
   app.get('/api/agent-management/codex',async(req,reply)=>{if(!requirePermission(req,reply,'settings','read'))return;return {ok:true};});
-  app.post('/api/agent-management/codex/providers',async(req,reply)=>{if(!requirePermission(req,reply,'settings','write'))return;return {ok:true};});
+  app.put('/api/agent-management/upstreams',async(req,reply)=>{if(!requirePermission(req,reply,'settings','write'))return;return {ok:true};});
   app.get('/api/projects',async()=>({ok:true}));
   app.get('/api/codex/environments/:id/balance',async(req)=>({id:(req.params as {id:string}).id}));
 });
@@ -30,7 +30,7 @@ describe('expiring API keys',()=>{
   const list=await app.inject({method:'GET',url:'/api/auth/api-keys',headers:{cookie}});
   expect(list.body).not.toContain(key);expect(list.headers['cache-control']).toBe('no-store');
   expect((await app.inject({method:'GET',url:'/api/agent-management/codex',headers})).statusCode).toBe(200);
-  expect((await app.inject({method:'POST',url:'/api/agent-management/codex/providers',headers})).statusCode).toBe(200);
+  expect((await app.inject({method:'PUT',url:'/api/agent-management/upstreams',headers})).statusCode).toBe(200);
   expect((await app.inject({method:'GET',url:'/api/projects',headers})).statusCode).toBe(200);
   expect((await app.inject({method:'GET',url:'/api/codex/environments/provider%3Axindu/balance',headers})).json()).toEqual({id:'provider:xindu'});
   expect((await app.inject({method:'GET',url:'/api/codex/environments/provider%2Fxindu/balance',headers})).statusCode).toBe(403);
@@ -42,14 +42,14 @@ describe('expiring API keys',()=>{
  it('enforces the selected permission and level separately from the account',async()=>{
   const {key}=await createKey({settings:'read'});const headers={authorization:`Bearer ${key}`};
   expect((await app.inject({method:'GET',url:'/api/agent-management/codex',headers})).statusCode).toBe(200);
-  expect((await app.inject({method:'POST',url:'/api/agent-management/codex/providers',headers})).statusCode).toBe(403);
+  expect((await app.inject({method:'PUT',url:'/api/agent-management/upstreams',headers})).statusCode).toBe(403);
   expect((await app.inject({method:'GET',url:'/api/projects',headers})).statusCode).toBe(403);
  });
  it('rejects expiry, disabled accounts and permissions removed after issuance',async()=>{
   const {key,record}=await createKey();const headers={authorization:`Bearer ${key}`};
   getDb().prepare('UPDATE users SET role=? WHERE id=?').run('member',userId);
   getDb().prepare('DELETE FROM rbac_user_roles WHERE user_id=?').run(userId);
-  expect((await app.inject({method:'POST',url:'/api/agent-management/codex/providers',headers})).statusCode).toBe(403);
+  expect((await app.inject({method:'PUT',url:'/api/agent-management/upstreams',headers})).statusCode).toBe(403);
   getDb().prepare('UPDATE users SET disabled=1 WHERE id=?').run(userId);
   expect((await app.inject({method:'GET',url:'/api/agent-management/codex',headers})).statusCode).toBe(401);
   getDb().prepare('UPDATE users SET disabled=0,role=? WHERE id=?').run('admin',userId);

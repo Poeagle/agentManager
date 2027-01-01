@@ -222,11 +222,6 @@ export interface AgentModelDetectionInput {
   providerId?: string;
   useEncrypted?: boolean;
 }
-export interface AgentProviderDetectionInput {
-  endpoint?: string;
-  apiKey?: string;
-  providerId?: string;
-}
 export interface AgentProviderDetection {
   protocol: "responses" | "chat_completions" | "gemini";
   models: Array<AgentModelMetadata & {
@@ -264,6 +259,8 @@ export interface AgentManagementPort {
     mode: 'anthropic_messages';
     detect(url:string,key:string):Promise<{protocol:AgentProviderDetection['protocol']|'anthropic_messages';models:AgentProviderDetection['models']}>;
   };
+  /** Account/subscription writes are separate from shared upstream secrets. */
+  canEditAccount?(id:string,input:unknown):boolean;
   /** Validate a shared key and initialize only resources independent of a project/session. */
   initializeApiKey?(id:string,user:string):Promise<'started'|'prepared'>;
   releaseApiKey?(id:string):Promise<void>;
@@ -295,8 +292,6 @@ export interface AgentManagementPort {
       efforts?: Array<{ value: string; description: string }>;
     }>
   >;
-  /** Probe the actual generation protocol while also discovering models. */
-  detectProvider?(input?: AgentProviderDetectionInput): Promise<AgentProviderDetection>;
   refreshProviderBilling?(providerId?:string):Promise<void>;
   refreshProviderModels?(providerId?:string):Promise<Array<{providerId:string;models:Array<AgentModelMetadata&{model:string;name:string;description?:string;efforts?:Array<{value:string;description:string}>;defaultEffort?:string}>}>>;
   /** Catalog metadata only, without probing processes or authenticating. */

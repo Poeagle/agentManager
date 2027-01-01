@@ -321,9 +321,9 @@ Codex Engine 属于平台管理资源。默认 Engine 和各 Provider Engine 由
 启动，Socket、PID、日志和启动元数据保存在数据库专属目录；Web 服务重启只重新验证并附着，
 不会创建第二个所有者。生产启动会解除旧的 `com.ymchen.codex-engine*` launchd 作业，
 保存的 Provider 路由优先于环境变量中的外部路由。模型目录在 Engine 启动时读取，
-在 Provider 编辑器保存 API 模型表时会检查绑定任务是否空闲并重启已启用的 Engine。单独修改目录文件后需显式重启。共享原生 Engine 的重启会中断其会话。
+API 模型表由上游 Key 管理。单独修改运行目录文件后需显式重启。共享原生 Engine 的重启会中断其会话。
 
-原生 Codex Provider 按环境认证方式展示，环境尚未确认时读取 Provider 的 `authentication.mode`。账号模式保留账号详情，模型目录只读。API 模式复用独立 API Provider 的连接配置和模型表，支持探测、选择默认模型、编辑上下文长度和图片输入。运行目录只写入启用模型，停用模型的设置按 Provider 和上游地址保留。
+原生 Codex 账号保留登录和账号详情，模型目录只读。API Key 及其模型目录统一在「API 上游」管理，不能从账号入口写入。
 
 仅对直连 `https://xindu.xyz/v1` 且启用模型均为 DeepSeek 系列的 Codex API Provider，启动时禁用上游拒绝的托管网页搜索和图像生成。保留函数工具和客户端工具搜索。已有进程重启后生效，其他模型组与本机协议桥接沿用原配置。
 
@@ -657,9 +657,9 @@ OpenCode、Pi 和 dsh 支持直连 Google Gemini，使用其他认证方式的�
 
 已验证的 Responses 模型 `gpt-6.2-sol`、`gpt-6.3-astra` 可在已有对话中选择默认、低、中、高推理强度。默认保留原生推理设置，低强度可缩短推理等待，也可能影响复杂问题的回答。Chat Completions 和未验证的模型不提供该选项。选择保存在当前绑定中，当前轮次及其工具续写保持不变。网关只对主请求覆盖显式选中的强度，通常沿用客户端的缓存标识作为会话路由提示。Freehand、Pi、OpenCode 和 dsh 使用 xindu.xyz 的 /v1/responses 时，客户端或网关按用户、账号、agent、平台会话、原生会话和模型派生稳定标识，同时写入会话头和 `prompt_cache_key`，避免客户端恢复后更换标识。实际复用由上游决定。
 
-「Agent 配置 → API 上游」管理上游和 Key，Anthropic Messages 可直接在 Key 协议中选择，`editor=api` 复用 API Key 表单。地址、加密密钥、计费倍率、可选与启用模型、默认模型以及上下文与图片设置按引擎和 ID 隔离。编辑页可直接勾选模型、选择默认模型。长列表支持搜索和批量切换筛选结果。同地址更换 API Key 可保留原有模型选择。探测与写入要求设置写权限。更换地址必须提供新密钥。删除使用中的 Provider 返回 409。
+「Agent 配置 → API 上游」按地址管理上游，在 Key 下设置协议（包括 Anthropic Messages）、计费倍率、模型目录、上下文、图片能力和各引擎默认模型。`GET /api/agent-management?view=upstreams` 返回上游、可初始化引擎及描述符，不检查引擎。探测和保存分别用 `upstream.detect` 和 `upstream.update`，需要设置写权限。官方账号仅管理登录和订阅。Engine 负责启动、运行控制和会话绑定。
 
-项目仅列出目标引擎已启用且有权使用的 Provider。历史会话可以恢复原来源绑定。旧 `shared_api` 仅用于兼容已有数据，最后一条旧记录转换或删除后可移除转换逻辑。具有来源使用权限的管理员可以显式转换为独立配置，在同一事务内重新密封密钥，保留环境 ID 和名称，并保存转换时允许使用的用户和启用模型。之后调整来源不再影响该配置。环境 ID 是不透明标识。
+启动时将可识别的旧引擎 Key 和凭据在事务内迁至共享库，引擎只保留引用、启动选项和访问限制。保留既有环境 ID、授权和用量归属，不复制授权。仅清理未引用且无连接资料的空草稿；不完整配置保留待核实。历史 `shared_api` 只解析已有绑定，最后一条引用退役后可移除读取逻辑。使用中的 Key 不能删除。
 
 服务端使用服务账号 PATH 中的 `opencode acp` 和 `dsh --profile sdk`。也可将运行入口安装在数据库目录下的 `managed-tools/bin`，或由服务管理员指定 `AGENTMANAGER_OPENCODE_BIN` 和 `AGENTMANAGER_DSH_BIN` 的可执行路径。程序直接接收参数，无需在路径中拼接选项。本机验收版本为 OpenCode 1.19.6、@deepseek-ai/dsh 0.4.0-rc.1（独立使用 Node 24.24.0）。OpenCode 需支持 ACP v1 的 session/resume 和 HTTP MCP。SDK 需支持 session/prompt 回执、session/wait 和 session/resume。运行时未安装或协议不兼容时启动失败，不切换到其他引擎。
 
@@ -747,7 +747,7 @@ Codex 原生及受管理 Provider 支持单独修改显示名称；名称修改�
 
 管理员在 Usage 的 Codex 标签中选择账号可查看详情：额度窗口、重置卡数量与到期时间，以及可按小时、日、周、月、总量或项目切换的 Token 用量表。订阅账号的排名和日报支持项目与用户双向展开，分析页只显示项目占比。后台按账号首次一轮采集全部历史，之后每分钟增量采集 JSONL。启用 Rust 用量引擎时，扫描器以日志所属账号运行，Linux 常驻扫描器按目录通知复查文件并定期重新盘点。Rust 负责回执去重、CSV 归档、Token 计价、项目分摊、排名和重启快照，平台负责授权、调度、费率与归属证据、事务和 API。额度与重置卡由独立后台每分钟采集。前端查看和刷新用量时读取已发布的内存报表，不触发引擎读取或文件扫描。接口沿用账号可见性与本机账号控制权限，未知数据不当作零。时间边界、资源限制和历史迟到记录的范围见 [账号用量与状态](codex-account-usage.md)。
 
-Codex 登录账号的文件由其系统用户通过 SSH 读取和保存，与平台进程本机 Provider 的文件路径隔离。本机与 SSH 登录账号使用共同的详情组件展示实际返回的认证和配置。账号与 API Provider 共用展开模型表。账号模型的可用性及上下文配置由 Codex 提供，表内只读。占用仅在删除确认时展示，缺少的数据保持未知。账号可编辑文件及授权、大小和冲突处理见 [Codex 账号环境](codex-environments.md)。
+Codex 登录账号的文件由其系统用户通过 SSH 读取和保存，与平台进程本机 Provider 的文件路径隔离。本机与 SSH 登录账号使用共同的详情组件展示实际返回的认证和配置。账号页不展示 API Key。账号模型的可用性及上下文配置由 Codex 提供，表内只读。占用仅在删除确认时展示，缺少的数据保持未知。账号可编辑文件及授权、大小和冲突处理见 [Codex 账号环境](codex-environments.md)。
 # Codex Engine 认证和余额
 
 Codex 环境沿用 `native`、`provider:*` 和 `account:*` 标识以恢复既有会话。对外环境摘要增加 `source` 表示本机托管、本机托管 Provider 或系统用户；`auth_mode` 由托管凭据和后台运行时认证探测提供，在不能确认时为 `null`。来源不决定认证类型。账号额度和 API 钱包是不同数据源，余额查询由 Codex 适配器负责，不属于通用 Agent 额度契约。
@@ -810,9 +810,9 @@ Agent 配置分为 Provider 和模型资料两个页面。模型资料由随构�
 
 探测模型时优先采用 Provider 明确声明的上下文窗口和输入类型，缺失字段由已确认的官方目录补齐。无法确认的能力保持未知，不将缺失数据写成“不支持”。探测结果随模型配置保存，切换地址后重新探测。手动设置的图片输入按 Provider 和模型保存，优先于同一地址后续探测结果及通用模型资料。Codex 将手动设置应用到运行时模型目录，并沿用旧目录中已有的配置。Claude 按所选模型自动设置上下文窗口，已有的 Provider 级窗口设置优先。Claude 官方文字模型目录中的图片输入能力由已核验的模型族资料补齐，并覆盖历史配置中只有价格、没有模态字段的旧记录。
 
-Agent 配置页按 Provider 父行和模型子表展示。列表可按名称、引擎、连接和模型查找，并展示默认模型。支持手动倍率的 API Provider 可从倍率列直接修改，也可在连接配置中编辑。Codex、Claude、openCode、dsh、Pi 和 Freehand 都用相同的倍率校验和费率版本。后台启动时和每 30 秒按上游 origin 与实际 Key 并行读取余额、用量和支持的 Sub2API 有效倍率，重复绑定共享一次采集。新倍率从本机收到时起生效，已包含上游时段调整。手动值有效至下次成功同步，采集失败时沿用已有费率。仅保存倍率时，现有会话中保存后的请求也会立即采用新的费率版本，已产生的请求继续使用当时的费率，无需重启 Agent 或探测模型。官方 API 固定展示 1×，默认模型随所选模型自动维护。展开的子表默认只读呈现模型名、上下文窗口、图片输入和发布时间；显式进入模型编辑后才可调整启用状态、上下文窗口和图片能力。已保存的 Provider 凭据只在服务端解密用于探测，不在前端回显，也不需要重复输入。编辑独立 Codex Provider 时直接加载已保存的模型，可逐项调整启用状态、图片输入和上下文长度。停用的模型及其配置留在编辑页，运行目录只包含已启用的模型。至少保留一个启用模型，默认模型被停用时改用首个启用模型。探测入口位于编辑页，结果先加入草稿，再由保存操作应用。仅修改模型时直接保存，连接地址或密钥改变时先验证连接。保存已启用的 Codex Provider 连接或模型设置会重启对应 Engine，并在独立弹窗显示进度和结果。Agent 适配器提供探测、保存和运行参数，各自的设置区在需要时展开。
+API 上游按地址分组，逐 Key 编辑模型及倍率。Codex、Claude、openCode、dsh、Pi 和 Freehand 都用相同的倍率校验和费率版本。后台启动时和每 30 秒按上游 origin 与实际 Key 并行读取余额、用量和支持的 Sub2API 有效倍率，重复绑定共享一次采集。新倍率从本机收到时起生效，已包含上游时段调整。手动值有效至下次成功同步，采集失败时沿用已有费率。仅保存倍率时，现有会话中保存后的请求也会立即采用新的费率版本，已产生的请求继续使用当时的费率，无需重启 Agent 或探测模型。官方 API 固定展示 1×，默认模型随所选模型自动维护。展开的子表默认只读呈现模型名、上下文窗口、图片输入和发布时间；显式进入模型编辑后才可调整启用状态、上下文窗口和图片能力。已保存的 Provider 凭据只在服务端解密用于探测，不在前端回显，也不需要重复输入。编辑独立 Codex Provider 时直接加载已保存的模型，可逐项调整启用状态、图片输入和上下文长度。停用的模型及其配置留在编辑页，运行目录只包含已启用的模型。至少保留一个启用模型，默认模型被停用时改用首个启用模型。探测入口位于编辑页，结果先加入草稿，再由保存操作应用。仅修改模型时直接保存，连接地址或密钥改变时先验证连接。保存已启用的 Codex Provider 连接或模型设置会重启对应 Engine，并在独立弹窗显示进度和结果。Agent 适配器提供探测、保存和运行参数，各自的设置区在需要时展开。
 
-创建 Codex API Provider、验证连接变更或手动探测时，通过实际生成路由识别协议，并同时读取模型目录。Responses 和 Chat Completions 优先从目录中选择文本模型。若候选模型的各条验证路由都返回 400、404、422 或 503，最多尝试三个不同模型。401、402、403 和 429 立即停止。成功时将通过验证的模型置于列表首位，作为新 Key 的默认模型。失败时可在上游 Key 编辑器指定目录中的模型重新探测。最小生成默认先请求 8 个输出 token，xindu.xyz 的 /v1/responses 从 16 个开始，避免上游仅返回 400 且不提供下限。上游以 400 或 422 给出不超过 64 的输出 token 下限时，按该下限重试一次。下限更高时不放大请求。两条路由都失败时，错误说明附带各自的 HTTP 状态和已核对的错误码，不回显上游原文。Responses 上游由 Codex 直接访问；仅支持 Chat Completions 的上游由 Codex Responses 请求经本机受限桥接转换为 Chat Completions，再把 JSON 或 SSE 结果映射回 Responses 事件。Gemini generateContent 上游同样经本机桥接。Codex 仍提交 Responses。桥接把系统提示、对话、data URL 图片、function 与 custom 工具及调用结果写成 Gemini contents，再把候选文本、函数调用和 usageMetadata 映射回 Responses 事件。文本流按增量片段转发。官方主机使用 x-goog-api-key，其他兼容地址使用 Bearer。Google 订阅登录后的请求发往 cloudcode-pa.googleapis.com，外层携带项目，内层仍是 generateContent。模型目录读取 Gemini 的 /models。Claude 共享该 Provider 时先把 Messages 转成 Responses，再进入同一条桥。流式请求会带上 `stream_options.include_usage`，并把上游最后一次 `usage` 写入 `response.completed` 的 Responses 用量字段，包括缓存和推理计数。Codex 转 Chat Completions 时优先读取会话头，其次读取 `prompt_cache_key`，按 Provider 和模型生成稳定的会话头和 `prompt_cache_key`，不透传原生标识。上游以 400 或 422 明确拒绝缓存键或用量选项时，桥接只去掉被拒绝的选项，在尚未转发正文时重试一次。上游没有用量时不补零、不编造回执。本机 Codex Responses 桥接路由允许最多 64 MiB 的请求体，以容纳完整对话。桥接只监听本机请求、校验按 Provider 派生的凭据，并从服务端加密凭据读取上游 API Key。创建页与编辑页共用模型目录选择及能力编辑；编辑器针对当前地址和凭据探测，地址或密钥变化会清除旧结果。协议转换参考 Sub2API `backend/internal/pkg/apicompat/chatcompletions_responses_bridge.go` 的 Responses 请求到 Chat Completions 映射设计。
+在上游 Key 编辑器验证连接或手动探测时，通过实际生成路由识别协议，并同时读取模型目录。Responses 和 Chat Completions 优先从目录中选择文本模型。若候选模型的各条验证路由都返回 400、404、422 或 503，最多尝试三个不同模型。401、402、403 和 429 立即停止。成功时将通过验证的模型置于列表首位，作为新 Key 的默认模型。失败时可在上游 Key 编辑器指定目录中的模型重新探测。最小生成默认先请求 8 个输出 token，xindu.xyz 的 /v1/responses 从 16 个开始，避免上游仅返回 400 且不提供下限。上游以 400 或 422 给出不超过 64 的输出 token 下限时，按该下限重试一次。下限更高时不放大请求。两条路由都失败时，错误说明附带各自的 HTTP 状态和已核对的错误码，不回显上游原文。Responses 上游由 Codex 直接访问；仅支持 Chat Completions 的上游由 Codex Responses 请求经本机受限桥接转换为 Chat Completions，再把 JSON 或 SSE 结果映射回 Responses 事件。Gemini generateContent 上游同样经本机桥接。Codex 仍提交 Responses。桥接把系统提示、对话、data URL 图片、function 与 custom 工具及调用结果写成 Gemini contents，再把候选文本、函数调用和 usageMetadata 映射回 Responses 事件。文本流按增量片段转发。官方主机使用 x-goog-api-key，其他兼容地址使用 Bearer。Google 订阅登录后的请求发往 cloudcode-pa.googleapis.com，外层携带项目，内层仍是 generateContent。模型目录读取 Gemini 的 /models。Claude 共享该 Provider 时先把 Messages 转成 Responses，再进入同一条桥。流式请求会带上 `stream_options.include_usage`，并把上游最后一次 `usage` 写入 `response.completed` 的 Responses 用量字段，包括缓存和推理计数。Codex 转 Chat Completions 时优先读取会话头，其次读取 `prompt_cache_key`，按 Provider 和模型生成稳定的会话头和 `prompt_cache_key`，不透传原生标识。上游以 400 或 422 明确拒绝缓存键或用量选项时，桥接只去掉被拒绝的选项，在尚未转发正文时重试一次。上游没有用量时不补零、不编造回执。本机 Codex Responses 桥接路由允许最多 64 MiB 的请求体，以容纳完整对话。桥接只监听本机请求、校验按 Provider 派生的凭据，并从服务端加密凭据读取上游 API Key。创建页与编辑页共用模型目录选择及能力编辑；编辑器针对当前地址和凭据探测，地址或密钥变化会清除旧结果。协议转换参考 Sub2API `backend/internal/pkg/apicompat/chatcompletions_responses_bridge.go` 的 Responses 请求到 Chat Completions 映射设计。
 
 桥接将连续的 `function_call` 合并到一条 `assistant` 消息的 `tool_calls` 数组，按 `call_id` 关联各条工具结果。工具结果或新消息会结束当前批次。上游 HTTP 400 保留状态码，仅附加已识别的错误类别，原始错误正文可能含有私有输入，禁止回显。
 

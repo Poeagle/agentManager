@@ -157,14 +157,18 @@ test('creates one upstream and selects its API key across managed project dialog
   }
 });
 
+async function fixtureKey(page:Page,name:string,models:string[],defaultModel=models[0],baseUrl='http://127.0.0.1:1/v1',window?:number,id?:string){
+  const result=await page.request.put('/api/agent-management/upstreams',{data:{action:'save_key',name,baseUrl,id,
+    apiKey:id?undefined:'fixture-only-'+name,fields:{protocol:'responses',models,defaultModel,
+      modelContextOverrides:window?JSON.stringify({fixture:{context_window:window}}):undefined}}});
+  expect(result.ok()).toBeTruthy();
+  return (await result.json()).keyId as string;
+}
+
 for (const cli of ['opencode', 'deepseek', 'pi', 'freehand']) test(cli + ' pastes and sends an image and restores it on reload', async ({page}, info) => {
   await prepareProjects(page);
   const id = 'attach' + cli + info.retry;
-  const created = await page.request.post('/api/agent-management/' + cli + '/providers', {data:{
-    id, name:id, kind:'api', apiKey:'fixture-only-' + id,
-    fields:{baseUrl:'http://127.0.0.1:1/v1', models:['fixture'], protocol:'responses'},
-  }});
-  expect(created.ok()).toBeTruthy();
+  await fixtureKey(page,id,['fixture']);
   await page.goto('/');
   await page.getByRole('button', {name:'项目列表', exact:true}).click();
   await page.getByRole('button', {name:'打开项目 ' + projectName}).click();
@@ -245,10 +249,8 @@ test('freehand streams before completion and applies a resized window on the nex
   try {
     const id = 'window' + info.retry;
     const host = '127.0.0.1:' + (server.address() as AddressInfo).port;
-    const path = '/api/agent-management/freehand/providers';
-    const fields = (size:number) => ({baseUrl:'http://'+host+'/v1', models:['fixture'], protocol:'responses',
-      modelContextOverrides:JSON.stringify({fixture:{context_window:size}})});
-    expect((await page.request.post(path, {data:{id,name:id,kind:'api',apiKey:'fixture-only',fields:fields(256000)}})).ok()).toBeTruthy();
+    const save=(size:number,keyId?:string)=>fixtureKey(page,id,['fixture'],'fixture','http://'+host+'/v1',size,keyId);
+    const keyId=await save(256000);
     await page.goto('/');
     await page.getByRole('button',{name:'项目列表',exact:true}).click();
     await page.getByRole('button',{name:'打开项目 '+projectName}).click();
@@ -267,7 +269,7 @@ test('freehand streams before completion and applies a resized window on the nex
         await expect(chat.locator('.conversation-status-metrics')).toContainText('Context 256K | —');
         await page.reload();
         await expect(chat.locator('.conversation-status-metrics')).toContainText('Context 256K | —');
-        expect((await page.request.put(path+'/'+id, {data:{fields:fields(192000)}})).ok()).toBeTruthy();
+        await save(192000,keyId);
       }
       proceed!();
       await expect(chat.getByText('首段'+n+'结束',{exact:true})).toBeVisible();
@@ -360,14 +362,11 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
   await once(server,'listening');
   const id='test'+cli+info.retry;
   const label='127.0.0.1:'+(server.address() as AddressInfo).port+' · '+id;
-  const path='/api/agent-management/'+cli+'/providers';
   const errors:string[]=[];
   page.on('pageerror',e=>errors.push(e.message));
   page.on('response',r=>{if(r.status()>=400&&r.url().includes('/conversation?'))errors.push(String(r.status()));});
   try{
-    const result=await page.request.post(path,{data:{id,name:id,kind:'api',apiKey:'test-only',fields:{
-      baseUrl:'http://127.0.0.1:'+(server.address() as AddressInfo).port+'/v1',models:['model1','gpt-6.2-sol'],protocol:'responses'}}});
-    expect(result.ok()).toBeTruthy();
+    await fixtureKey(page,id,['model1','gpt-6.2-sol'],'model1','http://127.0.0.1:'+(server.address() as AddressInfo).port+'/v1');
     const catalog=await (await page.request.get('/api/projects')).json();
     const source=catalog.agents.find((agent:{id:string})=>agent.id===cli)
       .launch_providers.find((choice:{name:string})=>choice.name===label);
@@ -688,10 +687,7 @@ test.describe('managed mobile conversation',()=>{
     // Different mobile scenarios must not collapse into one credential in the shared catalog.
     const id='mobile'+cli+info.retry;
     const label='127.0.0.1:1 · '+id;
-    const created=await page.request.post('/api/agent-management/'+cli+'/providers',{data:{
-      id,name:id,kind:'api',apiKey:'fixture-only-'+id,fields:{baseUrl:'http://127.0.0.1:1/v1',models:['fixture','other'],defaultModel:'other',protocol:'responses'}
-    }});
-    expect(created.ok()).toBeTruthy();
+    await fixtureKey(page,id,['fixture','other'],'other');
     await page.goto('/');
     await page.getByRole('button',{name:'在 '+projectName+' 新建 agent'}).tap();
     const dialog=page.getByRole('dialog').last();
@@ -721,12 +717,7 @@ test('switches managed engines in place and sends after reload', async ({page}, 
   await prepareProjects(page);
   const id = 'transfer' + info.retry;
   const label='127.0.0.1:1 · '+id;
-  for (const cli of ['pi','deepseek','opencode']) {
-    const created = await page.request.post('/api/agent-management/'+cli+'/providers', {data:{
-      id,name:id,kind:'api',apiKey:'fixture-only-'+id,fields:{baseUrl:'http://127.0.0.1:1/v1',models:['fixture','other'],protocol:'responses'}
-    }});
-    expect(created.ok()).toBeTruthy();
-  }
+  await fixtureKey(page,id,['fixture','other']);
   await page.goto('/');
   await page.getByRole('button',{name:'项目列表',exact:true}).click();
   await page.getByRole('button',{name:'打开项目 '+projectName}).click();
@@ -766,12 +757,7 @@ test('switches managed engines in place and sends after reload', async ({page}, 
 test('selects a different account inside dsh and persists that binding after reload',async({page},info)=>{
   await prepareProjects(page);
   for(const id of ['source','target']){
-    const response=await page.request.post('/api/agent-management/deepseek/providers',{data:{
-      id:'account-'+id,name:'Account '+id,kind:'api',apiKey:'fixture-only-account-'+id,
-      fields:{baseUrl:'http://127.0.0.1:1/v1',models:id==='source'?['original']:['first','preferred'],
-        defaultModel:id==='source'?'original':'preferred',protocol:'responses'},
-    }});
-    expect(response.ok()).toBeTruthy();
+    await fixtureKey(page,'Account '+id,id==='source'?['original']:['first','preferred'],id==='source'?'original':'preferred');
   }
   await page.goto('/');
   await page.getByRole('button',{name:'项目列表',exact:true}).click();

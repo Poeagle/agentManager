@@ -1,3 +1,4 @@
+import {migrateEngineKeys,listUpstreams} from '../src/services/agents/api-upstreams.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   deriveAgentSecret,
@@ -305,8 +306,10 @@ it('deduplicates equivalent stored keys, keeps bindings and edits without starti
         sealAgentSecret('same-fixture', agent + '-provider:old'),
       );
   }
+  await write(upstream);
+  migrateEngineKeys();
   const init = vi.spyOn(getAgent('codex').management, 'initializeApiKey');
-  const result = await write(upstream);
+  const result = await write({...upstream,id:readAgentManagement('api-upstreams').providers[0].id});
   const [group] = result.json().upstreams;
   expect(group.keys).toHaveLength(1);
   const id = group.keys[0].id;
@@ -358,7 +361,9 @@ it('counts one name per URL without replacing conflicting credentials or leaking
         sealAgentSecret('only-' + agent, agent + '-provider:old'),
       );
   }
-  const [group] = (await write(upstream)).json().upstreams;
+  await write(upstream);
+  migrateEngineKeys();
+  const [group] = listUpstreams();
   expect(group.keys).toHaveLength(1);
   const [other] = group.keys[0].variants;
   const choices = [
@@ -508,7 +513,8 @@ it('collapses native API aliases for usage and authorized choices while keeping 
   expect(modelAccounts.gatewayAliases().size).toBe(1);
   getDb().prepare('INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES(?,?,0)').run('native',user);
   expect(uniqueKeyChoices(choices('freehand')).map(p=>p.id)).toEqual(options.filter(p=>p.id!=='provider:native').map(p=>p.id));
-  expect((await write(upstream)).json().upstreams[0].keys[0].sources).toEqual(['opencode:copy']);
+  migrateEngineKeys();
+  expect(listUpstreams()[0].keys[0].sources).toEqual(['opencode:copy']);
 });
 
 it('moves only the confirmed native and local bindings to one editable library key', async () => {
@@ -531,7 +537,7 @@ it('moves only the confirmed native and local bindings to one editable library k
     seed(agent,local,agent==='deepseek'?'different':'fixture-only');
   }
   const migrate = () => migrateNativeApiKey({baseUrl,name:'preferred',opencode:'old',deepseek:'other'});
-  expect(listUpstreams()[0].keys).toHaveLength(2);
+  expect(listUpstreams()).toEqual([]);
   expect(migrate).toThrow();
   expect(readAgentManagement(library).providers).toHaveLength(0);
   seed('deepseek','other','fixture-only');
@@ -715,7 +721,7 @@ it.each(['responses','chat_completions','gemini'])('attributes %s validation usa
   expect(receipts()).toEqual([row,row]);
 });
 
-it.each(['codex','pi'])('counts generation through the %s provider settings route once', async agent => {
+it.each(['codex','pi'])('rejects obsolete %s detection and counts only upstream generation', async agent => {
   const {initSubscriptionUsage}=await import('../src/services/agents/codex/subscription-usage.js');
   initSubscriptionUsage(getDb());
   const apiKey='fixture-settings-'+agent;
@@ -725,7 +731,10 @@ it.each(['codex','pi'])('counts generation through the %s provider settings rout
     {usage:{input_tokens:12,output_tokens:2}}:{data:[{id:'m'}]}));
   const response=await app.inject({method:'POST',url:`/api/agent-management/${agent}/detect-provider`,
     headers:{cookie:'agentmanager_session='+createSession(admin)},payload:{endpoint:upstream.baseUrl,apiKey}});
-  expect(response.statusCode).toBe(200);
+  expect(response.statusCode).toBe(404);
+  const probe=await app.inject({method:'POST',url:'/api/agent-management/upstreams/detect',
+    headers:{cookie:'agentmanager_session='+createSession(admin)},payload:{baseUrl:upstream.baseUrl,apiKey}});
+  expect(probe.statusCode).toBe(200);
   expect(getDb().prepare(`SELECT account,requests FROM subscription_receipts WHERE identity='api'`).all())
     .toEqual([{account:'provider:'+saved.json().keyId,requests:1}]);
 });
@@ -995,4 +1004,68 @@ it('keeps same-protocol isolation for mixed Codex catalogs, nonstandard Claude r
       await route.close();
     }
   }
+});
+
+it.each(['opencode','deepseek','pi','freehand','claude','codex'])('does not accept independent API creation on %s',async agent=>{
+ const create=(actor:string)=>app.inject({method:'POST',url:`/api/agent-management/${agent}/providers`,headers:{cookie:'agentmanager_session='+createSession(actor)},payload:{id:'obsolete',kind:'api',fields:{}}});
+ expect((await create(user)).statusCode).toBe(404);
+ expect((await create(admin)).statusCode).toBe(404);
+ for(const [method,suffix] of [['PUT',''],['PUT','/update-stream'],['DELETE','']] as const){
+  const result=await app.inject({method,url:`/api/agent-management/${agent}/providers/obsolete${suffix}`,
+   headers:{cookie:'agentmanager_session='+createSession(admin)},...(method==='PUT'?{payload:{fields:{baseUrl:upstream.baseUrl}}}:{})});
+  expect(result.statusCode).toBe(409);
+ }
+ expect(readAgentManagement(agent).providers).toEqual([]);
+});
+
+it('moves engine credentials to the upstream store without rerouting old grants or duplicating keys',async()=>{
+
+ const {apiAlias,apiSecretName}=await import('../src/services/agents/api-keys.js');
+ const {storedManagement}=await import('../src/services/agents/management-store.js');
+ const {canUseApiKey}=await import('../src/services/agents/provider-interop.js');
+ const db=getDb();
+ for(const agent of ['pi','codex','claude']){
+  writeAgentManagement(agent,{defaults:{},providers:[{id:'sample',name:agent,kind:agent==='codex'?'responses':'api',enabled:true,fields:{baseUrl:'https://fixture.invalid/v1',models:['model'],defaultModel:'model',allowedUsers:[admin]}}]});
+  db.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(apiSecretName(agent,'sample'),sealAgentSecret('fixture-'+agent,agent+'-provider:sample'));
+ }
+ writeAgentManagement('opencode',{defaults:{},providers:[{id:'empty',name:'',kind:'api',enabled:true,fields:{models:[]}}]});
+ const route=apiAlias('pi','sample');
+ const access=[user,admin].map(actor=>canUseApiKey(route,actor));
+ expect(listUpstreams()).toEqual([]);
+ expect((await write({action:'delete_key',id:route})).statusCode).toBe(404);
+ const failName=apiSecretName('pi','sample');
+ db.exec(`CREATE TRIGGER reject_move BEFORE DELETE ON settings WHEN OLD.key='${failName}' BEGIN SELECT RAISE(ABORT,'fixture rollback'); END`);
+ expect(()=>migrateEngineKeys()).toThrow();
+ expect(storedManagement(library).providers).toHaveLength(0);
+ db.exec('DROP TRIGGER reject_move');
+ migrateEngineKeys();migrateEngineKeys();
+ expect(storedManagement('opencode').providers).toHaveLength(0);
+ expect([user,admin].map(actor=>canUseApiKey(route,actor))).toEqual(access);
+ expect(listUpstreams()).toHaveLength(1);
+ expect(listUpstreams()[0].keys.map(k=>k.id).sort()).toEqual([route,'sample','_claude_sample'].sort());
+ for(const agent of ['pi','codex','claude']){
+  const ref=storedManagement(agent).providers[0];
+  expect(ref.fields.sharedKeyId).toBeTruthy();
+  expect(ref.fields.baseUrl).toBeUndefined();
+  expect(db.prepare('SELECT 1 FROM settings WHERE key=?').get(apiSecretName(agent,'sample'))).toBeUndefined();
+  expect(apiSecret(agent,'sample')==='fixture-'+agent).toBe(true);
+ }
+ const saved=await write({action:'save_key',id:route,upstreamId:listUpstreams()[0].id,name:'renamed',fields:{models:['new'],protocol:'responses'}});
+ expect(saved.statusCode).toBe(200);
+ expect(readAgentManagement('pi').providers[0].fields.models).toEqual(['new']);
+ db.prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('fixture','Fixture','/fixture',?)").run(admin);
+ db.prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id,agent_environment_id) VALUES('tab','fixture','Fixture','running','session','pi',?,'api:pi:sample')").run(admin);
+ expect((await write({action:'delete_key',id:route})).statusCode).toBe(409);
+ db.prepare("DELETE FROM sessions WHERE id='tab'").run();
+ expect((await write({action:'delete_key',id:route})).statusCode).toBe(200);
+ expect(storedManagement('pi').providers).toEqual([]);
+});
+
+it('lists only upstream data and capability descriptors without inspecting engines',async()=>{
+ const inspect=vi.spyOn(getAgent('codex').management,'inspect');
+ const list=await app.inject({url:'/api/agent-management?view=upstreams',headers:{cookie:'agentmanager_session='+createSession(admin)}});
+ expect(list.statusCode).toBe(200);
+ expect(list.json().apiEngines).toContain('codex');
+ expect(list.json().agents.every((a:any)=>a.agent&&!a.state)).toBe(true);
+ expect(inspect).not.toHaveBeenCalled();
 });

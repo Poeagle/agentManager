@@ -437,7 +437,6 @@
   border-bottom: 1px solid var(--border);
 }
 .phone-key-table .library-summary { gap: 6px; }
-.phone-key-table .library-setup .table-button { min-height: 44px; }
 .phone-key-table .library-toggle {
   width: 100%;
   min-height: 44px;

@@ -1,82 +1,6 @@
 import { createServer } from 'node:http';
 import { expect, test } from '@playwright/test';
 
-test('starts an enabled offline API Engine with bound agent usage unavailable', async ({page}) => {
-  const auth = await (await page.request.get('/api/auth/status')).json();
-  expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
-    data: {username:'e2e-admin', password:'test-password'},
-  })).ok()).toBeTruthy();
-  const state = stateFor('codex');
-  const ready = state.providers[0];
-  let provider = {...ready, status:'warning', statusText:'已启用，Engine 尚未运行', pid:null as number | null};
-  let action: string | undefined;
-  await page.route('**/api/codex/environments/*/usage', route =>
-    route.fulfill({json:{tabs:[], busy:false, verified:false}}));
-  await page.route('**/api/agent-management**', async route => {
-    const path = new URL(route.request().url()).pathname;
-    if (path.endsWith('/action-stream')) {
-      action = route.request().postDataJSON().action;
-      provider = {...ready, pid:123};
-      return route.fulfill({contentType:'application/x-ndjson', body:JSON.stringify({type:'complete', provider})+'\n'});
-    }
-    if (path.endsWith('/providers/xindu')) return route.fulfill({json:{provider}});
-    if (path.endsWith('/model-configs') || path.endsWith('/model-catalog')) return route.fulfill({json:{models:[]}});
-    const current = {...state, providers:[provider]};
-    return route.fulfill({json:path.endsWith('/codex') ? {state:current} : {agents:[{agent:state.agent, state:current}]}});
-  });
-  await page.goto('/');
-  await page.getByTitle('My account').click();
-  await page.getByRole('button', {name:'Agent 配置'}).click();
-  await page.getByRole('button', {name:'编辑 xindu · Codex'}).click();
-  const dialog = page.getByRole('dialog', {name:'编辑 Provider · xindu'});
-  await page.setViewportSize({width:390, height:844});
-  await expect(dialog.getByRole('button', {name:'停用'})).toBeDisabled();
-  await dialog.getByRole('button', {name:'启动 Engine'}).click();
-  await expect(page.getByRole('dialog', {name:'Engine 操作进度'})).toContainText('Engine 已就绪');
-  expect(action).toBe('start');
-  await expect(dialog.getByRole('button', {name:'重启 Engine'})).toBeDisabled();
-});
-
-test('edits native API models in the shared Provider layout on desktop and mobile', async ({page}) => {
-  const auth = await (await page.request.get('/api/auth/status')).json();
-  expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
-    data: {username:'e2e-admin', password:'test-password'},
-  })).ok()).toBeTruthy();
-  const state = stateFor('codex');
-  const provider = {...state.providers[0], id:'native', name:'Native API', kind:'native',
-    authentication:{mode:'api', status:'authenticated', method:'API Key'},
-    models:['model-a','model-b'], defaultModel:'model-a', fields:[...state.providers[0].fields,
-      {key:'models',type:'string-list',value:['model-a','model-b']},
-      {key:'defaultModel',type:'text',value:'model-a'}, {key:'envKey',type:'password',value:'',configured:true},
-    ]};
-  await page.route('**/api/codex/environments?management=true', route => route.fulfill({json:{users:[],
-    environments:[{id:'native',name:provider.name,kind:'native',enabled:true,auth_mode:'api'}]}}));
-  await page.route('**/api/codex/environments/native/usage', route => route.fulfill({json:{tabs:[],busy:false,verified:true}}));
-  await page.route('**/api/agent-management**', route => {
-    const path = new URL(route.request().url()).pathname;
-    if (path.endsWith('/providers/native')) return route.fulfill({json:{provider}});
-    if (path.endsWith('/model-configs') || path.endsWith('/model-catalog')) return route.fulfill({json:{models:[]}});
-    const current = {...state, providers:[provider]};
-    return route.fulfill({json:path.endsWith('/codex') ? {state:current} : {agents:[{agent:state.agent,state:current}]}});
-  });
-  await page.goto('/');
-  await page.getByTitle('My account').click();
-  await page.getByRole('button', {name:'Agent 配置'}).click();
-  await page.getByRole('button', {name:'编辑 Native API · Codex'}).click();
-  const dialog = page.getByRole('dialog', {name:'编辑 Provider · Native API'});
-  const connection = dialog.locator('.provider-connection-fields input');
-  await expect(connection).toHaveCount(3);
-  expect(await connection.evaluateAll(inputs => new Set(inputs.map(input => input.getBoundingClientRect().top)).size)).toBe(1);
-  await dialog.getByRole('checkbox', {name:'启用 model-a'}).uncheck();
-  await expect(dialog.getByLabel('默认模型', {exact:true})).toHaveValue('model-b');
-  await page.setViewportSize({width:390,height:844});
-  await expect(dialog).toBeInViewport();
-  await dialog.getByLabel('model-b 上下文长度').fill('128000');
-  await dialog.getByLabel('model-b 图片输入').check();
-  await expect(dialog.getByRole('button', {name:'保存并重启'})).toBeEnabled();
-  expect(await dialog.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
-});
-
 test('shows Agent-specific settings for Codex and Claude', async ({ page }) => {
   const status = await (await page.request.get('/api/auth/status')).json();
   expect((await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
@@ -129,15 +53,9 @@ test('shows Agent-specific settings for Codex and Claude', async ({ page }) => {
     }
   }
   await page.setViewportSize(desktop);
-  await expect(page.getByRole('button', { name: '编辑 xindu · Codex' })).toBeVisible();
-  await page.getByRole('button', { name: '展开Provider xindu 的模型' }).click();
-  const modelTable = page.getByRole('table', { name: 'Provider 模型' });
-  await expect(modelTable.getByRole('code').filter({hasText:'deepseek-v4.1-flash'})).toBeVisible();
-  await page.getByRole('button', { name: '编辑 xindu · Codex' }).click();
-  await page.getByRole('button', {name:'配置文件 (1)'}).click();
-  await expect(page.getByText('/Users/ymchen/.codex-xindu/config.toml')).toBeVisible();
-  await page.screenshot({ path: 'test-results/agent-management-codex.png', fullPage: true });
-  await page.getByRole('button', { name: '关闭编辑 Provider · xindu' }).click();
+  await expect(page.getByRole('button',{name:'Anthropic Messages'})).toHaveCount(0);
+  await expect(page.getByText('未配置地址')).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'编辑 xindu · Codex'})).toHaveCount(0);
   await page.getByRole('tab', { name: '模型资料' }).click();
   const catalog = page.getByRole('table', { name: '模型资料' });
   const gptRow = catalog.getByRole('row', { name: /gpt-6\.2-sol/ });
@@ -183,127 +101,8 @@ test('shows Agent-specific settings for Codex and Claude', async ({ page }) => {
   }
   await page.setViewportSize(desktop);
   await page.getByRole('tab', { name: '官方账号' }).click();
-  await page.getByRole('button', { name: '编辑 Anthropic · Claude' }).click();
-  await expect(page.getByRole('textbox',{name:'Claude Provider 名称'})).toHaveValue('Anthropic');
-  await expect(page.getByRole('textbox',{name:'Claude API 地址'})).toBeVisible();
-  await page.screenshot({ path: 'test-results/agent-management-claude.png', fullPage: true });
-});
-
-test('keeps Codex image settings across browser reload and conflicting discovery results', async ({ page }, testInfo) => {
-  const status = await (await page.request.get('/api/auth/status')).json();
-  expect((await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
-    data: { username: 'e2e-admin', password: 'test-password' },
-  })).ok()).toBeTruthy();
-  const id = `image-settings-${testInfo.retry}`;
-  const name = 'Image Settings Fixture';
-  const model = 'deepseek-v4-pro';
-  const providers = '/api/agent-management/codex/providers';
-  const capabilities = (enabled: boolean) => JSON.stringify({ [model]: { input_modalities: enabled ? ['text', 'image'] : ['text'] } });
-  const created = await page.request.post(providers, { data: { id, name, enabled: false, fields: {
-    baseUrl: 'https://model-gateway.invalid/v1', models: [model], defaultModel: model, modelCapabilities: capabilities(false),
-  } } });
-  expect(created.ok(), await created.text()).toBeTruthy();
-  try {
-    const { state } = await created.json();
-    const catalogPath = state.providers.find((item: { id: string }) => item.id === id).configFiles
-      .find((file: { path: string }) => file.path.endsWith('/model-catalog.json')).path;
-    await page.goto('/');
-    const expand = async () => {
-      await page.getByTitle('My account').click();
-      await page.getByRole('button', { name: 'Agent 配置' }).click();
-      await page.getByRole('button', { name: `展开Provider ${name} 的模型` }).click();
-      return page.getByRole('table', { name: 'Provider 模型' }).getByRole('row').filter({ hasText: model });
-    };
-    let row = await expand();
-    await expect(row.getByRole('cell', { name: '不支持', exact: true })).toBeVisible();
-    for (const enabled of [true, false]) {
-      await row.getByRole('button', { name: '编辑' }).click();
-      await row.getByRole('checkbox', { name: `${model} 图片输入` }).setChecked(enabled);
-      const saved = page.waitForResponse(response => response.url().endsWith(`${providers}/${id}`) && response.request().method() === 'PUT');
-      await row.getByRole('button', { name: '保存并重启' }).click();
-      expect((await saved).ok()).toBeTruthy();
-      const detected = await page.request.put(`${providers}/${id}`, { data: { fields: { modelCapabilities: capabilities(!enabled) } } });
-      expect(detected.ok(), await detected.text()).toBeTruthy();
-      const catalog = await page.request.post('/api/agent-management/codex/config-file', { data: { path: catalogPath } });
-      expect(catalog.ok(), await catalog.text()).toBeTruthy();
-      const { file } = await catalog.json();
-      expect(JSON.parse(file.content).models).toContainEqual(expect.objectContaining({
-        slug: model, input_modalities: enabled ? ['text', 'image'] : ['text'],
-      }));
-      await page.reload();
-      row = await expand();
-      await expect(row.getByRole('cell', { name: enabled ? '支持' : '不支持', exact: true })).toBeVisible();
-    }
-  } finally {
-    const deleted = await page.request.delete(`${providers}/${id}`);
-    expect(deleted.ok(), await deleted.text()).toBeTruthy();
-  }
-});
-
-test('persists model edits from the Codex Provider editor and restores a disabled model', async ({ page }, testInfo) => {
-  const status = await (await page.request.get('/api/auth/status')).json();
-  expect((await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
-    data: { username: 'e2e-admin', password: 'test-password' },
-  })).ok()).toBeTruthy();
-  const id = `model-editor-${testInfo.retry}`;
-  const name = 'Model Editor Fixture';
-  const primary = 'fixture-primary';
-  const secondary = 'fixture-secondary';
-  const providers = '/api/agent-management/codex/providers';
-  const created = await page.request.post(providers, { data: { id, name, enabled: false, fields: {
-    baseUrl: 'https://model-gateway.invalid/v1', models: [primary, secondary], defaultModel: primary,
-    modelCapabilities: JSON.stringify({ [secondary]: { context_window: 123456, input_modalities: ['text', 'image'] } }),
-  } } });
-  expect(created.ok(), await created.text()).toBeTruthy();
-  try {
-    const { state } = await created.json();
-    const catalogPath = state.providers.find((item: { id: string }) => item.id === id).configFiles
-      .find((file: { path: string }) => file.path.endsWith('/model-catalog.json')).path;
-    const readCatalog = async () => {
-      const response = await page.request.post('/api/agent-management/codex/config-file', { data: { path: catalogPath } });
-      expect(response.ok(), await response.text()).toBeTruthy();
-      const { file } = await response.json();
-      return JSON.parse(file.content).models;
-    };
-    const openEditor = async () => {
-      await page.getByTitle('My account').click();
-      await page.getByRole('button', { name: 'Agent 配置' }).click();
-      await page.getByRole('button', { name: `编辑 ${name} · Codex` }).click();
-      return page.getByRole('region', { name: 'Provider 模型配置' });
-    };
-    const save = async () => {
-      await page.getByRole('button', { name: '保存', exact: true }).click();
-      const progress = page.getByRole('dialog', { name: 'Provider 保存进度' });
-      await expect(progress).toContainText('Provider 已保存，Engine 已停用');
-      await progress.getByRole('button', { name: '确定' }).click();
-      await expect(progress).toHaveCount(0);
-    };
-    await page.goto('/');
-    let models = await openEditor();
-    await expect(models.getByRole('checkbox', { name: `启用 ${primary}` })).toBeChecked();
-    await models.getByRole('checkbox', { name: `启用 ${secondary}` }).uncheck();
-    await models.getByRole('spinbutton', { name: `${primary} 上下文长度` }).fill('234567');
-    await models.getByRole('checkbox', { name: `${primary} 图片输入` }).check();
-    await save();
-    expect(await readCatalog()).toEqual([expect.objectContaining({
-      slug: primary, context_window: 234567, input_modalities: ['text', 'image'],
-    })]);
-    await page.reload();
-    models = await openEditor();
-    await expect(models.getByRole('checkbox', { name: `启用 ${secondary}` })).not.toBeChecked();
-    await expect(models.getByRole('spinbutton', { name: `${primary} 上下文长度` })).toHaveValue('234567');
-    await expect(models.getByRole('checkbox', { name: `${primary} 图片输入` })).toBeChecked();
-    await expect(models.getByRole('spinbutton', { name: `${secondary} 上下文长度` })).toHaveValue('123456');
-    await expect(models.getByRole('checkbox', { name: `${secondary} 图片输入` })).toBeChecked();
-    await models.getByRole('checkbox', { name: `启用 ${secondary}` }).check();
-    await save();
-    expect(await readCatalog()).toContainEqual(expect.objectContaining({
-      slug: secondary, context_window: 123456, input_modalities: ['text', 'image'],
-    }));
-  } finally {
-    const deleted = await page.request.delete(`${providers}/${id}`);
-    expect(deleted.ok(), await deleted.text()).toBeTruthy();
-  }
+  await expect(page.getByRole('cell',{name:'Anthropic',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'编辑 Anthropic · Claude'})).toHaveCount(0);
 });
 
 function descriptor(id: string, label: string) {
@@ -334,11 +133,11 @@ test('filters, updates and reloads a long API model list without losing the defa
   expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login', {
     data:{username:'e2e-admin',password:'test-password'},
   })).ok()).toBeTruthy();
-  const providers='/api/agent-management/pi/providers';
-  const id='pi-list-'+testInfo.workerIndex;
+  const providers='/api/agent-management/upstreams';
   const models=Array.from({length:38},(_,i)=>'fixture-model-'+i);
-  const created=await page.request.post(providers,{data:{id,name:'Pi Test',kind:'api',apiKey:'fixture-only',
-    fields:{baseUrl:'https://pi-models.invalid/v1',protocol:'responses',models,defaultModel:models[4],providerRateMultiplier:'0.25'}}});
+  const created=await page.request.put(providers,{data:{action:'save_key',name:'Pi Test',apiKey:'fixture-only',baseUrl:'https://pi-models.invalid/v1',
+    fields:{protocol:'responses',models,defaultModel:models[4],providerRateMultiplier:'0.25'}}});
+  const {keyId,upstreams}=await created.json();
   expect(created.ok()).toBeTruthy();
   try {
     await page.goto('/');
@@ -389,23 +188,21 @@ test('filters, updates and reloads a long API model list without losing the defa
     await expect(dialog.getByLabel('fixture-model-36 图片输入')).not.toBeChecked();
     await expect(dialog.getByLabel('API Key',{exact:true})).toHaveValue('');
   } finally {
-    expect((await page.request.delete(providers+'/'+id)).ok()).toBeTruthy();
+    await removeFixture(page,keyId,upstreams);
   }
 });
 
 test('deduplicates stored API credentials across engines and refreshes upstream usage',async({page},testInfo)=>{
   const auth=await (await page.request.get('/api/auth/status')).json();
   expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
-  const id='legacy-'+testInfo.workerIndex;
-  const saved:string[]=[];
+  const endpoint='/api/agent-management/upstreams';
+  const data={action:'save_key',name:'研发组',apiKey:'sample-only',baseUrl:'https://team.invalid/v1',
+    fields:{protocol:'responses',models:['gpt-5','gpt-5-mini'],defaultModel:'gpt-5'}};
+  const created=await page.request.put(endpoint,{data});
+  expect(created.ok()).toBeTruthy();
+  const {keyId,upstreams}=await created.json();
   try{
-    for(const agent of ['pi','deepseek']){
-      const endpoint='/api/agent-management/'+agent+'/providers';
-      const created=await page.request.post(endpoint,{data:{id,name:'研发组',kind:'api',apiKey:'sample-only',
-        fields:{baseUrl:'https://team.invalid/v1',protocol:'responses',models:['gpt-5','gpt-5-mini'],defaultModel:'gpt-5'}}});
-      expect(created.ok()).toBeTruthy();
-      saved.push(endpoint+'/'+id);
-    }
+    expect((await page.request.put(endpoint,{data:{...data,name:'重复'}})).status()).toBe(409);
     await page.route('**/api/agent-management/model-catalog',route=>route.fulfill({json:{models:[{
       model:'demo',api_pricing:{currency:'USD',bands:[{rates:{input:2,cached:0.1,output:10}}]},
     }]}}));
@@ -547,7 +344,7 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     await expect(group).toContainText('1 / 1 启用');
     await expect(group).toContainText('开发组');
   }finally{
-    for(const path of saved)expect((await page.request.delete(path)).ok()).toBeTruthy();
+    await removeFixture(page,keyId,upstreams);
   }
 });
 
@@ -563,7 +360,7 @@ test('shares a single header and one line per upstream and Key across mixed prot
       .map(([name,protocol,model])=>({...base,id:name,name,kind:'api',enabled:true,models:[model],defaultModel:model,
         fields:[{key:'protocol',value:protocol},{key:'account',value:'team'},{key:'group',value:index?'DeepSeek福利（全天峰价）':'63A专属限时特惠'}]})),
   }));
-  await page.route('**/api/agent-management',route=>route.fulfill({json:catalog}));
+  await page.route('**/api/agent-management?view=upstreams',route=>route.fulfill({json:catalog}));
   await page.route('**/api/codex/environments/*/balance*',route=>route.fulfill({json:route.request().url().includes('gemini')?{status:'unsupported',error:'unsupported'}:{
     status:'available',amount:50.81,currency:'USD',upstreamRate:0.04,todayRequests:2175,todayActualCost:13.0768,totalActualCost:165.1428,
   }}));
@@ -681,7 +478,7 @@ test('retries a selected upstream model on mobile after desktop generation is de
     if(!addr||typeof addr==='string')throw Error('Missing test address');
     const catalog=await (await page.request.get('/api/agent-management')).json();
     catalog.upstreams=[{id:'',name:'Fixture',baseUrl:`http://127.0.0.1:${addr.port}/v1`,initialize:[],keys:[]}];
-    await page.route('**/api/agent-management',route=>route.fulfill({json:catalog}));
+    await page.route('**/api/agent-management?view=upstreams',route=>route.fulfill({json:catalog}));
     await page.goto('/');
     await page.getByTitle('My account').click();
     await page.getByRole('button',{name:'Agent 配置'}).click();
@@ -711,3 +508,9 @@ test('retries a selected upstream model on mobile after desktop generation is de
     await new Promise<void>(resolve=>upstream.close(()=>resolve()));
   }
 });
+
+async function removeFixture(page:import('@playwright/test').Page,keyId:string,upstreams:Array<{id:string;keys:Array<{id:string}>}>){
+  const parent=upstreams.find(p=>p.keys.some(k=>k.id===keyId))!;
+  for(const [action,id] of [['delete_key',keyId],['delete_upstream',parent.id]])
+    expect((await page.request.put('/api/agent-management/upstreams',{data:{action,id}})).ok()).toBeTruthy();
+}
