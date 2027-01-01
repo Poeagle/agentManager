@@ -660,6 +660,9 @@ it('shows the scan cutoff on today, hides matching quota totals and ignores vert
   render(codexHeader('a'));
   fireEvent.click(await screen.findByRole('button',{name:/查看本轮和今日/}));
   const dialog=await screen.findByRole('dialog',{name:'账号项目排名（1）'});
+  const quotaHeader=within(dialog).getByRole('columnheader',{name:'耗用额度'});
+  expect(quotaHeader).toHaveAttribute('aria-sort','descending');
+  expect(quotaHeader.querySelector('svg')).toBeVisible();
   const header=within(dialog).getByRole('heading',{name:'a'}).closest('header')!;
   const total=within(dialog).getByText('Token',{selector:'span[title]'});
   expect(total).toHaveAttribute('title','34,000,000,000');
@@ -687,6 +690,7 @@ it('shows the scan cutoff on today, hides matching quota totals and ignores vert
   expect(dialog).not.toHaveTextContent(/已分摊|分摊差额|耗用额度按/);
   expect(dialog).not.toHaveTextContent('部分待确认');
   fireEvent.click(within(dialog).getByRole('button',{name:/统计说明/}));
+  expect(dialog).toHaveTextContent('按耗用额度从高到低排名。');
   expect(dialog).toHaveTextContent('本轮账号耗用 × 项目预估金额 ÷ 同期账号预估总额');
   const point=(clientX:number,clientY=120)=>({identifier:1,clientX,clientY});
   const start=()=>fireEvent.touchStart(dialog,{touches:[point(170)]});

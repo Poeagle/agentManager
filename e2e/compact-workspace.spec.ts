@@ -1054,11 +1054,11 @@ test.describe('mobile workspace', () => {
       if(params.get('view')==='cycle'){
         const at=(days:number)=>new Date(Date.now()+days*86400000).toISOString();
         const cycle={start_at:at(-3),checked_at:at(0),reset_at:new Date(resetsAt*1000).toISOString(),quota_checked_at:at(0),used_percent:41,remaining_percent:59};
-        const row=(name:string,actual_quota:number|null)=>({name,requests:1623,estimated_usd:552.65,actual_quota,
+        const row=(name:string,actual_quota:number|null,estimated_usd=552.65)=>({name,requests:1623,estimated_usd,actual_quota,
           tokens:{total_tokens:892600000},usd_coverage:{covered:1623,total:1623}});
         if(params.get('limit')==='1')return route.fulfill({json:{usage:{cycle,rows:[row('研发工作台',23.72)]}}});
         if(users)return route.fulfill({json:{usage:{cycle,dimension:'user',rows:[row('测试成员',41)]}}});
-        return route.fulfill({json:{usage:{cycle,dimension:'project',rows:[row('资料整理',null),row('研发工作台',23.72),row('数据平台与服务监控',12.1),
+        return route.fulfill({json:{usage:{cycle,dimension:'project',rows:[row('资料整理',null),row('研发工作台',21.26,438),row('数据平台与服务监控',19.27,470.56),
           ...Array.from({length:9},(_,i)=>row('示例项目'+(i+1),0))]}}});
       }
       const date=params.get('from');
@@ -1292,7 +1292,18 @@ test.describe('mobile workspace', () => {
     await expect(accountRanking.getByRole('rowheader')).toHaveText(['研发工作台','数据平台与服务监控',
       ...Array.from({length:9},(_,i)=>'示例项目'+(i+1)),'资料整理']);
     await expect(accountRanking).toHaveAccessibleName('账号项目排名（12）');
-    await expect(accountRanking).toContainText('分摊差额 5.18%');
+    await expect(accountRanking).toContainText('分摊差额 0.47%');
+    const quotaHeader=accountRanking.getByRole('columnheader',{name:'耗用额度',exact:true});
+    await expect(quotaHeader).toHaveAttribute('aria-sort','descending');
+    const rankingRows=accountRanking.locator('tbody tr');
+    await expect(rankingRows.nth(0)).toContainText(/438\.00.*21\.26%/);
+    await expect(rankingRows.nth(1)).toContainText(/470\.56.*19\.27%/);
+    await expect(quotaHeader.locator('svg')).toBeInViewport({ratio:1});
+    const rankingInfo=accountRanking.getByRole('button',{name:'统计说明'});
+    await rankingInfo.tap();
+    await expect(accountRanking.getByText(/按耗用额度从高到低排名/)).toBeVisible();
+    await accountRanking.screenshot({path:info.outputPath('quota-order-explanation.png')});
+    await rankingInfo.tap();
     await expect(accountRanking.getByRole('columnheader',{name:'调用次数'})).toBeVisible();
     await expect(accountRanking.getByRole('cell',{name:'1,623'})).toHaveCount(12);
     await page.setViewportSize({width:320,height:844});
@@ -1319,6 +1330,9 @@ test.describe('mobile workspace', () => {
     await expect(remaining).toBeAttached();
     await expect(accountRanking.getByRole('rowheader')).toHaveText(['研发工作台','项目一','数据平台与服务监控','资料整理']);
     await expect(accountRanking.locator('tbody tr td:last-child')).toHaveText(['1.89%','1.25%','0.61%','0.25%']);
+    await expect(rankingRows.nth(0)).toContainText(/53\.85.*1\.89%/);
+    await expect(rankingRows.nth(1)).toContainText(/35\.65.*1\.25%/);
+    await expect(quotaHeader.locator('svg')).toBeInViewport({ratio:1});
     await accountRanking.screenshot({path:info.outputPath('account-projects.png')});
     await page.setViewportSize({width:320,height:844});
     expect(await accountRanking.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);

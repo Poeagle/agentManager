@@ -5,7 +5,7 @@ import {usageColor} from '../lib/usage-color';
 import { rankingDimensions, rankingOrder, type RankingDimension, type AccountCycle, type QuotaSegment, type AccountRankingRow } from '../../../server/src/shared/account-metrics';
 import { contextUsedPercent, recordedCachePercent, uncachedInputTokens } from '../lib/session-metadata';
 import {UsageTreeLabel} from './UsageTreeLabel';
-import { ChartColumn, ChevronRight, Info, X } from 'lucide-react';
+import { ArrowDown, ChartColumn, ChevronRight, Info, X } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type ComponentProps } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type CodexEngineBalance, type AgentWeeklyQuota, type ConversationControlsData, type ConversationCostEstimate, type ConversationInterval, type DailyUsageGroup } from '../lib/api';
@@ -390,18 +390,30 @@ function AccountSummary({label,report,compact}:{label:string;report:Report;compa
   const difference=cycle && allocated!=null?cycle.used_percent-allocated:null;
   const discrepancy=difference!=null && Math.abs(difference)>=0.005 &&
       <span>{difference>0?'分摊差额':'分摊超出'} <QuotaShare value={Math.abs(difference)}/></span>;
+  const info=<button type="button" className="ranking-info" aria-label="统计说明" aria-expanded={expanded}
+          onClick={()=>setExpanded(value=>!value)}><Info size={15}/></button>;
+  const notes=expanded && <div className="ranking-notes" data-preview-interactive="">
+      <p>数字由绿到黄再到红，表示数值从小到大。各项指标独立着色，颜色不代表告警。</p>
+      <p className="ranking-detail">括号内为预估金额（{currency}）。缓存输入已计入输入，缓存率为缓存输入占全部输入的比例。</p>
+      <p>「加速」表示该项目的请求全部使用加速档。混用时，百分比表示加速请求次数占该行调用次数的比例。</p>
+      <p>调用次数为所选时段内该行的用量请求数，活跃时间取最近一笔请求的时间。展开后只统计该用户在该项目中的请求。</p>
+      <p>平台请求按发送人统计，平台外请求按工作目录识别用户，同名合并。展开的明细已计入上一级。</p>
+      <p>按耗用额度从高到低排名。{label}耗用额度 = {cycle?'本轮':report.segment?'本段':'今日'}账号耗用 × {label}预估金额 ÷ 同期账号预估总额。仅计入已估价部分，缺少依据时显示「—」。逐项四舍五入后相加可能有尾差。</p>
+      {cycle && allocated!=null && <p>本轮已分摊 <QuotaShare value={allocated}/></p>}
+    </div>;
   if(compact){
     const quota=cycle?allocated:reportQuota(report);
     if(!rows.length && quota==null)return null;
     const quotaLabel=cycle?'分摊额度':report.segment?'本段耗用':'今日耗用';
     return <div className="ranking-summary">
-      <div className="ci-metrics">
+      <div className="flex items-center"><div className="ci-metrics flex-1">
         <span><UsageMetric metric="amount" value={amount} currency={currency} partial={partial} color={rankingColor('usd',amount)}/></span>
         <span><UsageMetric metric="quota" label={quotaLabel} value={quota} color={quota==null?undefined:usedColor(quota)}/></span>
         <span><UsageMetric metric="tokens" value={sum} showTokens color={rankingColor('tokens',sum)}/></span>
         <span><UsageMetric metric="requests" value={requests} color={rankingColor('requests',requests)}/></span>
-      </div>
+      </div>{info}</div>
       {discrepancy}
+      {notes}
     </div>;
   }
   return <div className="ranking-summary">
@@ -412,19 +424,10 @@ function AccountSummary({label,report,compact}:{label:string;report:Report;compa
     </>}
       <span className="ranking-estimate">
         {rows.length>0 && <span>预估 <b className={amount==null?undefined:"ranking-amount"} style={{color:rankingColor('usd',amount)}}>{estimate} {currency}</b></span>}
-        <button type="button" className="ranking-info" aria-label="统计说明" aria-expanded={expanded}
-          onClick={()=>setExpanded(value=>!value)}><Info size={15}/></button>
+        {info}
       </span>
     </div>
-    {expanded && <div className="ranking-notes" data-preview-interactive="">
-      <p>数字由绿到黄再到红，表示数值从小到大。各项指标独立着色，颜色不代表告警。</p>
-      <p className="ranking-detail">括号内为预估金额（{currency}）。缓存输入已计入输入，缓存率为缓存输入占全部输入的比例。</p>
-      <p>「加速」表示该项目的请求全部使用加速档。混用时，百分比表示加速请求次数占该行调用次数的比例。</p>
-      <p>调用次数为所选时段内该行的用量请求数，活跃时间取最近一笔请求的时间。展开后只统计该用户在该项目中的请求。</p>
-      <p>平台请求按发送人统计，平台外请求按工作目录识别用户，同名合并。展开的明细已计入上一级。</p>
-      <p>按耗用额度从高到低排名。{label}耗用额度 = {cycle?'本轮':report.segment?'本段':'今日'}账号耗用 × {label}预估金额 ÷ 同期账号预估总额。仅计入已估价部分，缺少依据时显示「—」。逐项四舍五入后相加可能有尾差。</p>
-      {cycle && allocated!=null && <p>本轮已分摊 <QuotaShare value={allocated}/></p>}
-    </div>}
+    {notes}
   </div>;
 }
 
@@ -584,7 +587,7 @@ function AccountTable({rows,dimension,cycle,title,hourly=false}:{
     <th className="ranking-detail">输入</th><th className="ranking-detail" title="已包含在输入中">缓存输入</th>
     <th className="ranking-detail" title="缓存输入 ÷ 输入">缓存率</th><th className="ranking-detail">输出</th>
     <th>Token<span className="ranking-detail"> (USD)</span></th><th className="ranking-compact">预估金额</th>
-    <th aria-sort="descending">{hourly?'分摊额度':'耗用额度'}</th>
+    <th aria-sort="descending"><span className="inline-flex items-center whitespace-nowrap">{hourly?'分摊额度':'耗用额度'}<ArrowDown size="1em" aria-hidden="true"/></span></th>
   </>;
   return <TableFrame label={title} fitWidth pagination={false} tableClassName="phone-ranking-table" header={header}>
     {rows.map((row,index)=><RankingEntry key={row.name+index} row={row} levels={levels} cycle={cycle}/>)}
@@ -704,7 +707,7 @@ function Ranking({title,wallet,walletFailed,hourlyDay,hourlyKey,dimension='proje
       header={<><th>排名</th><th>{label}</th>
         {personal&&<th aria-label="调用次数">次数</th>}{personal&&<th>缓存率</th>}
         <th>Token</th><th aria-sort={byQuota?undefined:'descending'}>预估金额</th>
-        {byQuota&&<th aria-sort="descending">耗用额度</th>}
+        {byQuota&&<th aria-sort="descending"><span className="inline-flex items-center whitespace-nowrap">耗用额度<ArrowDown size="1em" aria-hidden="true"/></span></th>}
       </>}>
       {rows.map((row,index)=>
         personal && row.project ? <PersonalEntry key={JSON.stringify(row.project.key)} row={row} usage={row.project.usage} rank={index+1}/>:<tr key={index}>
