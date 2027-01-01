@@ -147,7 +147,9 @@ function executionEvidence(value: string | null) {
   if (!value) return undefined;
   try {
     const data = JSON.parse(value);
-    return data && typeof data.state === 'string' ? data : undefined;
+    if (!data || typeof data.state !== 'string') return undefined;
+    delete data.failure_session_id;
+    return data;
   } catch { return undefined; }
 }
 
@@ -474,13 +476,15 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
         WHERE r.task_id=@task ${id!==null?'AND r.id=@id':''}
         ${anchor?'AND (r.started_at,r.rowid)<(@time,@position)':''}
         ORDER BY r.started_at DESC,r.rowid DESC LIMIT @count`;
-      const args={id,task:task.id,owner:req.user!.id,count:limit+1,time:anchor?.started_at??null,position:anchor?.rowid??null};
+      const args={id,task:task.id,owner:req.user!.id,target:task.target_session_id,count:limit+1,time:anchor?.started_at??null,position:anchor?.rowid??null};
       // A queued receipt may fail later. Match only the exact failed turn,
       // including ownership, before returning an allowlisted explanation.
+      // Legacy failures lack the original retry key. Use the task target
+      // only if deleting the archived session also cleared the run FK.
       const retryTable=getDb().prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversation_retries'").get();
       const stop=retryTable?`CASE WHEN json_valid(r.execution) THEN CASE WHEN json_extract(r.execution,'$.state')='failed' AND r.error IS NULL THEN
         (SELECT json_extract(c.data,'$.stop_reason') FROM conversation_retries c
-         WHERE c.session_id=r.session_id AND c.native_id=json_extract(r.execution,'$.native_id')
+         WHERE c.session_id=COALESCE(json_extract(r.execution,'$.failure_session_id'),r.session_id,@target) AND c.native_id=json_extract(r.execution,'$.native_id')
            AND c.root_turn_id=json_extract(r.execution,'$.turn_id') AND json_valid(c.data)
            AND json_extract(c.data,'$.user_id')=@owner AND json_extract(c.data,'$.action')='quota_handoff'
            AND json_extract(c.data,'$.status')='cancelled') END END`:'NULL';

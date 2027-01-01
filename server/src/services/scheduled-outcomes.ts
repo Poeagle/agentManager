@@ -45,7 +45,11 @@ export class ScheduledOutcomes {
     const prior = JSON.parse(row.execution);
     if (prior.client_id !== link.client || (prior.state === 'completed' && !(state==='completed' && replaces && prior.message_id===replaces)) ||
         (state === 'running' && ['failed','retrying'].includes(prior.state))) return;
-    const execution = JSON.stringify({state,client_id:link.client,native_id:native,turn_id:turn,input_id:link.input,message_id:message});
+    // The run FK moves to the historical session and is cleared on archive.
+    // Preserve the original retry key even if the task is later retargeted.
+    const execution = JSON.stringify({state,client_id:link.client,native_id:native,turn_id:turn,input_id:link.input,message_id:message,
+      ...(state==='failed' && {failure_session_id:session}),
+    });
     if (execution === row.execution) return;
     db.transaction(()=>{
       db.prepare('UPDATE scheduled_task_runs SET execution=? WHERE id=?').run(execution,link.run);

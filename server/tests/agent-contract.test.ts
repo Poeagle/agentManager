@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.96.0');
+    expect(contract.version).toBe('7.96.1');
     const compact=contract.endpoints.find(e=>e.path==='/api/sessions/:id/compact');
     expect(compact?.keywords).toContain('压缩后清理旧会话');
     expect(compact?.description).toContain('new native ID');

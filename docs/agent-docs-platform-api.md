@@ -1,6 +1,6 @@
 # `agent-docs` 全平台能力设计
 
-7.96.0 起，定时任务运行摘要与详情可通过 `error` 说明已排队后执行失败的换号原因。仅展示与任务所有者、agent、原生会话和失败轮次匹配的固定提示。
+7.96.0 起，定时任务运行摘要与详情可通过 `error` 说明已排队后执行失败的换号原因。仅展示与任务所有者、agent、原生会话和失败轮次匹配的固定提示。7.96.1 起，失败时内部保留原 agent 标识。旧记录归档后会话引用为空时，按任务目标核对 agent，其余条件不变。
 
 7.95.0 起，`codex_account.reset_credits` 在订阅额度快照缺少余额且未标明有积分或不限量时返回 `usageCredits.balance = "0"`。详见[消费积分与重置卡](../server/src/data/agent-skills/agent-docs/references/credits.md)。
 
