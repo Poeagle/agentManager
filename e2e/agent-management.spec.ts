@@ -547,12 +547,12 @@ test('shares a single header and one line per upstream and Key across mixed prot
   for(const entry of catalog.agents) entry.state.providers=[];
   catalog.upstreams=['xindu.xyz','api.deepseek.com'].map((host,index)=>({
     id:'up'+index,name:host,baseUrl:'https://'+host+(index?'/v1':'/team/development/openai/v1'),initialize:[],
-    keys:(index?[['deepseek-flash','chat_completions','deepseek-flash']]:[['gpt','responses','gpt-6'],['sonnet','anthropic_messages','claude-sonnet'],['gemini','gemini','gemini-pro']])
+    keys:(index?[['deepseek-flash','chat_completions','deepseek-v4.1-flash']]:[['gpt','responses','gpt-6'],['sonnet','anthropic_messages','claude-sonnet'],['gemini','gemini','gemini-pro']])
       .map(([name,protocol,model])=>({...base,id:name,name,kind:'api',enabled:true,models:[model],defaultModel:model,
-        fields:[{key:'protocol',value:protocol},{key:'account',value:'team'},{key:'group',value:index?'文本':'研发'}]})),
+        fields:[{key:'protocol',value:protocol},{key:'account',value:'team'},{key:'group',value:index?'DeepSeek福利（全天峰价）':'63A专属限时特惠'}]})),
   }));
   await page.route('**/api/agent-management',route=>route.fulfill({json:catalog}));
-  await page.route('**/api/codex/environments/*/balance*',route=>route.fulfill({json:{
+  await page.route('**/api/codex/environments/*/balance*',route=>route.fulfill({json:route.request().url().includes('gemini')?{status:'unsupported',error:'unsupported'}:{
     status:'available',amount:50.81,currency:'USD',upstreamRate:0.04,todayRequests:2175,todayActualCost:13.0768,totalActualCost:165.1428,
   }}));
   await page.setViewportSize({width:1550,height:840});
@@ -572,7 +572,12 @@ test('shares a single header and one line per upstream and Key across mixed prot
   }
   await page.evaluate(()=>document.documentElement.dataset.theme='light');
   await page.evaluate(()=>document.fonts.ready);
-  for(const width of [1550,1280,960]){
+  await expect(rows.nth(1)).toContainText('$165.1428');
+  const unavailable=table.getByRole('button',{name:'更新 gemini 的余额和用量'});
+  await expect(unavailable).toHaveText('不支持');
+  await expect(unavailable).toHaveAccessibleDescription('该 Provider 未声明余额接口');
+  await expect(table.getByRole('columnheader',{name:'今日费用'})).toHaveCSS('font-weight','500');
+  for(const width of [1603,1550,1280,960]){
     await page.setViewportSize({width,height:840});
     await expect(rows.last().getByRole('cell')).toHaveCount(12);
     const bodySize=await rows.last().getByRole('cell').nth(1).evaluate(el=>getComputedStyle(el).fontSize);
@@ -582,11 +587,48 @@ test('shares a single header and one line per upstream and Key across mixed prot
     }
     expect(await table.locator('td, .library-toggle span, td:first-child > *, .smart-table-sort span, .key-balance button span').evaluateAll(cells=>
       cells.filter(cell=>cell.scrollWidth>cell.clientWidth+1).map(cell=>cell.textContent))).toEqual([]);
-    if(width===1550)expect(await table.evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBeLessThanOrEqual(1);
+    const wrap=table.locator('..');
+    if(width>=1550){
+      expect(await wrap.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+    }else{
+      await wrap.evaluate(el=>el.scrollLeft=el.scrollWidth);
+    }
+    // A sticky action cell can cover a price without overflowing the price cell itself.
+    const cells=rows.nth(1).getByRole('cell');
+    const actions=await cells.last().boundingBox();
+    for(const index of [9,10]){
+      const amount=cells.nth(index).locator(':scope > span');
+      await expect(amount).toBeInViewport({ratio:1});
+      const rect=await amount.boundingBox();
+      expect(rect!.x+rect!.width).toBeLessThanOrEqual(actions!.x);
+    }
+    await wrap.evaluate(el=>el.scrollLeft=0);
     expect(await rows.evaluateAll(trs=>trs.map(tr=>tr.getBoundingClientRect().height).filter(h=>h>40))).toEqual([]);
     await expect(table.getByRole('button',{name:'编辑 Key sonnet'})).toBeInViewport({ratio:1});
     if(width===1550)await table.screenshot({path:info.outputPath('upstreams.png')});
   }
+  await page.setViewportSize({width:1603,height:949});
+  await page.evaluate(()=>document.documentElement.dataset.theme='midnight');
+  const filter=table.getByRole('button',{name:'筛选协议'});
+  await filter.focus();
+  await expect(filter).toHaveCSS('opacity','1');
+  await filter.press('Enter');
+  const dialog=page.getByRole('dialog',{name:'协议筛选'});
+  await dialog.getByRole('checkbox',{name:'Responses'}).check();
+  await dialog.getByRole('button',{name:'筛选',exact:true}).click();
+  await expect(rows).toHaveCount(2);
+  await page.mouse.move(0,0);
+  await filter.press('Tab');
+  await expect(filter).toHaveCSS('opacity','1');
+  await filter.click();
+  await dialog.getByRole('button',{name:'重置'}).click();
+  await expect(rows).toHaveCount(6);
+  await page.mouse.move(0,0);
+  await table.screenshot({path:info.outputPath('upstreams-dark.png')});
+  await page.setViewportSize({width:960,height:840});
+  await table.getByRole('button',{name:'协议排序'}).click();
+  await page.getByRole('button',{name:'清除列筛选和排序'}).click();
+  await expect(table.getByRole('columnheader',{name:'协议'})).toHaveAttribute('aria-sort','none');
   await rows.first().getByRole('button',{name:'收起上游 xindu.xyz'}).click();
   await expect(rows).toHaveCount(3);
   await expect(rows.last()).toContainText('deepseek-flash');

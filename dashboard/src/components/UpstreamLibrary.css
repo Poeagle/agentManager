@@ -182,59 +182,114 @@
     justify-content: center;
   }
 }
+/* One-line, dense financial table. Keep status and group secondary to model and spend. */
+.manager-ui .library-entries > .data-table {
+  table-layout: auto;
+  font-size: var(--type-label);
+  line-height: var(--type-ui-leading);
+  font-variant-numeric: tabular-nums;
+}
+.manager-ui .library-entries > .data-table > thead > tr > th {
+  height: 40px;
+  padding: 6px;
+  font-size: var(--type-secondary);
+  font-weight: var(--type-medium);
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--text-primary) 4%, var(--ops-surface));
+}
 .library-entries > .data-table > thead .smart-table-heading {
   gap: 2px;
+  justify-content: flex-start;
 }
-
+.library-entries > .data-table > thead .smart-table-sort {
+  min-width: max-content;
+  gap: 2px;
+}
+.library-entries > .data-table > thead .smart-table-filter {
+  padding: 4px 1px;
+}
+.library-entries > .data-table > thead th[aria-sort='none'] .smart-table-sort svg {
+  opacity: .38;
+}
+@media (hover:hover) and (pointer:fine) {
+  .library-entries th:not(:hover, :focus-within) .smart-table-filter:not([data-filter-active], [aria-expanded='true']) {
+    opacity: 0;
+  }
+}
 .library-entries > .data-table > thead .table-actions-column {
+  width: 1%;
   min-width: 0;
   text-align: right;
 }
-.library-row > td:last-child .table-actions {
-  justify-content: flex-end;
-  gap: 6px;
+.manager-ui .library-entries > .data-table > tbody > tr:is(.library-row,.library-parent) > td {
+  padding: 7px 6px;
+  border-bottom-color: color-mix(in srgb, var(--text-primary) 12%, transparent);
 }
-.library-row .table-button svg {
-  display: none;
-}
-.library-entries > .data-table {
-  table-layout: auto;
-}
-.library-entries > .data-table > thead .smart-table-sort,
-.library-entries .library-toggle,
-.library-entries .key-balance button {
-  min-width: max-content;
-}
-.library-entries .library-parent > td {
-  background: var(--ops-surface-muted);
+.manager-ui .library-entries > .data-table > tbody > .library-parent > td {
+  background: color-mix(in srgb, var(--text-primary) 2.5%, var(--ops-surface));
+  padding-block: 5px;
   color: var(--text-secondary);
+  font-size: var(--type-secondary);
 }
-.library-entries .library-parent .table-actions {
-  justify-content: flex-end;
-  gap: 6px;
+.manager-ui .library-entries > .data-table > thead > tr > th:first-child,
+.manager-ui .library-entries > .data-table > tbody > tr:is(.library-row,.library-parent) > td:first-child {
+  padding-left: 14px;
 }
-.library-parent .table-button:last-child {
-  color: var(--accent-ink);
+.manager-ui .library-entries > .data-table > thead > tr > th:last-child,
+.manager-ui .library-entries > .data-table > tbody > tr:is(.library-row,.library-parent) > td:last-child {
+  padding-right: 12px;
+}
+.library-entries .library-toggle {
+  width: 100%;
+  min-width: max-content;
+  font-size: var(--type-label);
+  gap: 5px;
 }
 .library-entries .library-row > td:first-child > span {
   display: block;
-  padding-left: 24px;
+  padding-left: 16px;
 }
-.library-entries .table-actions .table-button {
-  padding-inline: 6px;
+.library-row > td:nth-child(5) {
+  font-weight: var(--type-medium);
 }
+.library-entries .library-group-label {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 6px;
+  color: color-mix(in srgb, #536df2 60%, var(--text-primary));
+  background: color-mix(in srgb, #5169ef 10%, transparent);
+  font-weight: var(--type-medium);
+  font-size: var(--type-secondary);
+}
+.library-entries .key-balance button {min-width:max-content;}
+.library-balance-note {font-size:var(--type-secondary);color:var(--text-secondary);}
 .library-row > td:is(:nth-child(6), :nth-child(n + 8)) {
   text-align: right;
 }
 .library-entries > .data-table > thead th:is(:nth-child(6), :nth-child(n + 8)) .smart-table-heading {
   justify-content: flex-end;
+  flex-direction: row-reverse;
 }
-.library-entries > .data-table > thead th .smart-table-filter {
-  padding-inline: 1px;
+.library-entries > .data-table > thead th:is(:nth-child(6), :nth-child(n + 8)) .smart-table-sort {
+  flex-direction: row-reverse;
 }
-.library-entries > .data-table > thead th .smart-table-sort {
-  gap: 1px;
+.library-entries :is(.library-parent,.library-row) .table-actions {
+  justify-content: flex-end;
+  gap: 2px;
 }
+.library-entries .table-actions .table-button {
+  padding-inline: 4px;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  color: var(--text-secondary);
+}
+.library-entries .table-actions .table-button:is(:hover,:focus-visible):enabled {
+  background: var(--bg-tertiary);
+  color: var(--accent-ink);
+}
+.library-row .table-button svg {display:none;}
+.library-entries .library-parent .table-button:last-child {color:var(--accent-ink);}
 .library-reset {
   display: none;
 }
@@ -494,27 +549,16 @@
   margin-top: 5px;
 }
 
-.manager-ui .library-entries > .data-table > :is(thead, tbody) > tr:not(.table-detail-row) > :is(td, th) {
-  padding-inline: 5px;
-}
-.library-entries .library-toggle {
-  width: 100%;
-  gap: 5px;
-}
-.library-entries .library-parent td:last-child,
-.library-entries .library-row td:last-child,
-.library-entries > .data-table > thead th:last-child {
-  position: sticky;
-  right: 0;
-}
-.library-entries .library-row td:last-child {
-  background: var(--ops-surface, var(--bg-primary));
-}
-.library-entries > .data-table > thead th:last-child {
-  z-index: 2;
-}
-.library-entries .library-parent td:last-child {
-  background: var(--ops-surface-muted, var(--bg-secondary));
+/* On smaller windows keep row actions reachable while the remaining columns scroll. */
+@container (max-width: 1100px) {
+  .library-entries :is(.library-parent, .library-row) > td:last-child,
+  .library-entries > .data-table > thead th:last-child {
+    position: sticky;
+    right: 0;
+    box-shadow: -5px 0 6px -5px var(--border);
+  }
+  .library-entries .library-row > td:last-child {background:var(--ops-surface);}
+  .library-entries > .data-table > thead th:last-child {z-index:2;}
 }
 
 .library-nav .phone-provider-nav + .agent-provider-toolbar :is(.library-filter, button[aria-label='重新检测']) {

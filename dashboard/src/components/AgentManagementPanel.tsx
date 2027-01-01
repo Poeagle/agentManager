@@ -5,7 +5,7 @@ import "./ProviderModelTable.css";
 import {WalletUsageDetails} from './WalletUsageDetails';
 import {AgentPrograms} from './AgentPrograms';
 import {CustomerKeys} from './CustomerKeys';
-import {EngineDefaults, PhoneKeyRow, UpstreamLibrary, KeyUsageCells, type KeyData, type KeyEditor} from './UpstreamLibrary';
+import {EngineDefaults, PhoneKeyRow, UpstreamLibrary, KeyUsageCells, UpstreamGroupCell, type KeyData, type KeyEditor} from './UpstreamLibrary';
 import {AgentModelInformation} from './AgentModelInformation';
 import {ProviderModelsExpansion} from './ProviderModelsExpansion';
 import {ModelCatalogTable, ProviderModelActions} from './ModelCatalogTable';
@@ -481,7 +481,7 @@ function ProviderEntry({phone, library, row, readOnly, expanded, onToggle, onOpe
     <tr className="library-row">
       <td title={name}><span>{name}</span></td>
       <td>{library.protocol}</td>
-      <td>{library.account||'—'}</td><td>{library.group||'—'}</td>
+      <td>{library.account||'—'}</td><UpstreamGroupCell group={library.group}/>
       <td title={provider?.models.join(' · ')}>{provider?.defaultModel||'—'}</td>
       <td className="agent-provider-rate" aria-label={rate!=null?rate+'×':undefined}>{rateButton??(rate==null?'—':rate+'×')}</td>
       <td>{state}</td><td className="agent-provider-balance">{balance??'—'}</td>

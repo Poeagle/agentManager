@@ -14,7 +14,7 @@ import {
   type UpstreamKey,
   type UpstreamResult,
 } from '../lib/api';
-import { BalanceSummary, engineBalanceOptions } from './CodexEngineBalance';
+import { BalanceSummary, balanceError, engineBalanceOptions } from './CodexEngineBalance';
 import { Dialog } from './Dialog';
 import { formatDisplayTimestamp } from '../lib/display-clock';
 import { TableHeaders, TableDetailRow, TableFrame } from './table/DataTable';
@@ -760,6 +760,10 @@ function KeyTable({
   );
 }
 
+export function UpstreamGroupCell({ group }: { group?: string }) {
+  return <td title={group}>{group ? <span className="library-group-label">{group}</span> : '—'}</td>;
+}
+
 export function KeyUsageCells({ row }: { row: KeyData }) {
   const { info, money, count } = row;
   return (
@@ -806,16 +810,22 @@ function KeyRow({
     ['来源', p.sources?.map((s) => s.split(':')[0]).join(' / ')],
     ['可用模型', p.models.join('、')],
   ];
+  const error = !phone && info?.amount == null && info?.status !== 'available'
+    ? info?.error || (info?.status === 'unsupported' ? 'unsupported' : undefined)
+    : undefined;
   const balance =
     !readOnly && p.enabled ? (
       <button
         type="button"
         aria-label={'更新 ' + displayName + ' 的余额和用量'}
-        title="更新余额和用量"
+        aria-description={error ? balanceError(error) : undefined}
+        title={error ? `${balanceError(error)} · 点击重试` : '更新余额和用量'}
         disabled={refresh.isPending}
         onClick={() => refresh.mutate(binding)}
       >
-        {info?.status === 'available' && info.amount == null ? '—' : <BalanceSummary id={binding} phone={phone} />}
+        {error ? (
+          <span className="library-balance-note">{error === 'unsupported' ? '不支持' : '查询失败'}</span>
+        ) : info?.status === 'available' && info.amount == null ? '—' : <BalanceSummary id={binding} phone={phone} />}
         <RefreshCw size={11} className={refresh.isPending ? 'animate-spin' : ''} />
       </button>
     ) : (
@@ -881,7 +891,7 @@ function KeyRow({
           </td>
           <td>{row.protocol}</td>
           <td title={account}>{account || '—'}</td>
-          <td title={group}>{group || '—'}</td>
+          <UpstreamGroupCell group={group} />
           <td title={p.models.join(' · ')}>{p.defaultModel || '—'}</td>
           <td title={info?.upstreamRate != null ? '上游返回的倍率' : '已配置倍率'}>
             {rate != null ? rate + '×' : '—'}
