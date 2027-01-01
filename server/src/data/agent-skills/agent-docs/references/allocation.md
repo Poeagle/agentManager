@@ -45,7 +45,7 @@ python3 scripts/platform_api.py tab-controls -- "$target_tab_id"
 
 以下以 Codex 复制历史为例。
 
-目标 ID 未知时用 `agents.list` 查找。用显示名称 `name` 或系统账号名 `system_username` 取得唯一的环境 `id`，选择启用且 `can_control: true` 的环境。服务端在迁移前和切换绑定前确认原生会话空闲。
+目标 ID 未知时用 `agents.list` 查找。用显示名称 `name` 或系统账号名 `system_username` 取得唯一的环境 `id`，选择启用且 `can_control: true` 的环境。将返回的 `id` 原样传给 `environment_id`，例如 `provider:example`，不要传显示名称、`.` 或 `..`。服务端在迁移前和切换绑定前确认原生会话空闲。
 
 1. 用 `agents.environments` 传 `tab_id`，读取当前账号 `current`、原生会话 `native_id` 和可选账号。只处理 `can_switch: true` 且 `current` 与目标不同的 agent。
 2. 用 `agents.switch_environment` 传 `tab_id`、独立的 `request_id`、目标 `environment_id` 和刚读到的 `native_id`（填在 `expected_native_id`）。平台校验原模型和推理强度，验证历史副本后再切换绑定。用户同时要求调整模型时用 `agents.environments` 加目标 `environment_id` 读取模型选项，再同时传 `model` 和 `effort`。`provider` 用于区分目标模型来源。

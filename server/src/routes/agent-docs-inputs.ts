@@ -61,7 +61,10 @@ const updateTabControls = z.object({
   request_id: tabId,
   execution: executionSettingsPatch,
 }).strict();
-export const environmentId = z.string().min(1).max(256).regex(/^(?!\.{1,2}$)[^\s\x00-\x1f\x7f/\\?#%]+$/);
+// Responses validates every tool pattern and rejects lookaround. An ID must
+// have a non-dot among the first three characters or start with three dots.
+export const environmentId = z.string().min(1).max(256)
+  .regex(/^(?:\.{0,2}[^.\s\x00-\x1f\x7f/\\?#%]|\.{3})[^\s\x00-\x1f\x7f/\\?#%]*$/);
 const switchTabEnvironment = z.strictObject({
   request_id: tabId,
   environment_id: environmentId,

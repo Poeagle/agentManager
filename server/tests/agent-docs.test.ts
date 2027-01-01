@@ -5271,6 +5271,41 @@ it('checks the default context policy through the published skill without submit
   } finally {await clients.close();}
 });
 
+it('publishes MCP tools without regex lookaround and keeps environment IDs path-safe', async () => {
+  const clients = mcpClients(await app.listen({host:'127.0.0.1',port:0}));
+  try {
+    const client = await clients.connect('dev-one');
+    const {tools} = await client.listTools();
+    // A single unsupported pattern rejects the whole Responses request before any tool is called.
+    function checkPatterns(value: unknown, path: string) {
+      if (!value || typeof value !== 'object') return;
+      for (const [key, child] of Object.entries(value)) {
+        if (key === 'pattern' && typeof child === 'string') expect(child, path).not.toMatch(/\(\?<?[!=]/);
+        else checkPatterns(child, path + '.' + key);
+      }
+    }
+    for (const tool of tools) checkPatterns(tool.inputSchema, tool.name);
+    const listed = tools.find(tool => tool.name === 'agents')!.inputSchema;
+    const detail = await client.callTool({name:'platform_api', arguments:{
+      action:'describe_tool', tool:'agents', tool_action:'switch_environment',
+    }});
+    const full = detail.structuredContent!.inputSchema as typeof listed;
+    const validator = new AjvJsonSchemaValidator();
+    const validators = [listed, full].map(schema => validator.getValidator(schema));
+    const args = {action:'switch_environment', tab_id:'dev-two', request_id:'validate', expected_native_id:'native'};
+    for (const environment_id of ['a', '.a', '..a', '...', 'provider:key.one', 'a'.repeat(256)]) {
+      for (const check of validators) expect(check({...args, environment_id}).valid, environment_id).toBe(true);
+    }
+    for (const environment_id of ['', '.', '..', 'a/b', 'a\\b', 'a?b', 'a#b', '%2e', 'a b', 'a\n', '\x00', '\x7f', 'a'.repeat(257)]) {
+      const input = {...args, environment_id};
+      for (const check of validators) expect(check(input).valid, environment_id).toBe(false);
+      expect(await client.callTool({name:'agents', arguments:input})).toMatchObject({
+        isError:true, structuredContent:{status_code:400, fields:['environment_id']},
+      });
+    }
+  } finally { await clients.close(); }
+});
+
 it('lists compact signatures and defers action rules without weakening direct calls', async () => {
   const clients = mcpClients(await app.listen({host:'127.0.0.1',port:0}));
   try {
