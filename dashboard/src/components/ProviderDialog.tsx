@@ -1,3 +1,4 @@
+import {TableFrame} from './table/DataTable';
 import {upstreamName} from '../lib/upstream-name';
 import {Fragment,useId, useState, type KeyboardEvent, type ReactNode} from 'react';
 import type {UseQueryResult} from '@tanstack/react-query';
@@ -28,11 +29,38 @@ export type ProviderPage = {
   name: string;
   origin?:string;
   account?:string;
-  official?:boolean;
+  overview?: {group: string; cells: Record<string, ReactNode>};
   status?: {value?: string; color?: string; title: string};
   summary?: ReactNode;
   content: ReactNode;
 };
+
+function AccountOverview({members, selected, onSelect}: {
+  members: ProviderPage[];
+  selected: ProviderPage;
+  onSelect: (id: string) => void;
+}) {
+  const group = selected.overview?.group;
+  const columns = group
+    ? [...new Set(members.flatMap(page => Object.keys(page.overview?.cells ?? {})))]
+    : ['余额'];
+  return <TableFrame label={group ? group + ' 账号总览' : '上游账号总览'} pagination={false}
+    className="ci-account-overview" tableClassName="ci-table ci-account-table"
+    header={<><th scope="col">{group ? '账号名称' : '账号 / Key'}</th>
+      {columns.map(column => <th scope="col" key={column}>{column}</th>)}</>}>
+    {members.map(page => {
+      const duplicate = page.account && members.some(other => other !== page && other.account === page.account);
+      const name = page.account ? page.account + (duplicate ? ' · ' + page.name : '') : page.name;
+      const active = page === selected;
+      return <tr key={page.id} data-selected={active} onClick={() => onSelect(page.id)}>
+        <td><button type="button" title={name} aria-pressed={active}>{name}</button></td>
+        {columns.map(column => <td key={column}>{page.overview
+          ? page.overview.cells[column] ?? '—'
+          : <span title={page.status?.title}>{page.status?.value ?? '—'}</span>}</td>)}
+      </tr>;
+    })}
+  </TableFrame>;
+}
 
 export function ProviderDialog({providers, errors, onClose}: {
   providers: ProviderPage[];
@@ -45,7 +73,7 @@ export function ProviderDialog({providers, errors, onClose}: {
   const groups = new Map<string,ProviderPage[]>();
   for (const page of providers) {
     const host=page.origin && URL.canParse(page.origin)?new URL(page.origin).host:undefined;
-    const key=host?'host:'+host:page.official?'official':'page:'+page.id;
+    const key=host?'host:'+host:page.overview?'accounts:'+page.overview.group:'page:'+page.id;
     const members=groups.get(key)??[];
     members.push(page);
     groups.set(key,members);
@@ -53,8 +81,8 @@ export function ProviderDialog({providers, errors, onClose}: {
   const tabsData=Array.from(groups,([key,members])=>{
     const first=members[0];
     const host=key.startsWith('host:')?key.slice(5):undefined;
-    const name=host?upstreamName(first.origin!,host):members.length>1?'官方账号':first.name;
-    const status=members.length===1?first.status:undefined;
+    const name=host?upstreamName(first.origin!,host):first.overview?.group ?? first.name;
+    const status=members.length===1 && !first.overview?first.status:undefined;
     return {id:first.id,members,name,status:{...status,title:host?[host,status?.title].filter(Boolean).join(' · '):status?.title??name}};
   });
   const activeTab=tabsData.find(tab=>tab.members.includes(selected));
@@ -66,24 +94,17 @@ export function ProviderDialog({providers, errors, onClose}: {
       return <button type="button" role="tab" key={provider.id} id={tabId + '-tab-' + key}
         aria-controls={tabId + '-panel-' + key} aria-selected={active} tabIndex={active ? 0 : -1}
         aria-label={status.value ? provider.name + ' (' + status.value + ')' : undefined}
-        title={status.title} onClick={() => setSelectedId(provider.id)}>
+        title={status.title} onClick={() => { if (!active) setSelectedId(provider.id); }}>
         <span className="ci-provider-tab-name">{provider.name}</span>
         {status.value && <span className="ci-provider-tab-value" style={{color: status.color}}>({status.value})</span>}
       </button>;
     })}
   </ProviderTabs>;
 
-  return <Dialog title="Usage" appearance="manager" size="image" width={1450} maxWidth="calc(100vw - 32px)"
+  return <Dialog title="Usage" hideTitle appearance="manager" size="image" width={1450} maxWidth="calc(100vw - 32px)"
     className="ci-provider-dialog" onClose={onClose} actions={tabs}>
-    {activeTab && activeTab.members.length>1 && <label className="ci-wallet-select">账号或 Key
-      <select aria-label="账号或 Key" value={selected.id} onChange={e=>setSelectedId(e.target.value)}>
-        {activeTab.members.map(page=>{
-          const duplicate=activeTab.members.some(other=>other!==page && other.account===page.account);
-          const label=page.account?(duplicate?page.account+' · '+page.name:page.account):page.name;
-          return <option key={page.id} value={page.id}>{label}{page.status?.value?' ('+page.status.value+')':''}</option>;
-        })}
-      </select>
-    </label>}
+    {activeTab && (selected.overview || activeTab.members.length > 1) &&
+      <AccountOverview key={activeTab.id} members={activeTab.members} selected={selected} onSelect={setSelectedId}/>}
     {selected?.summary}
     {!!errors?.length && <p role="status" className="mb-2 flex items-center gap-2 text-xs">
       Provider 列表读取失败。

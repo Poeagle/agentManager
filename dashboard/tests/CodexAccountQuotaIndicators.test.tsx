@@ -52,7 +52,7 @@ it.each([false, true])('hides empty or inaccessible Provider entries and follows
   client.setQueryData(['codex-environments'], codex);
   client.setQueryData(['claude-environments'], claude(unavailable));
   render(<QueryClientProvider client={client}>
-    <AgentProviderStatuses phone={phone} canReadAgents canReadSettings />
+    <AgentProviderStatuses isAdmin phone={phone} canReadAgents canReadSettings />
   </QueryClientProvider>);
   expect(screen.queryAllByRole('button')).toHaveLength(0);
   expect(api.agentManagement.get).not.toHaveBeenCalled();
@@ -83,7 +83,7 @@ it('lists a shared Key once and keeps unrelated same-name accounts selectable in
     provider('shadow', {name:'Copy',can_control:true,api_key_id:'shared'}),
     provider('one', {name:'Team',can_control:true,api_key_id:'different'}),
   ]});
-  mount(false);
+  mount();
   await openUsage();
   const dialog = within(await screen.findByRole('dialog', {name:'Usage'}));
   const tabs = dialog.getAllByRole('tab');
@@ -92,10 +92,10 @@ it('lists a shared Key once and keeps unrelated same-name accounts selectable in
   expect(tabs[1]).toHaveAccessibleName(/Team.*Claude/);
   fireEvent.keyDown(tabs[0], {key:'ArrowRight'});
   expect(tabs[1]).toHaveAttribute('aria-selected','true');
-  expect(fetchJSON).not.toHaveBeenCalled();
+  expect(vi.mocked(fetchJSON).mock.calls.some(([path])=>path.includes('/shadow/'))).toBe(false);
 });
 
-it('shows each Provider quota in its tab and refreshes only the selected Provider', async () => {
+it('compares account quotas in one table and refreshes only the selected Provider', async () => {
   vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments: [provider('a'), provider('b')]});
   vi.mocked(api.codexEnvironments.quota).mockImplementation(async id => quota(id === 'a' ? 80 : 40));
   mount();
@@ -108,12 +108,19 @@ it('shows each Provider quota in its tab and refreshes only the selected Provide
   fireEvent.click(entry);
 
   const dialog = screen.getByRole('dialog', {name: 'Usage'});
-  const picker=await within(dialog).findByRole('combobox',{name:'账号或 Key'});
-  expect(await within(picker).findByRole('option',{name:'a (80%)'})).toBeInTheDocument();
-  const second=await within(picker).findByRole('option',{name:'b (40%)'});
+  expect(within(dialog).queryByRole('heading',{name:'Usage'})).toBeNull();
+  expect(within(dialog).queryByRole('combobox',{name:'账号或 Key'})).toBeNull();
+  const table = within(await within(dialog).findByRole('table',{name:'Codex 账号总览'}));
+  expect(await table.findByText('80%')).toBeVisible();
+  const second=table.getByRole('button',{name:'b'});
+  expect(await table.findByText('40%')).toBeVisible();
   expect(vi.mocked(api.codexEnvironments.quota).mock.calls.flat().sort()).toEqual(['a', 'b']);
-  fireEvent.change(picker,{target:{value:(second as HTMLOptionElement).value}});
-  const panel = within(dialog).getByRole('tabpanel', {name: '官方账号'});
+  const reports=()=>vi.mocked(fetchJSON).mock.calls.map(([path])=>path).filter(path=>path.includes('/insights'));
+  expect(reports()).toEqual([expect.stringContaining('/a/insights')]);
+  fireEvent.click(second);
+  expect(second).toHaveAttribute('aria-pressed','true');
+  await waitFor(()=>expect(reports().at(-1)).toContain('/b/insights'));
+  const panel = within(dialog).getByRole('tabpanel', {name: 'Codex'});
   expect(await within(panel).findByRole('region', {name: '账号额度与用量'})).toBeVisible();
   await waitFor(() => expect(within(panel).getByRole('button', {name: '刷新缓存'})).toBeEnabled());
 
@@ -125,19 +132,24 @@ it('shows each Provider quota in its tab and refreshes only the selected Provide
   expect(entry).toHaveFocus();
 });
 
-it('keeps member quotas visible and restricts account tools and API balance', async () => {
-  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments: [
-    provider('成员账号'), provider('API Engine', {kind: 'provider', auth_mode: 'api'}),
-  ]});
-  vi.mocked(api.codexEnvironments.quota).mockResolvedValue(quota(75));
-  mount(false);
-  await openUsage();
-
-  expect(await screen.findByRole('tab', {name: '成员账号 (75%)'})).toBeVisible();
-  expect(screen.queryByRole('button', {name: /刷新缓存|重建用量/})).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('tab', {name: 'API Engine'}));
-  expect(screen.getByRole('tabpanel', {name: 'API Engine'})).toHaveTextContent('仅管理员可查看');
+it.each([false,true])('hides Usage and skips requests for members even with permissions and cached accounts (phone=%s)', async phone => {
+  client.setQueryData(['codex-environments'], {environments:[provider('member-account')]});
+  const view = (admin:boolean) => <QueryClientProvider client={client}>
+    <AgentProviderStatuses isAdmin={admin} phone={phone} canReadAgents canReadSettings />
+  </QueryClientProvider>;
+  vi.mocked(api.agentManagement.get).mockResolvedValueOnce({state:{providers:[]}} as Awaited<ReturnType<typeof api.agentManagement.get>>);
+  vi.mocked(api.codexEnvironments.quota).mockResolvedValue(quota(50));
+  const rendered = render(view(false));
+  expect(screen.queryByRole('button',{name:'Usage'})).toBeNull();
+  expect(api.codexEnvironments.list).not.toHaveBeenCalled();
+  expect(api.claudeEnvironments.list).not.toHaveBeenCalled();
   expect(fetchJSON).not.toHaveBeenCalled();
+  rendered.rerender(view(true));
+  await openUsage();
+  expect(screen.getByRole('dialog',{name:'Usage'})).toBeVisible();
+  rendered.rerender(view(false));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByRole('button',{name:'Usage'})).toBeNull();
 });
 
 it('keeps enabled native, configured and pending Providers and omits disabled ones', async () => {
@@ -146,12 +158,12 @@ it('keeps enabled native, configured and pending Providers and omits disabled on
     provider('待认证', {auth_mode: null}), provider('已停用', {enabled: false}),
   ]});
   vi.mocked(api.codexEnvironments.quota).mockResolvedValue({quota: null, reason: 'not_applicable'});
-  mount(false);
+  mount();
   await openUsage();
 
-  expect(await screen.findByText('当前认证方式不提供订阅额度')).toBeVisible();
-  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['官方账号', '待认证']);
-  expect(screen.getAllByRole('option').map(item=>item.textContent)).toEqual(['本机账号','其他账号']);
+  expect(await screen.findAllByText('当前认证方式不提供订阅额度')).toHaveLength(2);
+  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Codex', '待认证']);
+  expect(within(screen.getByRole('table',{name:'Codex 账号总览'})).getAllByRole('button').map(item=>item.textContent)).toEqual(['本机账号','其他账号']);
   fireEvent.click(screen.getByRole('tab', {name: '待认证'}));
   expect(screen.getByRole('tabpanel', {name: '待认证'})).toHaveTextContent('等待确认认证方式');
 });
@@ -174,12 +186,11 @@ it('keeps the native account visible after a quota error and allows retry', asyn
   vi.mocked(api.codexEnvironments.quota).mockRejectedValueOnce(new Error('unavailable')).mockResolvedValue(quota(70));
   mount();
   await openUsage();
-  const entry = await screen.findByRole('tab', {name: '本机账号'});
-  await waitFor(() => expect(entry).toHaveAttribute('title', expect.stringContaining('周额度暂不可用')));
+  expect(await screen.findByText('周额度暂不可用')).toBeVisible();
   const refresh = await screen.findByRole('button', {name: '刷新缓存'});
   await waitFor(() => expect(refresh).toBeEnabled());
   fireEvent.click(refresh);
-  expect(await screen.findByRole('tab', {name: '本机账号 (70%)'})).toBeVisible();
+  expect(await screen.findByText('70%')).toBeVisible();
 });
 
 it('keeps the selected Provider after a rename and falls back when it is disabled', async () => {
@@ -189,22 +200,21 @@ it('keeps the selected Provider after a rename and falls back when it is disable
     .mockResolvedValueOnce({environments: [first, provider('b', {name: '新名称'})]})
     .mockResolvedValueOnce({environments: [first, provider('b', {name: '新名称', enabled: false})]});
   vi.mocked(api.codexEnvironments.quota).mockResolvedValue(quota(75));
-  mount(false);
+  mount();
   await openUsage();
-  const option=await screen.findByRole('option',{name:/^旧名称/});
-  fireEvent.change(screen.getByRole('combobox',{name:'账号或 Key'}),{target:{value:(option as HTMLOptionElement).value}});
+  fireEvent.click(await screen.findByRole('button',{name:'旧名称'}));
   await act(() => client.invalidateQueries({queryKey: ['codex-environments']}));
-  expect(await screen.findByRole('option', {name: /^新名称/,selected:true})).toBeInTheDocument();
+  expect(await screen.findByRole('button', {name:'新名称',pressed:true})).toBeInTheDocument();
   await act(() => client.invalidateQueries({queryKey: ['codex-environments']}));
-  expect(await screen.findByRole('tabpanel', {name: /^first/})).toBeVisible();
-  expect(screen.queryByRole('tab', {name: /^新名称/})).not.toBeInTheDocument();
+  expect(await screen.findByRole('button', {name:'first',pressed:true})).toBeVisible();
+  expect(screen.queryByRole('button', {name: '新名称'})).not.toBeInTheDocument();
 });
 
 it('hides the unconfigured native Claude placeholder with settings-only access', async () => {
   vi.mocked(api.agentManagement.get).mockResolvedValueOnce({state:{providers:[
     {id:'anthropic', enabled:true, status:'warning'}, {id:'other', enabled:false, status:'ready'},
   ]}} as Awaited<ReturnType<typeof api.agentManagement.get>>);
-  mount(false, true);
+  mount(true, true);
   await waitFor(() => expect(client.isFetching()).toBe(0));
   expect(screen.queryAllByRole('button')).toHaveLength(0);
   expect(api.claudeEnvironments.list).not.toHaveBeenCalled();
@@ -250,18 +260,18 @@ it('opens the shared Provider dialog for Claude and loads only the selected usag
 it('shows only authorized Claude environments without reading native account settings',async()=>{
   vi.mocked(api.claudeEnvironments.list).mockResolvedValue({current:'anthropic',environments:[
     provider('Team',{kind:'provider',can_control:true}),provider('Private',{kind:'provider',can_control:false})]});
-  render(<QueryClientProvider client={client}><AgentProviderStatuses canReadAgents/></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><AgentProviderStatuses isAdmin canReadAgents/></QueryClientProvider>);
   fireEvent.click(await screen.findByRole('button',{name:'Usage'}));
-  expect(await screen.findByText('Team')).toBeVisible();
+  expect(await screen.findByRole('tab',{name:'Team'})).toBeVisible();
   expect(screen.queryByText('Private')).toBeNull();
   expect(api.agentManagement.get).not.toHaveBeenCalled();
-  expect(fetchJSON).not.toHaveBeenCalled();
+  expect(vi.mocked(fetchJSON).mock.calls.every(([path])=>path.startsWith('/claude/environments/Team/'))).toBe(true);
 });
 
 it('ignores cached lists and skips requests without agent or settings access', () => {
   client.setQueryData(['codex-environments'], {environments:[provider('cached')]});
   client.setQueryData(['claude-environments'], {environments:[provider('cached', {can_control:true})]});
-  render(<QueryClientProvider client={client}><AgentProviderStatuses /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><AgentProviderStatuses isAdmin /></QueryClientProvider>);
   expect(screen.queryAllByRole('button')).toHaveLength(0);
   expect(api.codexEnvironments.list).not.toHaveBeenCalled();
   expect(api.claudeEnvironments.list).not.toHaveBeenCalled();
@@ -1035,7 +1045,7 @@ it.each(['account','provider'] as const)('never infers native views or credentia
   const agent={...builtinAgentDescriptors()[0],id:'other_engine',environmentSelector:selector};
   expect(launchCatalog(agent)).toBeUndefined();
   expect(providerEditors(agent)).toBeUndefined();
-  render(<QueryClientProvider client={client}><AgentProviderStatuses agents={[agent]} canReadAgents/></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><AgentProviderStatuses isAdmin agents={[agent]} canReadAgents/></QueryClientProvider>);
   expect(api.codexEnvironments.list).not.toHaveBeenCalled();
   expect(api.claudeEnvironments.list).not.toHaveBeenCalled();
 });

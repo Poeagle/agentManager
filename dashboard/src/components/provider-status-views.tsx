@@ -29,10 +29,10 @@ export function useUsageSources(agents: AgentDescriptor[], access: UsageAccess, 
     available: !!(enabled.length || rows.length || other.length)};
 }
 
-export function useUsagePages(sources: ReturnType<typeof useUsageSources>, isAdmin: boolean) {
+export function useUsagePages(sources: ReturnType<typeof useUsageSources>) {
   const {enabled, list, readAgents, readSettings, other, account, messages} = sources;
-  const accounts = useAccountPages(enabled, isAdmin);
-  const shared = useMessagePages(list, isAdmin, readAgents, readSettings);
+  const accounts = useAccountPages(enabled, account?.label);
+  const shared = useMessagePages(list, true, readAgents, readSettings);
   const pages: (ProviderPage & {source: AgentDescriptor})[] = [
     ...accounts.map(page => ({...page, source:account!})),
     ...shared.map(page => ({...page, source:messages!})),

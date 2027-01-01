@@ -1,6 +1,7 @@
 import {useQueries, type UseQueryResult} from '@tanstack/react-query';
 import {api, type AgentQuotaResponse, type CodexEngineBalance, type CodexEnvironment, type GrokAllowanceResponse} from '../lib/api';
-import {estimatedServerNow} from '../lib/display-clock';
+import {codexAccountStatusOptions, creditBalanceText, type AccountStatus} from './codex-account-status';
+import {estimatedServerNow, formatDisplayTimestamp} from '../lib/display-clock';
 import {quotaColor} from '../lib/quota-color';
 import {weeklyQuotaOptions, weeklyQuotaTitle} from './AgentQuotaIndicator';
 import {CodexProviderPage} from './CodexProviderPages';
@@ -110,8 +111,42 @@ export function grokStatus(name: string, query?: UseQueryResult<GrokAllowanceRes
   };
 }
 
-export function useAccountPages(enabled: CodexEnvironment[], isAdmin: boolean): ProviderPage[] {
-  const {providers, quotas, balances, grokAllowances} = useAccountReadings(enabled, isAdmin);
+function accountOverview(group: string, provider: CodexEnvironment, status: UseQueryResult<AccountStatus>,
+  weekly?: UseQueryResult<AgentQuotaResponse>): ProviderPage['overview'] {
+  const data = status.data;
+  const quota = weekly?.data?.quota;
+  const week = data?.windows?.find(window => window.windowDurationMins === 10080);
+  const remaining = quota?.remainingPercent ?? (week && Math.max(0, 100 - week.usedPercent));
+  const reset = quota?.resetsAt ?? week?.resetsAt;
+  const stale = quota ? quota.stale || weekly?.isError : data?.stale || status.isError;
+  const plan = data?.account.plan || provider.subscription_plan || quota?.planType;
+  const fallback = status.isPending ? '读取中…' : '—';
+  const cells: Record<string, React.ReactNode> = {
+    '邮箱': data?.account.email ?? fallback,
+    '会员级别': plan && !/^unknown$/i.test(plan) ? plan[0].toUpperCase() + plan.slice(1) : fallback,
+    '周额度剩余': <span title={quota ? weeklyQuotaTitle(provider.name, quota, stale) : undefined}
+      style={{color: remaining == null ? undefined : quotaColor(remaining)}}>
+      {remaining == null ? weekly?.isPending || status.isPending ? '读取中…' : quotaStatusMessage(weekly)
+        : (quota ? remaining : remaining.toFixed(2)) + '%' + (stale ? '（上次）' : '')}
+    </span>,
+    '重置时间': reset == null || reset <= 0 ? fallback : formatDisplayTimestamp(reset * 1000),
+    'Credits 余额': creditBalanceText(status),
+  };
+  for (const window of data?.windows ?? []) {
+    if (window === week) continue;
+    const label = window.windowDurationMins ? window.windowDurationMins / 60 + ' 小时' : '其他额度';
+    cells[label + '剩余'] = Math.max(0, 100 - window.usedPercent).toFixed(2) + '%';
+    cells[label + '重置'] = window.resetsAt == null || window.resetsAt <= 0 ? '—' : formatDisplayTimestamp(window.resetsAt * 1000);
+  }
+  return {group, cells};
+}
+
+export function useAccountPages(enabled: CodexEnvironment[], label = 'Codex'): ProviderPage[] {
+  const {providers, quotas, balances, grokAllowances} = useAccountReadings(enabled, true);
+  const accounts = providers.filter(provider => provider.auth_mode === 'account');
+  const statuses = useQueries({queries: accounts.map(({id}) => codexAccountStatusOptions(id))});
+  const overviews = new Map(accounts.map((provider, index) =>
+    [provider.id, accountOverview(label, provider, statuses[index], quotas.get(provider.id))] as const));
   const groups = new Map<string, CodexEnvironment[]>();
   for (const provider of providers) {
     const group = provider.auth_mode === 'api' && provider.balance_group;
@@ -128,7 +163,7 @@ export function useAccountPages(enabled: CodexEnvironment[], isAdmin: boolean): 
     const unassigned=members.length>1&&!wallet?.accountName;
     const name=provider.name;
     return {
-    id, name, origin, account:wallet?.accountName, official:provider.auth_mode==='account',
+    id, name, origin, account:wallet?.accountName, overview:overviews.get(provider.id),
     status: unassigned
       ? {title: name + ' · 按上游汇总，选择 Key 查看余额'}
       : provider.auth_mode === 'grok'
@@ -137,8 +172,7 @@ export function useAccountPages(enabled: CodexEnvironment[], isAdmin: boolean): 
         ? {title: provider.name + ' · Gemini 订阅', value: '订阅'}
         : codexProviderStatus(name, quotas.get(provider.id), balances.get(provider.id)),
     content: <CodexProviderPage provider={provider} providers={provider.auth_mode === 'api' ? members : providers}
-      isAdmin={isAdmin} quotaQuery={quotas.get(provider.id)} allowances={grokAllowances}
-      quotaMessage={quotaStatusMessage(quotas.get(provider.id))} />,
+      quotaQuery={quotas.get(provider.id)} allowances={grokAllowances} />,
     };
   });
 }

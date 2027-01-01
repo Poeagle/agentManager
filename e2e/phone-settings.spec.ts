@@ -396,6 +396,7 @@ test.describe('mobile account sessions',()=>{
         await dialog.getByRole('tab',{name:'官方账号'}).tap();
         await expect(dialog.getByRole('button',{name:/查看 .* · Claude/}).first()).toBeVisible();
         await expect(dialog.getByRole('button',{name:/添加官方账号|编辑 .* ·/})).toHaveCount(0);
+        await expect(dialog.getByRole('button',{name:'Usage',exact:true})).toHaveCount(0);
         expect((await page.request.post('/api/agent-management/claude/providers',{data:{}})).status()).toBe(403);
         await dialog.getByRole('button',{name:'返回管理分类'}).tap();
       }

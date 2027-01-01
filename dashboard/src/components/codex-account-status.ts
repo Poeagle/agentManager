@@ -7,6 +7,13 @@ import {estimatedServerNow} from '../lib/display-clock';
 import {api,fetchJSON,type AgentWeeklyQuota} from '../lib/api';
 
 export type AccountStatus={collection_started_at?:string|null;checked_at?:string|null;error?:string|null;stale?:boolean;pending?:boolean;account:{email:string|null;plan:string|null};windows?:Array<{usedPercent:number;windowDurationMins:number|null;resetsAt:number|null}>;usageCredits?:{balance:string|null;unlimited:boolean}|null;resets:{availableCount:number;credits:Array<{expiresAt:number|null;grantedAt:number|null;status:string|null}>|null}|null};
+export function creditBalanceText(query: {data?: AccountStatus; isError: boolean; isPending: boolean}) {
+  const credits = query.data?.usageCredits;
+  const value = credits?.unlimited ? '不限量' : credits?.balance == null ? null : Number(credits.balance).toFixed(2);
+  if (value == null) return query.isError || query.data?.error ? '暂不可用' : query.isPending || query.data?.pending ? '读取中…' : '未提供';
+  return value + (query.data?.stale || query.isError ? '（上次）' : '');
+}
+
 export function codexAccountStatusOptions(id:string) {
  return queryOptions({
   queryKey:['codex-reset-credits',id],

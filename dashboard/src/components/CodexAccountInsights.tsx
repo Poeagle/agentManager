@@ -8,7 +8,7 @@ import {TableFrame} from './table/DataTable';
 import {numeric} from './usage-report-data';
 import {useProviderUsage,type Usage,type UsageRebuild} from './ProviderUsageReport';
 import {usageFieldDescriptions} from './use-usage-table';
-import {codexAccountStatusOptions,type AccountStatus} from './codex-account-status';
+import {creditBalanceText,codexAccountStatusOptions,type AccountStatus} from './codex-account-status';
 
 type ResetResult={
  outcome:'reset'|'alreadyRedeemed'|'nothingToReset'|'noCredit'|'unknown';
@@ -35,7 +35,7 @@ function resetRequestId() {
 const summaryTokenCount=new Intl.NumberFormat('en-US',{notation:'compact',minimumFractionDigits:2,maximumFractionDigits:2});
 const summaryNumber=new Intl.NumberFormat('en-US',{useGrouping:false,minimumFractionDigits:2,maximumFractionDigits:2});
 const time=(value:number|null)=>value===null?'未提供':formatDisplayTimestamp(value*1000);
-export function CodexAccountInsights({id,name,groupId,apiOverview,quotaQuery,canRebuild=false}:{id:string;name:string;groupId?:string;apiOverview?:(estimate:React.ReactNode)=>React.ReactNode;quotaQuery?:UseQueryResult<AgentQuotaResponse>;canRebuild?:boolean}){
+export function CodexAccountInsights({id,name,groupId,apiOverview,quotaQuery,canRebuild=false,inOverview=false}:{inOverview?:boolean;id:string;name:string;groupId?:string;apiOverview?:(estimate:React.ReactNode)=>React.ReactNode;quotaQuery?:UseQueryResult<AgentQuotaResponse>;canRebuild?:boolean}){
  const apiMode=!!groupId||!!apiOverview;
  const [tab,setTab]=useState<'usage'|'analysis'|'cards'>('usage');
  const base='/codex/environments/'+encodeURIComponent(id);
@@ -88,11 +88,7 @@ export function CodexAccountInsights({id,name,groupId,apiOverview,quotaQuery,can
   sessionStorage.setItem(attemptStorageKey,requestId);
   redemption.mutate({email:accountEmail,requestId,storageKey:attemptStorageKey});
  };
- const usageCredits=resets.data?.usageCredits;
- const balance=usageCredits?.balance;
- const creditBalance=usageCredits?.unlimited?'不限量':balance==null?null:summaryNumber.format(Number(balance));
  const cacheRateText=cacheRate===null?null:`${summaryNumber.format(cacheRate)}%`;
- const creditBalanceText=creditBalance??(resets.isError||resets.data?.error?'暂不可用':resets.isPending||resets.data?.pending?'读取中…':'未提供');
  const refresh=()=>{
   void usage.refetch();
   if(!apiMode){
@@ -106,7 +102,7 @@ export function CodexAccountInsights({id,name,groupId,apiOverview,quotaQuery,can
  const weeklyQuota=quotaQuery?.data?.quota;
  const header=!apiMode&&<div className="ci-header-details">
   <div className="ci-header-summary" role="region" aria-label="账号额度与用量" tabIndex={0}>
-   <div className="ci-identity">
+   {!inOverview&&<><div className="ci-identity">
     <span>{accountEmail||name}</span><span className="ci-tag">{resets.data?.account.plan||'套餐未提供'}</span>
    </div>
    <section>
@@ -119,9 +115,9 @@ export function CodexAccountInsights({id,name,groupId,apiOverview,quotaQuery,can
     </div>):weeklyQuota?<small>周额度重置 {time(weeklyQuota.resetsAt ?? null)}</small>
     :<p>{resets.isPending?'正在读取…':'额度暂不可用'}</p>}
     <span className="ci-credit-balance" title="Codex 消费 Credits 余额">
-     Credits 余额 <strong>{creditBalanceText}</strong>{creditBalance!=null&&(resets.data?.stale||resets.isError)&&'（上次）'}
+     Credits 余额 <strong>{creditBalanceText(resets)}</strong>
     </span>
-   </section>
+   </section></>}
    <section>
     <span className="ci-token-summary" role="group" aria-label="Token 用量">
      {summaryMetrics.map(({label,key,count,cost},index)=><Fragment key={key}>

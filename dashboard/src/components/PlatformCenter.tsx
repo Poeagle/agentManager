@@ -61,7 +61,7 @@ export function PlatformCenter({ ownedProjectIds, agents, phoneAppearance, fromP
   const canReadAgents = hasPermission(query.data, 'agent_api');
   const usage = <AgentProviderStatuses phone agents={agents} isAdmin={currentUser.role==='admin'}
     canReadAgents={canReadAgents} canReadSettings={canConfigure}/>;
-  const showProviders = phoneMenu && (canConfigure || canReadAgents);
+  const showProviders = phoneMenu && (canConfigure || (currentUser.role === 'admin' && canReadAgents));
   const configReadOnly = !hasPermission(query.data, 'settings', 'write') || !featureAllowed(query.data,'agent_config','write');
   const current = showProviders && selected === 'providers' ? {id:'providers', label:'Provider'} :
     phoneMenu && selected === 'appearance' ? {id:'appearance', label:'外观'} :

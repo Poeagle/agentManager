@@ -352,15 +352,15 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   const close = firstRow.getByRole('button', {name: '关闭Usage'});
   const tabs = firstRow.getByRole('tablist', {name: 'Provider'});
   const first = tabs.getByRole('tab', {name: names[0] + ' (63.17)', exact: true});
-  const subscription = tabs.getByRole('tab', {name: '测试订阅账号 (75%)', exact: true});
+  const subscription = tabs.getByRole('tab', {name: 'Codex', exact: true});
   const longProvider = tabs.getByRole('tab', {name: names.at(-1) + ' (24.68)', exact: true});
   const summary = dialog.getByRole('region', {name: '账号额度与用量'});
-  await expect(title).toHaveText('Usage');
-  await expect(firstRow.getByText('Codex',{exact:true})).toHaveCount(0);
+  await expect(title).toHaveCount(0);
+  await expect(subscription).toBeVisible();
   for (const tab of [first,subscription]) {
     await expect(tab.locator('.ci-provider-tab-name')).toHaveCSS('font-size','16px');
     await expect(tab.locator('.ci-provider-tab-name')).toHaveCSS('font-weight',tab===first?'700':'600');
-    await expect(tab.locator('.ci-provider-tab-value')).toHaveCSS('font-size','13px');
+    if (tab===first) await expect(tab.locator('.ci-provider-tab-value')).toHaveCSS('font-size','13px');
   }
   await firstRow.screenshot({path:testInfo.outputPath('usage-title.png')});
 
@@ -385,7 +385,7 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
 
     const bounds = await dialog.boundingBox();
-    const headerCenters = await Promise.all([title, first.locator('.ci-provider-tab-name'), first.locator('.ci-provider-tab-value'), close].map(async element => {
+    const headerCenters = await Promise.all([first.locator('.ci-provider-tab-name'), first.locator('.ci-provider-tab-value'), close].map(async element => {
       const box = (await element.boundingBox())!;
       return box.y + box.height / 2;
     }));
@@ -399,7 +399,7 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
     await expect(subscription).toBeFocused();
     await expect(dialog.getByRole('button',{name:'用量分析'})).toBeInViewport();
     await expect(summary.getByRole('group', {name: 'Token 用量'})).toBeVisible();
-    await expect(summary.getByText('剩余 75.00%', {exact: true})).toHaveCount(0);
+    await expect(dialog.getByRole('table',{name:'Codex 账号总览'}).getByText('75%')).toBeVisible();
     expect(await dialog.boundingBox()).toEqual(bounds);
 
     await page.keyboard.press('ArrowLeft');
@@ -423,7 +423,7 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   remainingPercent = 70;
   checkedAt = '2026-01-02T00:01:00.000Z';
   publish?.('codex.account-status.updated');
-  await expect(tabs.getByRole('tab', {name: '测试订阅账号 (70%)', exact: true})).toBeVisible();
+  await expect(dialog.getByRole('table',{name:'Codex 账号总览'}).getByText('70%')).toBeVisible();
   await expect(collected).toContainText('2026/01/01');
   reportCheckpoint = '2026-01-02T00:02:00.000Z';
   publish?.('codex.insights.updated');
@@ -448,7 +448,7 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   await expect(usage).toBeVisible();
 });
 
-test('redeems one Codex reset and refreshes quota in the Provider page', async ({ page }) => {
+test('redeems one Codex reset and refreshes quota in the Provider page', async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 850 });
   const status = await (await page.request.get('/api/auth/status')).json();
   const login = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
@@ -474,15 +474,32 @@ test('redeems one Codex reset and refreshes quota in the Provider page', async (
     resets: { availableCount: 2 - redemptions, credits: null },
   });
   await page.route('**/api/codex/environments', route => route.fulfill({ json: {
-    environments: [{ id: 'account:fixture-reset', name: 'Reset fixture', kind: 'account', enabled: true, auth_mode: 'account' }],
+    environments: ['Studio','Research','Design'].map((name,index)=>({
+      id:index ? 'account:team-'+index : 'account:fixture-reset', name, kind:'account', enabled:true, auth_mode:'account',
+    })),
   } }));
-  await page.route(/\/api\/codex\/environments\/[^/]+\/insights(?:\?.*)?$/, route => route.fulfill({ json: { usage: { rows: [], timezone: 'UTC' } } }));
+  const isResearch = (url:string) => url.includes('team-1/');
+  await page.route('**/api/codex/environments/*/insights*', route => {
+    const project_name = isResearch(route.request().url()) ? 'Research Lab' : 'Studio Docs';
+    const tokens = {input_tokens:12000,cached_input_tokens:8000,output_tokens:3000,total_tokens:15000};
+    const rows = [{date:'2027-01-01',cwd:'/demo',project_name,tokens,estimated_usd:0.32}];
+    return route.fulfill({json:{usage:{rows,timezone:'UTC',initialized:true}}});
+  });
   await page.route('**/api/codex/environments/*/quota', route => route.fulfill({ json: {
-    quota: hasQuotaSnapshot ? {
+    quota: route.request().url().includes('team-') ? null : hasQuotaSnapshot ? {
       remainingPercent: redemptions ? 100 : 0, usedPercent: redemptions ? 0 : 100, checkedAt: '2026-01-01T00:00:00.000Z',
     } : null,
   } }));
-  await page.route('**/api/codex/environments/*/reset-credits', route => route.fulfill({ json: accountStatus() }));
+  await page.route('**/api/codex/environments/*/reset-credits', route => {
+    const url = route.request().url();
+    if (!url.includes('team-')) return route.fulfill({json:accountStatus()});
+    const research = isResearch(url);
+    return route.fulfill({json:{
+      account:{email:research?'lab@example.invalid':'design@example.invalid',plan:research?'plus':'pro'},
+      usageCredits:{balance:research?'0':'85.30',unlimited:false},resets:null,
+      windows:[{usedPercent:research?22:60,windowDurationMins:10080,resetsAt:research?1899100000:1899200000}],
+    }});
+  });
   await page.route('**/api/codex/environments/*/reset-credits/redeem', async route => {
     expect(route.request().method()).toBe('POST');
     expect(route.request().postDataJSON()).toEqual({ expected_email: email, request_id: expect.any(String) });
@@ -494,9 +511,31 @@ test('redeems one Codex reset and refreshes quota in the Provider page', async (
   await page.getByRole('button', {name: '工作区工具'}).click();
   await page.locator('.workspace-header').getByRole('button', {name: 'Usage', exact: true}).click();
   const dialog = page.getByRole('dialog', {name: 'Usage'});
-  await expect(dialog.getByRole('tab', {name: 'Reset fixture (0%)', exact: true})).toBeVisible();
+  const overview = dialog.getByRole('table',{name:'Codex 账号总览'});
+  await expect(overview.getByRole('columnheader').first()).toHaveText('账号名称');
+  await expect(overview.getByRole('row')).toHaveCount(4);
+  await expect(overview.getByText('0%',{exact:true})).toBeVisible();
+  await expect(overview.getByText(email)).toBeVisible();
+  await expect(dialog.getByText('Studio Docs',{exact:true}).first()).toBeVisible();
+  await overview.getByText('lab@example.invalid').click();
+  const research = overview.getByRole('button',{name:'Research'});
+  await expect(research).toHaveAttribute('aria-pressed','true');
+  await expect(overview.getByRole('row',{name:/Research.*Plus.*78.00%.*2030.*0.00/})).toBeVisible();
+  await expect(dialog.getByText('Research Lab',{exact:true}).first()).toBeVisible();
+  await expect(dialog.getByText('Studio Docs',{exact:true})).toHaveCount(0);
+  for (const width of [1512,390]) {
+    await page.setViewportSize({width,height:900});
+    await expect(research).toBeInViewport({ratio:1});
+    await expect(dialog.getByRole('button',{name:'每日项目用量'})).toBeInViewport();
+    expect(await overview.locator('tbody tr').evaluateAll(rows=>rows.every(row=>row.clientHeight<=36))).toBe(true);
+    await dialog.screenshot({path:info.outputPath('overview-'+width+'.png')});
+    await overview.evaluate(node=>{node.parentElement!.scrollLeft=node.scrollWidth;});
+    await expect(research).toBeInViewport({ratio:1});
+  }
+  await page.setViewportSize({width:1512,height:900});
+  await overview.getByRole('button',{name:'Studio'}).press('Enter');
+  await expect(dialog.getByText('Studio Docs',{exact:true}).first()).toBeVisible();
   const initialBounds = await dialog.boundingBox();
-  await expect(dialog.getByRole('region', {name: '账号额度与用量'}).getByText(email, {exact: true})).toBeVisible();
   await dialog.getByRole('button', { name: '重置卡 (2)' }).click();
   const reset = dialog.getByRole('button', { name: '重置额度' });
   await expect(reset).toBeInViewport();
@@ -505,7 +544,7 @@ test('redeems one Codex reset and refreshes quota in the Provider page', async (
     await confirmation.accept();
   });
   await reset.click();
-  await expect(dialog.getByRole('tab', {name: 'Reset fixture (100%)', exact: true})).toBeVisible();
+  await expect(overview.getByText('100%',{exact:true})).toBeVisible();
   await expect(dialog.getByRole('button', { name: '重置卡 (1)' })).toBeVisible();
   await expect(dialog.getByRole('heading', { name: '重置卡：1 张' })).toBeVisible();
   expect(await dialog.boundingBox()).toEqual(initialBounds);
@@ -514,9 +553,32 @@ test('redeems one Codex reset and refreshes quota in the Provider page', async (
   // The account window still reports its two-decimal value if the brief snapshot is unavailable.
   hasQuotaSnapshot = false;
   await dialog.getByRole('button', {name: '刷新缓存'}).click();
-  const details = dialog.getByRole('region', {name: '账号额度与用量'});
-  await expect(details.getByText('剩余 100.00%', {exact: true})).toBeVisible();
-  await expect(dialog.getByRole('tab', {name: 'Reset fixture', exact: true})).toBeVisible();
+  await expect(overview.getByText('100.00%', {exact: true})).toBeVisible();
+  await expect(overview.getByRole('button',{name:'Studio'})).toHaveAttribute('aria-pressed','true');
   await expect(dialog.getByRole('heading', {name: '重置卡：1 张'})).toBeVisible();
   expect(redemptions).toBe(1);
+});
+
+test('hides Usage on desktop for a signed-in member with a visible Provider', async ({page}) => {
+  const status = await (await page.request.get('/api/auth/status')).json();
+  const password = 'test-password';
+  const login = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: {username:'e2e-admin',password},
+  });
+  expect(login.ok()).toBe(true);
+  const member = {username:'usage-member',password};
+  expect((await page.request.post('/api/users',{data:{...member,role:'member'}})).ok()).toBe(true);
+  await page.request.post('/api/auth/logout');
+  expect((await page.request.post('/api/auth/login',{data:member})).ok()).toBe(true);
+  await page.route('**/api/codex/environments',route=>route.fulfill({json:{environments:[
+    {id:'fixture',name:'Member account',enabled:true,kind:'account',auth_mode:'account'},
+  ]}}));
+  await page.goto('/');
+  await page.getByTitle('My account').click();
+  await expect(page.getByRole('dialog',{name:'平台管理'}).locator('.account-identity')).toContainText(member.username);
+  await page.getByRole('button',{name:'关闭平台管理'}).click();
+  const header = page.getByRole('region',{name:'Agent Provider 状态'});
+  await expect(header).toBeAttached();
+  await expect(header.getByRole('button',{name:'Usage',exact:true})).toHaveCount(0);
+  expect((await page.request.get('/api/claude/environments/anthropic/insights')).status()).toBe(403);
 });

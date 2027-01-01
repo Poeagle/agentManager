@@ -70,11 +70,12 @@ it('separates equal balances on the same host when an updated Key moves to a dif
   </QueryClientProvider>);
   try {
     fireEvent.click(await screen.findByRole('button',{name:'Usage'}));
-    const picker=await screen.findByRole('combobox',{name:'账号或 Key'});
+    const picker=await screen.findByRole('table',{name:'上游账号总览'});
     expect(screen.getAllByRole('tab')).toHaveLength(1);
     expect(screen.getByRole('tab',{name:'deepseek'})).toHaveAttribute('title',expect.stringContaining('api.deepseek.com'));
-    expect(within(picker).getAllByRole('option').map(el=>el.textContent)).toEqual(['Ada (42.00)','Ben (42.00)']);
-    fireEvent.change(picker,{target:{value:(within(picker).getByRole('option',{name:/Ben/}) as HTMLOptionElement).value}});
+    expect(within(picker).getAllByRole('button').map(el=>el.textContent)).toEqual(['Ada','Ben']);
+    expect(within(picker).getAllByText('42.00')).toHaveLength(2);
+    fireEvent.click(within(picker).getByRole('button',{name:'Ben'}));
     expect(screen.getByRole('tabpanel')).toHaveTextContent('API X: API X');
   } finally {
     view.unmount();client.clear();readBalance.mockReset();
@@ -105,10 +106,10 @@ it('distinguishes two connection paths with the same origin and balance', async 
   </QueryClientProvider>);
   try {
     fireEvent.click(await screen.findByRole('button',{name:'Usage'}));
-    const picker=await screen.findByRole('combobox',{name:'账号或 Key'});
+    const picker=await screen.findByRole('table',{name:'上游账号总览'});
     expect(screen.getAllByRole('tab')).toHaveLength(1);
     expect(screen.getByRole('tab',{name:'example'})).toBeVisible();
-    expect(within(picker).getByRole('option',{name:'Host'})).toBeVisible();
-    expect(within(picker).getByRole('option',{name:'API Y (3.60)'})).toBeVisible();
+    expect(within(picker).getByRole('button',{name:'Host'})).toBeVisible();
+    expect(within(picker).getByRole('row',{name:/API Y.*3.60/})).toBeVisible();
   } finally {view.unmount();client.clear();readBalance.mockReset();}
 });
