@@ -5228,8 +5228,16 @@ it('discovers disk directory scans and checks monitor grants for each request',a
   const call=(operation:string,query={})=>app.inject({method:'POST',url:base+'/invoke',headers,payload:{resource:'monitor',operation,query}});
   try{
     expect((await call('resources')).json().data.server_resources.disk).toMatchObject({used_bytes:50,volume_used_bytes:44});
-    expect((await call('breakdown',{kind:'disk',progressive:true})).json()).toMatchObject({data:{scanning:true,partial:true}});
+    const guide=await app.inject({url:'/api/integrations/agent-docs',query:{file:'references/monitor.md'},
+      headers:{cookie:`${sessionCookieName()}=${createSession(owner)}`}});
+    const line=guide.json<{content:string}>().content.split('\n').find(row=>row.includes('"operation":"breakdown"'))!;
+    const example=JSON.parse(line);
+    expect(example.action).toBe('call');
+    delete example.action;
+    const poll=()=>app.inject({method:'POST',url:base+'/invoke',headers,payload:example});
+    expect((await poll()).json()).toMatchObject({data:{scanning:true,partial:true}});
     expect((await call('breakdown',{kind:'disk'})).json().data.rows).toMatchObject([{path:join(mount,'example')}]);
+    expect((await poll()).json()).toMatchObject({data:{partial:false,rows:[{path:join(mount,'example')}]}});
     getDb().prepare("UPDATE users SET role='member' WHERE id=?").run(owner);
     getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('disk-reader','Reader')").run();
     setRoleGrants('disk-reader',{agent_api:'read'});

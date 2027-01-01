@@ -15,7 +15,7 @@
 ```
 
 ```json
-{"action":"call","resource":"monitor","operation":"breakdown","query":{"kind":"disk","progressive":true},"select":["path","scanning","partial","rows.path","rows.bytes"]}
+{"action":"call","resource":"monitor","operation":"breakdown","query":{"kind":"disk","progressive":true}}
 ```
 
-省略 `path` 从挂载点开始，下钻时传返回的绝对目录路径。`scanning=true` 时隔两秒再查同一路径，扫描最多 60 秒。结束后若 `partial=true`，仅报告已读取的结果。最多列出同一文件系统下最大的 100 个子目录。结果复用 60 秒，主动刷新仅在首次请求加 `refresh=true`。省略 `progressive` 可按原方式等待扫描。其他目录忙时等其结束后再查。
+省略 `path` 从挂载点开始，下钻时传返回的绝对目录路径。`scanning=true` 时隔两秒再查同一路径，扫描最多 60 秒。扫描结束时会省略 `scanning`，轮询时不要用 `select` 强制要求这个字段。结束后若 `partial=true`，仅报告已读取的结果。最多列出同一文件系统下最大的 100 个子目录。结果复用 60 秒，主动刷新仅在首次请求加 `refresh=true`。省略 `progressive` 可按原方式等待扫描。其他目录忙时等其结束后再查。
