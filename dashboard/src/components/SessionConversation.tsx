@@ -64,7 +64,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { replaceEqualDeep, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDown,
   ArrowUp,
@@ -1238,36 +1238,21 @@ export function SessionConversation({
               usage: frame.usage,
               observed_at: frame.observed_at,
             };
-            const previous = queryClient.getQueryData<ConversationUsageUpdate>([
-              "conversation-usage",
-              session.id,
-            ]);
-            if (
-              previous?.native_id === update.native_id &&
-              Date.parse(previous.observed_at) > Date.parse(update.observed_at)
-            )
-              return;
+            const key = ["conversation-usage", session.id];
+            const previous = queryClient.getQueryData<ConversationUsageUpdate>(key);
+            const observed = Date.parse(update.observed_at);
+            // Compaction also writes the controls cache. Reject replays before
+            // either write so they cannot undo a refreshed context window.
+            if (previous?.native_id === update.native_id) {
+              const last = Date.parse(previous.observed_at);
+              if (last > observed || (last === observed &&
+                replaceEqualDeep(previous.usage, update.usage) === previous.usage)) return;
+            }
+            const saved = queryClient.getQueryData<ConversationControlsData>(["conversation-controls", session.id]);
+            if (saved?.native_id === update.native_id && saved.usage_observed_at &&
+              Date.parse(saved.usage_observed_at) > observed) return;
             compaction.usage(update.usage, update.observed_at);
-            queryClient.setQueryData<ConversationUsageUpdate>(
-              ["conversation-usage", session.id],
-              (previous) =>
-                previous?.native_id === update.native_id &&
-                Date.parse(previous.observed_at) >
-                  Date.parse(update.observed_at)
-                  ? previous
-                  : {
-                      ...update,
-                      // A repeated frame carrying the same receipt and payload
-                      // keeps its original receive time so it cannot outrank a
-                      // later session controls response.
-                      received_at:
-                        previous?.native_id === update.native_id &&
-                        previous.observed_at === update.observed_at &&
-                        JSON.stringify(previous.usage) === JSON.stringify(update.usage)
-                          ? previous.received_at
-                          : Date.now(),
-                    },
-            );
+            queryClient.setQueryData(key, update);
           }
           return;
         }
@@ -2785,7 +2770,7 @@ export function SessionConversation({
     );
   const dropsByMessage = new Map<string, SessionCacheDrop[]>();
   const savedUsage=controls?.native_id===nativeId?controls.usage:null;
-  const contextUpdate=currentUsageUpdate(nativeId,controls,latestUsage,controlsQuery.dataUpdatedAt);
+  const contextUpdate=currentUsageUpdate(nativeId,controlsQuery,liveUsageQuery);
   const contextUsage=contextUpdate?.usage??savedUsage;
   const contextWindow=contextUsage?.window??savedUsage?.window;
   const contextTokens=currentMetadata?.summary.latest?.tokens?.total_tokens??

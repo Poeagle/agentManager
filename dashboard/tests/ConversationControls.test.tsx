@@ -23,10 +23,10 @@ describe('compact conversation controls',()=>{
   const observed='2026-10-31T01:59:00Z';
   data.usage={total:{total_tokens:14062},last:{total_tokens:14062,input_tokens:14062,cached_input_tokens:0,output_tokens:0},window:100000};
   data.usage_observed_at=observed;
-  client.setQueryData(['conversation-usage','s'],{native_id:'native',observed_at:observed,received_at:Date.now()-60000,usage:{...data.usage,window:1000000}});
+  client.setQueryData(['conversation-usage','s'],{native_id:'native',observed_at:observed,usage:{...data.usage,window:1000000}},{updatedAt:1});
   mount();
   expect(await screen.findByText(reading('Context 100K | 14%'))).toBeTruthy();
-  act(()=>client.setQueryData(['conversation-usage','s'],{native_id:'native',observed_at:observed,received_at:Date.now()+1000,usage:{...data.usage,window:200000}}));
+  act(()=>client.setQueryData(['conversation-usage','s'],{native_id:'native',observed_at:observed,usage:{...data.usage,window:200000}},{updatedAt:Date.now()+1}));
   expect(await screen.findByText(reading('Context 200K | 7%'))).toBeTruthy();
  });
  it('shows the upstream alongside the selected API Key without changing the provider ID',async()=>{

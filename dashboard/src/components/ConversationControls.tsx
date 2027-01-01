@@ -82,7 +82,7 @@ export function ConversationControls({sessionId,active,dailyScope,phone=false,ac
     catch(failure){if(!started||action!=='compact'||!onCompact)setError(failure instanceof Error?failure.message:'操作失败，请重试');}
     finally{operationLock.current=false;setOperation(null);}
   }
-  const baseline=query.data,update=currentUsageUpdate(baseline?.native_id,baseline,liveUsage.data,query.dataUpdatedAt);
+  const baseline=query.data,update=currentUsageUpdate(baseline?.native_id,query,liveUsage);
   useEffect(()=>{setContextOpen(false);},[sessionId,baseline?.native_id,baseline?.agent?.capabilities.contextBreakdown,active]);
   const data=baseline&&update
     ?{...baseline,usage:update.usage,usage_observed_at:update.observed_at}:baseline;

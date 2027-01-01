@@ -20,7 +20,6 @@ vi.mock('../src/lib/permissions', async importOriginal => ({
   ...await importOriginal<typeof import('../src/lib/permissions')>(),
   usePermissions: () => ({data: {}, isPending: false}), hasPermission: () => true,
 }));
-vi.mock('../src/lib/use-conversation-compaction', () => ({ useConversationCompaction: () => ({ state: null, running: false, start: vi.fn(), usage: vi.fn(), observe: vi.fn(), disconnected: vi.fn() }) }));
 vi.mock('../src/components/ConversationReadingTools', async importOriginal => ({
   ...await importOriginal<typeof import('../src/components/ConversationReadingTools')>(),
   ConversationNavigator: () => null,
@@ -1763,6 +1762,31 @@ it.each(['claude','codex'] as const)('does not offer account transfer in a share
     await screen.findByRole('combobox',{name:'选择模型'});
     expect(api.sessionEnvironments.forSession).not.toHaveBeenCalled();
     expect(screen.queryByText(/重试加载账号|重试加载服务/)).toBeNull();
+  } finally {view.unmount();client.clear();phone.mockRestore();}
+});
+
+it.each(['claude','codex','opencode','deepseek','pi','freehand'])('keeps the refreshed %s context window when the stream replays a receipt',async cli_type=>{
+  const phone=vi.spyOn(phoneWorkspace,'useTouchPhone').mockReturnValue(true);
+  const descriptor=sessionAgent({cli_type});
+  const agent={...descriptor,sessionHost:'managed' as const,capabilities:{...descriptor.capabilities,history:true,stream:true,controls:true,usage:true}};
+  const target={...session,created_by_user_id:'local',cli_type,agent,native_session_id:'native'};
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  const observed='2026-12-27T01:00:00Z';
+  const usage={window:200000,last:{total_tokens:50000},total:{total_tokens:3000000}};
+  const frame={type:'usage',native_id:'native',observed_at:observed,usage};
+  vi.mocked(api.agent.controls).mockResolvedValue({...controls,agent,usage:{...usage,window:400000}});
+  const view=render(<QueryClientProvider client={client}><SessionConversation session={target} active onRaw={()=>{}}/></QueryClientProvider>);
+  try {
+    const context=await screen.findByLabelText('当前会话上下文窗口');
+    act(()=>Socket.latest.emit(frame));
+    await waitFor(()=>expect(context).toHaveTextContent('200K (25%)'));
+    vi.mocked(api.agent.controls).mockResolvedValue({...controls,agent,usage_observed_at:observed,usage:{...usage,window:100000}});
+    await act(async()=>{await client.invalidateQueries({queryKey:['conversation-controls',target.id]});});
+    await waitFor(()=>expect(context).toHaveTextContent('100K (50%)'));
+    await act(async()=>{Socket.latest.emit(frame);await new Promise(resolve=>setTimeout(resolve,0));});
+    expect(context).toHaveTextContent('100K (50%)');
+    act(()=>Socket.latest.emit({...frame,usage:{...usage,window:500000}}));
+    await waitFor(()=>expect(context).toHaveTextContent('500K (10%)'));
   } finally {view.unmount();client.clear();phone.mockRestore();}
 });
 
