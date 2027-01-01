@@ -159,18 +159,19 @@ it('labels aggregate input when the provider omits the cache and reasoning split
  expect(label().title).toContain('未返回缓存明细');
 });
 
-it('inspects each answer field without rounding, and preserves legacy prices as unknown',()=>{
+it('compacts each token field while preserving precise costs and unknown legacy prices',()=>{
  const tokens={total_tokens:12600,input_tokens:12469,cached_input_tokens:10400,reasoning_output_tokens:8,output_tokens:131};
  const tariffs=[{model:'example',requests:1,multiplier:0.09,rates:{input:2,cached:0.1,output:10},tokens:{input:2069,cache:10400,output:131,reasoning:8,write5:0,write60:0}}];
  const cost={unit:'USD',amount:0.00058392,complete:true,tariffs,breakdown:{input:0.00037242,cache:0.0000936,output:0.0001179,reasoning:0.0000072}};
  const view=render(<ConversationStatisticsLabel statistics={{...base,tokens,cost}}/>);
  const field=(key:string)=>label().querySelector(`[data-usage="${key}"]`)!;
- for(const [key,n,price,amount] of [['total','12,600','2','0.00058392'],['input','2,069','2','0.00037242'],['cache','10,400','0.1','0.0000936'],['reasoning','8','10','0.0000072'],['output','131','10','0.0001179']]){
+ for(const [key,n,price,amount] of [['total','12.6K','2','0.00058392'],['input','2.07K','2','0.00037242'],['cache','10.4K','0.1','0.0000936'],['reasoning','8','10','0.0000072'],['output','131','10','0.0001179']]){
   fireEvent.mouseEnter(field(key));
   const tip=screen.getByRole('tooltip');
-  if(key==='total')expect(within(tip).getByRole('row',{name:'输入 2,069 2 0.00037242'})).toBeVisible();
+  if(key==='total')expect(within(tip).getByRole('row',{name:'输入 2.07K 2 0.00037242'})).toBeVisible();
   else expect(tip).toHaveTextContent(price+' USD');
   for(const text of [n+' Token','example','×0.09',amount+' USD'])expect(tip).toHaveTextContent(text);
+  if(key==='cache')expect(tip).toHaveTextContent('总输入 12.47K Token');
   if(key==='reasoning')expect(tip).toHaveTextContent('已含在输出');
   fireEvent.mouseLeave(field(key));
   expect(screen.queryByRole('tooltip')).toBeNull();
@@ -223,11 +224,22 @@ describe('answer price summary',()=>{
   const tip=show([group(4223,105472,4492),group(6119,109568,5108),group(11639,115584,4652)],366857,0.294786);
   expect(tip.getAllByText('grok-4.7')).toHaveLength(1);
   expect(tip.getByText('3 轮')).toBeVisible();
-  for(const row of ['输入 21,981 2 0.043962','缓存 330,624 0.5 0.165312','输出 14,252 6 0.085512']){
+  for(const row of ['输入 21.98K 2 0.043962','缓存 330.62K 0.5 0.165312','输出 14.25K 6 0.085512']){
    expect(tip.getByRole('row',{name:row})).toBeVisible();
   }
-  expect(tip.getByText(reading('366,857 Token'))).toBeVisible();
+  expect(tip.getByText(reading('366.86K Token'))).toBeVisible();
   expect(tip.getByText(reading('0.294786 USD'))).toBeVisible();
+ });
+ it('keeps compact counts separate from the raw counts used for prices',()=>{
+  const tip=show([group(88979,3444548,7397)],3540924,1.944614);
+  expect(tip.getByText(reading('3.54M Token'))).toBeVisible();
+  for(const row of ['输入 88.98K 2 0.177958','缓存 3.44M 0.5 1.722274','输出 7.4K 6 0.044382']){
+   expect(tip.getByRole('row',{name:row})).toBeVisible();
+  }
+ });
+ it('uses billions for large totals',()=>{
+  const tip=show([group(0,3230000000,0)],3230000000,1615);
+  expect(tip.getByText(reading('3.23B Token'))).toBeVisible();
  });
  it('keeps 100 rounds in one table and counts requests in pre-aggregated groups',()=>{
   const tariffs=Array.from({length:99},()=>group(1,2,3));

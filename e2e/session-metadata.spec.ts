@@ -464,7 +464,7 @@ test('keeps the shown Item counts and usage within their Progress across consecu
   if(await disclosure.isVisible())await disclosure.click();
   await expect(group.locator('.session-chat-message-statistics').first()).toHaveAttribute('title',/Total 24,080;/);
   await group.locator('summary [data-usage="total"]').first().hover();
-  const summary=page.getByRole('tooltip').filter({hasText:'24,080 Token'});
+  const summary=page.getByRole('tooltip').filter({hasText:'24.08K Token'});
   await expect(summary.getByText('gpt-6.1-sol',{exact:true})).toHaveCount(1);
   await expect(summary.getByText('4 轮',{exact:true})).toBeVisible();
   await expect(summary.getByRole('row')).toHaveCount(4);
@@ -544,9 +544,9 @@ test('reconciles live Codex API Progress costs when a shared response crosses an
   await expect(header(active)).toHaveAttribute('title',/Total 126,800;/);
   await expect(header(active)).toContainText('126.8K (0.90)');
   await header(active).locator('[data-usage="total"]').hover();
-  const summary=page.getByRole('tooltip').filter({hasText:'126,800 Token'});
+  const summary=page.getByRole('tooltip').filter({hasText:'126.8K Token'});
   await expect(summary.getByText('example',{exact:true})).toHaveCount(1);
-  await expect(summary.getByRole('row',{name:'输入 90,000 10 0.9'})).toBeVisible();
+  await expect(summary.getByRole('row',{name:'输入 90K 10 0.9'})).toBeVisible();
   await page.keyboard.press('Escape');
   const step=active.getByRole('status',{name:'正在执行的进展 2'});
   await expect(step).toContainText('42K (0.30)');
@@ -889,6 +889,38 @@ test('shows the manual compaction cache drop once its first ordinary request arr
   await expect(table).toContainText('32.5K / 13.7K (42.16%)');
 });
 
+test('keeps large token counts, cache rate and prices on one line per tooltip row',async({page})=>{
+  const session=await setup(page,'codex','completed');
+  const tokens={input_tokens:3533527,cached_input_tokens:3444548,output_tokens:7397,total_tokens:3540924};
+  const tariffs=[{model:'example',requests:45,multiplier:0.04,rates:{input:8,cached:0.4,output:40},
+    tokens:{input:88979,cache:3444548,output:7397,reasoning:null,write5:0,write60:0}}];
+  const statistics={sequence:1,turn_id:'turn',tokens,requests:45,tool_calls:0,tool_rounds:0,complete:true,
+    cost:{unit:'USD',amount:0.095421248,complete:true,tariffs}};
+  await page.route('**'+session.api+'/conversation?*',route=>route.fulfill({json:{
+    session_id:session.id,native_id:session.nativeId,session_status:'completed',has_more:false,
+    messages:[{id:'answer',role:'assistant',phase:'final',text:'用量核对',timestamp:at(2),statistics}],
+  }}));
+  await page.goto('/');
+  for(const width of [1280,390,320]){
+    await page.setViewportSize({width,height:760});
+    await session.chat.locator('[data-usage="total"]').first().click();
+    const tip=page.getByRole('tooltip');
+    await expect(tip.getByRole('row')).toHaveCount(4);
+    await page.evaluate(()=>document.fonts.ready);
+    const wrapped=await tip.locator('th,td').evaluateAll(cells=>cells.filter(cell=>{
+      const range=document.createRange();
+      range.selectNodeContents(cell);
+      return range.getBoundingClientRect().height>parseFloat(getComputedStyle(cell).lineHeight)+1 || cell.scrollWidth>cell.clientWidth;
+    }).map(cell=>cell.textContent));
+    expect(wrapped).toEqual([]);
+    expect(await tip.locator('.table-wrap').evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+    await expect(tip).toContainText('3.54M Token');
+    await expect(tip.getByRole('row',{name:/缓存/})).toContainText('缓存 (97.48%)');
+    await expect(tip.getByRole('cell',{name:'3.44M'})).toBeVisible();
+    await page.keyboard.press('Escape');
+  }
+});
+
 test('shows complete estimates with default speed and uses native Fast settings for the next request',async({page},info)=>{
   await page.setViewportSize({width:1280,height:820});
   const session=await setup(page,'codex','detached');
@@ -914,13 +946,13 @@ test('shows complete estimates with default speed and uses native Fast settings 
   const row=session.chat.locator('[data-phase="final"]').filter({hasText:'默认速度答复'});
   await row.locator('[data-usage="cache"]').hover();
   const tip=page.getByRole('tooltip').filter({hasText:'缓存命中'});
-  for(const text of ['11,392 Token','gpt-6-luna','倍率 ×1','0.01 USD','0.00011392 USD'])await expect(tip).toContainText(text);
+  for(const text of ['11.39K Token','gpt-6-luna','倍率 ×1','0.01 USD','0.00011392 USD'])await expect(tip).toContainText(text);
   await page.screenshot({path:info.outputPath('usage-hover-1280.png')});
   await page.keyboard.press('Escape');
   await expect(tip).toHaveCount(0);
   await page.setViewportSize({width:320,height:700});
   await row.locator('[data-usage="total"]').click();
-  const details=page.getByRole('tooltip').filter({hasText:'16,621 Token'});
+  const details=page.getByRole('tooltip').filter({hasText:'16.62K Token'});
   await expect(details.getByRole('row')).toHaveCount(4);
   expect(await details.evaluate(node=>node.scrollWidth===node.clientWidth && node.scrollHeight===node.clientHeight)).toBe(true);
   await page.keyboard.press('Escape');

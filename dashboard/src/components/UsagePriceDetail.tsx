@@ -1,4 +1,5 @@
 import {metricText} from './metric-text';
+import {formatUsageTokens} from './usage-report-data';
 import {metricColor,tokenMetric} from '../lib/usage-color';
 import {useEffect,useId,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
@@ -62,13 +63,13 @@ function CostDetail({field,cost,name,tokens,cachePercent}:Pick<Props,'field'|'to
   const currency=unit==='credits'?'USD':unit;
   return <>
     <div className="session-segment-heading usage-price-summary">
-      <strong>{name}</strong><span>{metricText(count(tokens), metricColor(tokenMetric(field),tokens))} Token</span>
+      <strong>{name}</strong><span>{metricText(formatUsageTokens(tokens), metricColor(tokenMetric(field),tokens))} Token</span>
       <strong title="本项预估金额" className={'session-chat-estimated-cost'+(field==='total'?' session-chat-estimated-cost--total':'')}>{metricText(money(amount,unit), estimatedCostColor(amount,unit))}</strong>
     </div>
     {tariffs?.length ? <>
       <div className="usage-price-model">
         <strong>{tariffs[0].model}{models.size>1&&` 等 ${models.size} 个模型`}</strong>
-        <span className="session-chat-tool-counts">{count(tariffs.reduce((sum,group)=>sum+group.requests,0))} 轮</span>
+        <span className="session-chat-tool-counts">{formatUsageTokens(tariffs.reduce((sum,group)=>sum+group.requests,0))} 轮</span>
         <span>倍率 ×{range(tariffs,g=>g.multiplier)}</span>
       </div>
       {lines.length===1?<div className="session-segment-heading">
@@ -77,8 +78,8 @@ function CostDetail({field,cost,name,tokens,cachePercent}:Pick<Props,'field'|'to
         header={<><th>项目</th><th>Token</th><th>单价/百万</th><th>预估 ({currency})</th></>}>
         {lines.map(line=><tr key={line.key}>
           <th scope="row">{line.name}{line.key==='cache'&&cachePercent!=null&&
-            <> <span className="usage-price-cache-rate">({metricText(cachePercent.toFixed(2),metricColor('cacheRate',cachePercent))}%)</span></>}</th>
-          <td>{metricText(count(line.tokens), metricColor(tokenMetric(field),line.tokens))}</td><td>{line.price}</td>
+            <> ({metricText(cachePercent.toFixed(2),metricColor('cacheRate',cachePercent))}%)</>}</th>
+          <td>{metricText(formatUsageTokens(line.tokens), metricColor(tokenMetric(field),line.tokens))}</td><td>{line.price}</td>
           <td className="session-chat-estimated-cost">{metricText(count(line.amount), metricColor('amount',line.amount))}</td>
         </tr>)}
       </TableFrame>}
@@ -134,7 +135,7 @@ export function UsagePriceDetail({field,tokens,cachePercent,costs,complete,note,
     {children}
     {open&&createPortal(<div className="session-segment-details usage-price-details" ref={panel} role="tooltip" id={id}>
       {costs.length?costs.map((cost,index)=><CostDetail key={index} cost={cost} field={field} name={name} tokens={tokens} cachePercent={cachePercent}/>):<>
-        <div className="session-segment-heading"><strong>{name}</strong><span>{metricText(count(tokens), metricColor(tokenMetric(field),tokens))} Token</span></div>
+        <div className="session-segment-heading"><strong>{name}</strong><span>{metricText(formatUsageTokens(tokens), metricColor(tokenMetric(field),tokens))} Token</span></div>
         <div>模型单价、倍率及金额未记录</div>
       </>}
       {note&&<div className="session-segment-note">{note}</div>}

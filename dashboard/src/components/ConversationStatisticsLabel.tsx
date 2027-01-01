@@ -2,6 +2,7 @@ import {metricText} from './metric-text';
 import {metricColor} from '../lib/usage-color';
 import {Fragment,memo} from 'react';
 import {UsagePriceDetail} from './UsagePriceDetail';
+import {formatUsageTokens} from './usage-report-data';
 import type {ConversationCostEstimate,ConversationInterval,ConversationStatistics} from '../lib/api';
 import {cacheHitColor,coverageReason,intervalCoverageText,recordedCachePercent,totalInputTokens,uncachedInputTokens} from '../lib/session-metadata';
 import {estimatedCostColor,dailyQuotaText,compactUsageCosts,formatEstimatedTokenCost} from './estimated-token-cost';
@@ -72,7 +73,7 @@ export function UsageStatisticsLabel({value,description,shared=false,quotaPercen
  const fields=[
   ['total',tokens?.total_tokens,undefined,<>{formatted(tokens?.total_tokens)}{costs.length>0&&<> ({estimate('amount','total')}{quotaText && <> | {quotaLabel}</>})</>}</>],
   ['input',combinedInput?totalInput:input,combinedInput?'上游未返回缓存明细。':undefined,<>{combinedInput?<>总输入 {formatted(totalInput)}</>:formatted(input)}{!combinedInput&&fieldEstimates&&<> ({estimate('input','uncached input')})</>}</>],
-  ['cache',cached,`缓存命中率 ${hitText} · 总输入 ${totalInput==null?'—':integer(totalInput)} Token`,<>{formatted(cached)}{(cached!==null||fieldEstimates)&&<> ({fieldEstimates&&estimate('cache','cached input')}{cached!==null&&<>{fieldEstimates&&' | '}<span className="session-chat-cache-hit" {...hint(`Cache hit rate = cached input / input: ${hitText}${!complete?' (recorded requests only)':''}`)}>{metricText(hitText, cacheHitColor(hit))}</span></>})</>}</>],
+  ['cache',cached,`缓存命中率 ${hitText} · 总输入 ${formatUsageTokens(totalInput)} Token`,<>{formatted(cached)}{(cached!==null||fieldEstimates)&&<> ({fieldEstimates&&estimate('cache','cached input')}{cached!==null&&<>{fieldEstimates&&' | '}<span className="session-chat-cache-hit" {...hint(`Cache hit rate = cached input / input: ${hitText}${!complete?' (recorded requests only)':''}`)}>{metricText(hitText, cacheHitColor(hit))}</span></>})</>}</>],
   ['reasoning',tokens?.reasoning_output_tokens,'已含在输出中，不重复计费。',<>{formatted(tokens?.reasoning_output_tokens,'output')}{fieldEstimates&&<> ({estimate('reasoning','reasoning, included in output')})</>}</>],
   ['output',output,'输出已含推理。',<>{formatted(output,'output')}{fieldEstimates&&<> ({estimate('output','output, including reasoning')})</>}</>],
  ] as const;
