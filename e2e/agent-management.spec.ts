@@ -539,8 +539,8 @@ test('shares a single header and one line per upstream and Key across mixed prot
   const base=catalog.agents.find((item:{agent:{id:string}})=>item.agent.id==='codex').state.providers[0];
   for(const entry of catalog.agents) entry.state.providers=[];
   catalog.upstreams=['xindu.xyz','api.deepseek.com'].map((host,index)=>({
-    id:'up'+index,name:host,baseUrl:'https://'+host+'/v1',initialize:[],
-    keys:(index?[['ds','chat_completions','deepseek-chat']]:[['gpt','responses','gpt-6'],['sonnet','anthropic_messages','claude-sonnet'],['gemini','gemini','gemini-pro']])
+    id:'up'+index,name:host,baseUrl:'https://'+host+(index?'/v1':'/team/development/openai/v1'),initialize:[],
+    keys:(index?[['deepseek-flash','chat_completions','deepseek-flash']]:[['gpt','responses','gpt-6'],['sonnet','anthropic_messages','claude-sonnet'],['gemini','gemini','gemini-pro']])
       .map(([name,protocol,model])=>({...base,id:name,name,kind:'api',enabled:true,models:[model],defaultModel:model,
         fields:[{key:'protocol',value:protocol},{key:'account',value:'team'},{key:'group',value:index?'文本':'研发'}]})),
   }));
@@ -557,22 +557,32 @@ test('shares a single header and one line per upstream and Key across mixed prot
   await expect(table.locator('thead')).toHaveCount(1);
   const rows=table.locator(':scope > tbody > tr');
   await expect(rows).toHaveCount(6);
-  await expect(rows.nth(0).locator('strong')).toHaveText('xindu');
-  await expect(rows.nth(4).locator('strong')).toHaveText('deepseek');
+  await expect(rows.nth(0).getByRole('button',{name:/收起上游/})).toHaveText('xindu');
+  await expect(rows.nth(4).getByRole('button',{name:/收起上游/})).toHaveText('deepseek');
   await expect(rows.nth(1)).toContainText('$13.0768');
   for(const [index,wire] of [[1,'Responses'],[2,'Claude'],[3,'Gemini'],[5,'Chat']] as const){
     await expect(rows.nth(index).getByRole('cell').nth(1)).toHaveText(wire);
   }
   await page.evaluate(()=>document.documentElement.dataset.theme='light');
+  await page.evaluate(()=>document.fonts.ready);
   for(const width of [1550,1280,960]){
     await page.setViewportSize({width,height:840});
+    await expect(rows.last().getByRole('cell')).toHaveCount(12);
+    const bodySize=await rows.last().getByRole('cell').nth(1).evaluate(el=>getComputedStyle(el).fontSize);
+    for(const name of [rows.nth(4).getByText('deepseek',{exact:true}),rows.last().getByRole('cell').first().getByText('deepseek-flash')]){
+      await expect(name).toHaveCSS('font-size',bodySize);
+      await expect(name).toHaveCSS('font-weight','400');
+    }
+    expect(await table.locator('td, .library-toggle span, td:first-child > *, .smart-table-sort span, .key-balance button span').evaluateAll(cells=>
+      cells.filter(cell=>cell.scrollWidth>cell.clientWidth+1).map(cell=>cell.textContent))).toEqual([]);
+    if(width===1550)expect(await table.evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBeLessThanOrEqual(1);
     expect(await rows.evaluateAll(trs=>trs.map(tr=>tr.getBoundingClientRect().height).filter(h=>h>40))).toEqual([]);
     await expect(table.getByRole('button',{name:'编辑 Key sonnet'})).toBeInViewport({ratio:1});
     if(width===1550)await table.screenshot({path:info.outputPath('upstreams.png')});
   }
   await rows.first().getByRole('button',{name:'收起上游 xindu.xyz'}).click();
   await expect(rows).toHaveCount(3);
-  await expect(rows.last()).toContainText('ds');
+  await expect(rows.last()).toContainText('deepseek-flash');
   await rows.first().getByRole('button',{name:'展开上游 xindu.xyz'}).click();
   await table.getByRole('button',{name:'编辑 Key sonnet'}).click();
   await expect(page.getByLabel('Key 协议')).toHaveValue('anthropic_messages');

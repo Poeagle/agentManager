@@ -720,17 +720,13 @@ function KeyTable({
                     onClick={() => toggle(g.baseUrl)}
                   >
                     <ChevronDown size={15} />
-                    <strong>{name}</strong>
+                    <span>{name}</span>
                   </button>
                 </td>
                 {!phone && (
-                  <>
-                    <td colSpan={3} title={g.baseUrl}>
-                      {g.baseUrl}
-                    </td>
-                    <td className="library-account" />
-                    <td className="library-group-name" />
-                  </>
+                  <td colSpan={5} title={g.baseUrl}>
+                    {g.baseUrl}
+                  </td>
                 )}
                 <td>{phone ? count : count + ' 启用'}</td>
                 {phone && <td className="phone-request" />}
@@ -874,18 +870,6 @@ function KeyRow({
   );
   const metadata = (
     <dl className="key-details">
-      {!phone && account && (
-        <div className="library-hidden-account">
-          <dt>账号</dt>
-          <dd>{account}</dd>
-        </div>
-      )}
-      {!phone && group && (
-        <div className="library-hidden-group">
-          <dt>分组</dt>
-          <dd>{group}</dd>
-        </div>
-      )}
       {detail
         .filter(([, value]) => value != null && value !== '')
         .map(([title, value]) => (
@@ -912,7 +896,7 @@ function KeyRow({
       ) : (
         <tr className="library-row">
           <td title={p.name}>
-            <strong>{displayName}</strong>
+            <span>{displayName}</span>
           </td>
           <td>{row.protocol}</td>
           <td title={account}>{account || '—'}</td>

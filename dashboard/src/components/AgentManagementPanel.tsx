@@ -441,7 +441,7 @@ function ProviderEntry({phone, library, row, readOnly, expanded, onToggle, onOpe
   </PhoneKeyRow>;
   if(library)return <>
     <tr className="library-row">
-      <td title={name}><strong>{name}</strong></td>
+      <td title={name}><span>{name}</span></td>
       <td>{library.protocol}</td>
       <td>{library.account||'—'}</td><td>{library.group||'—'}</td>
       <td title={provider?.models.join(' · ')}>{provider?.defaultModel||'—'}</td>
