@@ -201,7 +201,7 @@ export async function collectEngineBalance(id:string,round?:WalletRound):Promise
    const current=cachedEngineBalance(id,'upstream');
    if(sourceIdentity(id)!==sourceKey)return;
    if(auth==='account')saveEngineBalance(id,sourceKey,{auth_mode:'account',status:'unsupported'});
-   else saveEngineBalance(id,sourceKey,current.auth_mode?{...current,status:current.amount!==undefined?'stale':'unavailable',error:'auth_unknown'}:{auth_mode:null,status:'unavailable',error:'auth_unknown'});
+   else saveEngineBalance(id,sourceKey,current.auth_mode?{...current,status:current.checkedAt?'stale':'unavailable',error:'auth_unknown'}:{auth_mode:null,status:'unavailable',error:'auth_unknown'});
    return;
   }
   // Keep the configured endpoint and credential together. A previous login's
@@ -234,9 +234,12 @@ export async function collectEngineBalance(id:string,round?:WalletRound):Promise
   let next:Cached;
   if(result.status==='available'){
    next={auth_mode:'api',providerId:cfg.providerId,groupKey,origin,...result,checkedAt:new Date().toISOString()};
-   if(rate?.status==='available')Object.assign(next,rate.details);
+   if(rate?.status==='available'){
+     const {upstreamStatus,valid,...details}=rate.details??{};
+     Object.assign(next,details,{upstreamStatus:result.upstreamStatus??upstreamStatus,valid:result.valid??valid});
+   }
   }
-  else if(previous?.amount!==undefined)next={...previous,status:'stale',error:result.error};
+  else if(previous?.checkedAt)next={...previous,status:'stale',error:result.error};
   else next={auth_mode:'api',providerId:cfg.providerId,groupKey,origin,...result};
   if(rate?.status==='available'){
    next.upstreamRate=rate.snapshot.effectiveRate;

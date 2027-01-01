@@ -7,7 +7,7 @@ const query = (type='string', required=false): Field => ({in:'query',type,requir
 const body = (type='string', required=false): Field => ({in:'body',type,required});
 const pathParam: Field = {in:'path_params',type:'string',required:true};
 
-const walletFields = ['status', 'amount', 'currency', 'mode', 'todayActualCost', 'todayRequests', 'totalActualCost', 'keyName', 'groupName', 'accountName', 'planName', 'expiresAt', 'valid', 'todayInputTokens', 'todayOutputTokens', 'todayCacheReadTokens', 'totalInputTokens', 'totalOutputTokens', 'totalCacheReadTokens', 'rpm', 'tpm', 'upstreamStatus', 'todayTokens', 'totalTokens', 'totalRequests', 'quotaLimit', 'quotaUsed', 'concurrency', 'upstreamRate', 'origin', 'checkedAt',
+const walletFields = ['status', 'rateLimits', 'amount', 'currency', 'mode', 'todayActualCost', 'todayRequests', 'totalActualCost', 'keyName', 'groupName', 'accountName', 'planName', 'expiresAt', 'valid', 'todayInputTokens', 'todayOutputTokens', 'todayCacheReadTokens', 'totalInputTokens', 'totalOutputTokens', 'totalCacheReadTokens', 'rpm', 'tpm', 'upstreamStatus', 'todayTokens', 'totalTokens', 'totalRequests', 'quotaLimit', 'quotaUsed', 'concurrency', 'upstreamRate', 'origin', 'checkedAt',
   'error', 'averageDurationMs', 'todayCost', 'totalCost', 'todayCacheWriteTokens', 'totalCacheWriteTokens',
   'dailyUsage', 'modelStats', 'grantedBalance', 'toppedUpBalance', 'groupRate', 'resolvedRate', 'peakRateEnabled', 'rateObservedAt'];
 

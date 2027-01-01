@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.97.4');
+    expect(contract.version).toBe('7.98.0');
     for (const path of ['/api/scheduled-tasks','/api/scheduled-tasks/:id/run','/api/agent-docs/scheduled-tasks','/api/agent-docs/messages','/api/agent-docs/tabs']) {
       expect(contract.endpoints.find(e=>e.method==='POST'&&e.path===path)?.description).toMatch(/Scheduled prompts.*current permissions.*Result notifications grant no delegation/);
     }
@@ -53,6 +53,8 @@ describe('Agent API contract', () => {
     for (const agent of ['codex','claude']) {
       const balance=contract.endpoints.find(e=>e.path===`/api/${agent}/environments/:id/balance`);
       expect(balance?.request?.refresh?.type).toBe('1');
+      expect(balance?.response?.rateLimits).toContain('resetAt');
+      expect(balance?.response?.upstreamStatus).toContain('model access');
       expect(JSON.stringify(balance?.response)).toContain('dailyUsage');
       expect(JSON.stringify(balance?.response)).toContain('modelStats');
     }

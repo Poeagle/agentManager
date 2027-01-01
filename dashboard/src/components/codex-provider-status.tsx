@@ -28,6 +28,7 @@ export function codexProviderStatus(name: string, quotaQuery?: UseQueryResult<Ag
     const title = name + ' · API 余额' + (stale ? ' · 显示上次成功读取的余额' : '');
     return {value, checkedAt: balance.checkedAt, title};
   }
+  if (balance?.status==='available' && !balanceQuery?.isError) return {value:'未提供',title:name+' · 上游未提供余额'};
   return {title: balanceQuery ? name + (balanceQuery.isPending ? ' · 正在读取余额' : ' · API 余额暂不可用') : name};
 }
 

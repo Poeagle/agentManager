@@ -1,3 +1,4 @@
+import {ClaudeReport} from '../src/components/ClaudeReport';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {fireEvent,render,screen,within} from '@testing-library/react';
 import {it,expect,vi} from 'vitest';
@@ -13,7 +14,7 @@ it('shows a wallet with actual cost, stale status and a clear error',async()=>{
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  const view=render(<QueryClientProvider client={client}><CodexEngineBalancePage id="native" name="Engine"/></QueryClientProvider>);
  expect(await screen.findByText('42.00')).toBeVisible();
- expect(screen.getByText('1.25')).toBeVisible();expect(screen.getByText('余额查询超时')).toBeVisible();expect(screen.getByText('上次成功数据 · 已过期')).toBeVisible();
+ expect(screen.getByText('1.25')).toBeVisible();expect(screen.getByText('上次成功值 · 余额查询超时')).toBeVisible();expect(screen.getByText('上次成功数据 · 已过期')).toBeVisible();
  view.unmount();client.clear();
 });
 it('shows a shared upstream wallet with the common statistics view',async()=>{
@@ -88,7 +89,7 @@ it('keeps unassigned wallet readings separate and switches both wallet and repor
  try {
   const table=screen.getByRole('table',{name:'Provider 钱包与实际扣费'});
   const select=within(table).getByRole('combobox');
-  await within(table).findByText('有效');
+  await within(table).findByText('全部读取成功');
   expect(table).toHaveTextContent('按上游汇总 · 2 个 Key');
   expect(table).not.toHaveTextContent(/12\.00|56\.00|7\.00/);
   fireEvent.change(select,{target:{value:'second'}});
@@ -235,4 +236,28 @@ it('labels standard cost separately and falls back to requests if no costs are p
   expect(screen.getByRole('region',{name:'消耗趋势'})).toHaveTextContent('均值 0 · 2 天');
   expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext','2026-12-02 · 0');
  } finally {view.unmount();client.clear();}
+});
+
+it.each([
+ ['expired',{amount:21,valid:true,upstreamStatus:'expired'},'Key 已过期'],
+ ['exhausted',{amount:0,valid:true,upstreamStatus:'quota_exhausted'},'Key 额度已耗尽'],
+ ['rolling',{rateLimits:[{window:'5h',limit:12,used:12,remaining:0}],upstreamStatus:'active'},'5 小时额度已用尽'],
+ ['normal',{amount:24.68,valid:true},'未验证'],
+] as const)('separates usage reads from call status on both wallet pages (%s)',async (scenario,input,status)=>{
+ const data={status:'available',currency:'USD',...input};
+ vi.mocked(fetchJSON).mockImplementation(async (url:string)=>url.endsWith('/balance')?data:{usage:{rows:[],partial:false}});
+ for(const provider of ['codex','claude']){
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  const view=render(<QueryClientProvider client={client}>{provider==='codex'
+   ?<CodexEngineBalanceGroupPage group="group" provider={{id:'native',name:'Host'}} members={[{id:'native',name:'Host'}]}/>
+   :<ClaudeReport name="Host" id="host" url="/test" actions={null} wallet={{data,isError:false,isPending:false} as any}/>}
+  </QueryClientProvider>);
+  try{
+   const wallet=within(screen.getByRole('table',{name:'Provider 钱包与实际扣费'}));
+   expect(await wallet.findByText('读取成功')).toBeVisible();
+   expect(wallet.getByText(status)).toBeVisible();
+   expect(wallet.queryByText('有效')).toBeNull();
+   if(scenario==='rolling')expect(wallet.getByText(/5 小时 0.00 \/ 12.00/)).toBeVisible();
+  }finally{view.unmount();client.clear();}
+ }
 });

@@ -245,7 +245,7 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   await expect(wallet.getByRole('row')).toHaveCount(2);
   await expect(dialog.getByRole('button',{name:'用量分析'})).toBeVisible();
   await expect(wallet.getByText('63.17', {exact:true})).toHaveCount(1);
-  await expect(wallet.getByText('2/3 有效')).toHaveAttribute('title', /xindu.*没有余额查询权限/);
+  await expect(wallet.getByText('2/3 读取成功')).toHaveAttribute('title', /xindu.*没有余额查询权限/);
   await expect.poll(() => [...balanceRequests].sort()).toEqual(names.map((_, index) => 'provider:' + index));
   const keyPicker = dialog.getByRole('combobox',{name:'按 Key 查看用量'});
   const dayCell = dialog.locator('.ci-usage-table .ci-day td').first();
@@ -278,7 +278,7 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   await keyPicker.selectOption('provider:1');
   await page.setViewportSize({width:1492,height:940});
   await expect(dialog.getByRole('region',{name:'ds 上游用量'})).toHaveCount(0);
-  const statusGap = await wallet.getByRole('columnheader',{name:'Key 状态'}).evaluate(status=>{
+  const statusGap = await wallet.getByRole('columnheader',{name:'用量查询'}).evaluate(status=>{
     const range=document.createRange();
     range.selectNodeContents(status.previousElementSibling!);
     const right=range.getBoundingClientRect().right;

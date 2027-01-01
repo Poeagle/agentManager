@@ -37,8 +37,12 @@
 旧会话的 `agent_environment_id` 可匹配 `claude_account.list` 或 `codex_account.list` 中的 `id` 或 `binding_aliases`。例如 Claude 引用共享 Key 时，按 `api_key_id` 在 Codex 列表中匹配唯一启用项，用该项 `id` 查钱包。管理员具备 `agent_api` 读取权限时，用授权列表中启用的环境 ID 调用 `codex_account.balance`。保存的 API Key 和已配置 API Key 的本机 `native` 环境支持 `refresh=1` 直接更新，不启动引擎。省略时读取缓存。越权返回 403 或 404。刷新失败时 `stale` 表示上次成功的快照，核对 `checkedAt` 和 `error`。`claude_account.balance` 用 Claude 授权环境 ID 读取同一采集结果。管理员在 `codex_account.list` 的同一 `balance_group` 内按 `wallet_key_id` 去重。相同地址可能有多个账号，账号名缺失时逐 Key 查看钱包。
 
 ```json
-{"action":"call","resource":"codex_account","operation":"balance","path_params":{"id":"<授权的环境 ID>"},"query":{"refresh":"1"},"select":["status","amount","currency","checkedAt","upstreamRate","todayRequests","totalRequests","dailyUsage","modelStats"]}
+{"action":"call","resource":"codex_account","operation":"balance","path_params":{"id":"<授权的环境 ID>"},"query":{"refresh":"1"},"select":["status","upstreamStatus","rateLimits","amount","currency","checkedAt","upstreamRate","todayRequests","totalRequests","dailyUsage","modelStats"]}
 ```
+
+`status=available` 表示用量查询成功，`stale` 表示沿用上次成功读数。可选的 `upstreamStatus` 为上游报告的 Key 状态，包括 `active`、`expired`、`quota_exhausted` 和 `disabled`。`valid` 保留上游 `isValid` 原值，Sub2API 在 Key 过期或额度耗尽时也可能返回 true。模型调用是否成功需单独确认。
+
+仅配置滚动窗口时，`amount` 可以缺省。`rateLimits` 各项包含 `window`（5h、1d 或 7d）、`limit`、`used`、`remaining` 和上游提供时的 `resetAt`。每个窗口独立展示，零表示该窗口已无剩余额度。
 
 按返回字段展示余额 `amount`、币种 `currency`、今日和累计费用 `todayActualCost`、`totalActualCost`、请求数 `todayRequests`、`totalRequests`、Token 数 `todayTokens`、`totalTokens`。可选字段包括 `keyName`、`groupName`、`accountName`、`planName`、`upstreamRate`、`valid`、`expiresAt`、`quotaLimit`、`quotaUsed`、`concurrency`。可选的 `todayInputTokens`、`todayOutputTokens`、`todayCacheReadTokens` 及对应的 `total` 前缀字段为输入、输出和缓存读取量。`rpm`、`tpm` 和 `upstreamStatus` 表示请求速率、Token 速率和上游状态。仅限流的 Key 可能没有余额。保留零值，缺项视为未知。`todayCacheWriteTokens`、`totalCacheWriteTokens` 为缓存写入，`todayCost`、`totalCost` 为标准费用。`dailyUsage` 和 `modelStats` 仅覆盖上游返回的日期和模型，普通 Key 的聚合读数无法还原逐次调用。按需查平均耗时 `averageDurationMs`、分组倍率 `groupRate`、基础倍率 `resolvedRate`、峰时开关 `peakRateEnabled`、倍率观测时间 `rateObservedAt` 和赠送、充值余额 `grantedBalance`、`toppedUpBalance`。
 

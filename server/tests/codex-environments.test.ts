@@ -184,6 +184,42 @@ describe('Codex account environments and platform ACLs',()=>{
   getDb().prepare("UPDATE users SET role='user' WHERE id=?").run(admin.id);
   expect((await read()).statusCode).toBe(403);
  });
+ it('keeps readable usage independent of upstream Key status in both engines',async()=>{
+  const {createClaudeProvider}=await import('../src/services/agents/claude/providers.js');
+  const baseUrl='https://xindu.xyz';
+  createClaudeProvider({id:'wallet',name:'Wallet',apiKey:'fixture',fields:{models:['m'],baseUrl}});
+  updateAgentManagement('codex',state=>({...state,providers:[
+   {id:'wallet',name:'Wallet',kind:'responses',enabled:true,fields:{baseUrl,models:['m']}},
+  ]}));
+  getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)')
+    .run('agent_management_codex_provider_secret:wallet',sealAgentSecret('fixture','codex-provider:wallet'));
+  const windows=[{window:'5h',limit:12,used:12,remaining:0}];
+  const cases=[
+   [{mode:'quota_limited',status:'expired',isValid:true,remaining:21},{upstreamStatus:'expired',amount:21,valid:true}],
+   [{mode:'quota_limited',status:'quota_exhausted',isValid:true,remaining:0},{upstreamStatus:'quota_exhausted',amount:0,valid:true}],
+   [{mode:'quota_limited',status:'active',rate_limits:windows},{upstreamStatus:'active',rateLimits:windows}],
+   [{mode:'unrestricted',balance:24.68,isValid:true},{amount:24.68,valid:true}],
+  ] as const;
+  let payload:unknown;
+  const fetch=vi.fn(async(url:URL)=>url.pathname==='/v1/usage'?Response.json(payload):new Response(null,{status:404}));
+  vi.stubGlobal('fetch',fetch);
+  const urls=['/api/codex/environments/provider:wallet/balance','/api/claude/environments/claude-provider:wallet/balance'];
+  for(const url of urls){
+   expect((await app.inject({url:url+'?refresh=1',headers:{cookie:cookies.owner}})).statusCode).toBe(403);
+  }
+  expect(fetch).not.toHaveBeenCalled();
+  for(const [input,expected] of cases){
+   payload=input;
+   for(const url of urls){
+    const response=await app.inject({url:url+'?refresh=1',headers:{cookie:cookies.admin}});
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({status:'available',...expected});
+    if('rate_limits' in input)expect(response.json()).not.toHaveProperty('amount');
+    if(!('status' in input))expect(response.json()).not.toHaveProperty('upstreamStatus');
+   }
+  }
+  expect(fetch.mock.calls.filter(([url])=>url.pathname==='/v1/usage')).toHaveLength(8);
+ });
  const create=()=>saveCodexEnvironment({name:'ymchen Codex',connection,allowed_user_ids:[owner.id]});
  it('reports authorized Claude Provider history independently from wallet availability and Codex', async()=>{
   const {createClaudeProvider}=await import('../src/services/agents/claude/providers.js');

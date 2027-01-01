@@ -99,7 +99,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.97.4',
+    version:'7.98.0',
     updatedAt:'2027-01-01',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -1068,10 +1068,12 @@ export function getAgentApiContract() {
       },
       {
         category:'Agents', method:'GET', path:'/api/codex/environments/:id/balance', resource:'codex_account', operations:['balance'],
-        keywords:['上游 Key 余额','Sub2API 自动倍率','按模型用量','每日实际扣费'],
+        keywords:['上游 Key 余额','滚动额度','余额读取与调用状态','Sub2API 自动倍率','按模型用量','每日实际扣费'],
         description:'Read the authorized wallet snapshot. Enabled managed keys share a 30-second sample per upstream and credential. Usage is per Key. Requires administrator, agent_api read and control of native when selected.',
         request:{id:{type:'string',required:true,description:'Enabled environment ID from codex_account.list.'},refresh:{type:'1',description:'Request an immediate sample for a managed API key, including native.'}},
-        response:{status:'available, unavailable, unsupported or stale. Check checkedAt and error for a prior success.',
+        response:{rateLimits:'Optional 5h, 1d and 7d windows with window, limit, used, remaining and optional resetAt. A window-only response can omit amount.',
+          upstreamStatus:'Reported Key state. Neither valid nor a successful usage read verifies model access.',
+          status:'available, unavailable, unsupported or stale. Check checkedAt and error for a prior success.',
           amount:'Optional wallet balance in currency. Account labels do not guarantee shared balances.',
           upstreamRate:'Effective multiplier, when supplied. Optional groupRate, resolvedRate, peakRateEnabled and rateObservedAt. Changes apply to subsequent requests.',
           dailyUsage:'Optional daily aggregates keyed by date. Only periods supplied by the upstream are available.',
@@ -1080,10 +1082,12 @@ export function getAgentApiContract() {
       },
       {
         category:'Agents', method:'GET', path:'/api/claude/environments/:id/balance', resource: 'claude_account', operations: ['balance'],
-        keywords:['查询 Claude Provider 钱包余额','Claude Code 今日实际扣费'],
+        keywords:['查询 Claude Provider 钱包余额','滚动额度','余额读取与调用状态','Claude Code 今日实际扣费'],
         description:'Read the wallet of a supported Claude Provider. Requires administrator, agent_api read and an enabled, visible environment.',
         request:{id:{type:'string',required:true,description:'ID from GET /api/claude/environments.'},refresh:{type:'1',description:'Force a shared per-key refresh between the 30-second samples.'}},
-        response:{status:'available, unsupported or unavailable. Optional origin, amount, currency, todayActualCost, upstreamRate, dailyUsage, modelStats, checkedAt and error. stale and lastSuccessAt indicate a prior success after a transient failure. Missing amounts are unknown.'},
+        response:{rateLimits:'Optional 5h, 1d and 7d windows with window, limit, used, remaining and optional resetAt. A window-only response can omit amount.',
+          upstreamStatus:'Reported Key state. Neither valid nor a successful usage read verifies model access.',
+          status:'available, unsupported or unavailable. Optional origin, amount, currency, todayActualCost, upstreamRate, dailyUsage, modelStats, checkedAt and error. stale and lastSuccessAt indicate a prior success after a transient failure. Missing amounts are unknown.'},
         errors:{400:'Invalid refresh',403:'Administrator and Agent API read required',404:'Provider unavailable',409:'Configuration changed',503:'Wallet queue full'},
       },
       {

@@ -43,3 +43,20 @@ it('reports a rate-limited key with no wallet amount and honors an exhausted sta
  expect(result).toMatchObject({status:'available',upstreamStatus:'quota_exhausted',todayCacheReadTokens:42,totalInputTokens:177,totalOutputTokens:100,rpm:0,tpm:20});
  expect(result).not.toHaveProperty('amount');
 });
+
+it('reads a Sub2API rolling window without a scalar balance or isValid flag', async () => {
+ const payload = {mode:'quota_limited',status:'active',rate_limits:[
+  {window:'5h',limit:12,used:12,remaining:0,reset_at:'2030-01-01T05:00:00Z'},
+  {window:'1d',limit:30,used:12,remaining:18,window_start:null},
+  {window:'7d',limit:0,used:0,remaining:0},
+  {window:'unexpected',limit:10,used:0,remaining:10},
+ ]};
+ const result = await readWallet('https://xindu.xyz/v1','test-key',{fetch:async()=>Response.json(payload)});
+ expect(result).toMatchObject({status:'available',upstreamStatus:'active',rateLimits:[
+  {window:'5h',limit:12,used:12,remaining:0,resetAt:'2030-01-01T05:00:00.000Z'},
+  {window:'1d',limit:30,used:12,remaining:18},
+ ]});
+ expect(result).not.toHaveProperty('amount');
+ expect(parseWallet('sub2api',{mode:'quota_limited',rate_limits:[{window:'5h',remaining:0}]}))
+  .toEqual({status:'unavailable',error:'invalid_response'});
+});

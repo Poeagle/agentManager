@@ -1,5 +1,9 @@
 # `agent-docs` 全平台能力设计
 
+7.98.0 起，`codex_account.balance` 和 `claude_account.balance` 可返回滚动额度 `rateLimits`，单一余额 `amount` 可缺省。用量查询成功只说明上游返回了读数，模型调用能力仍需独立验证。
+
+7.97.4 起，网页个人日报按发送人、本地日界计入共享 API Key 的网关回执。按 Engine 分组时合并同一 Key 的授权绑定，`binding_aliases` 记录其余可见绑定。
+
 7.97.4 起，Codex 订阅直连出站统一为官方 Codex CLI 身份并按账号收敛设备指纹，`x-codex-turn-metadata` 保留客户端其他字段、替换全部身份标识。
 
 7.97.3 起，`upstream.detect` 在 Responses 和 Chat Completions 生成验证失败时保留 HTTP 400，返回 `code=generation_failed`、`modelIds` 和带协议与状态的提示。可用 `probeModel` 指定当前列表中的模型重试。成功时通过验证的模型排在首位。

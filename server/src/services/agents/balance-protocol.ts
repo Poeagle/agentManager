@@ -12,7 +12,15 @@ export interface WalletStatistics {
  grantedBalance?:number;toppedUpBalance?:number;groupRate?:number;
  resolvedRate?:number;peakRateEnabled?:boolean;rateObservedAt?:string;
 }
-export interface WalletDetails extends WalletStatistics {keyName?:string;groupName?:string;accountName?:string;planName?:string;expiresAt?:string;valid?:boolean;todayInputTokens?:number;todayOutputTokens?:number;todayCacheReadTokens?:number;totalInputTokens?:number;totalOutputTokens?:number;totalCacheReadTokens?:number;rpm?:number;tpm?:number;upstreamStatus?:'active'|'disabled'|'quota_exhausted'|'expired';todayTokens?:number;totalTokens?:number;totalRequests?:number;quotaLimit?:number;quotaUsed?:number;concurrency?:number;upstreamRate?:number;}
+const walletWindows = ['5h', '1d', '7d'] as const;
+export interface WalletRateLimit {
+ window: typeof walletWindows[number];
+ limit: number;
+ used: number;
+ remaining: number;
+ resetAt?: string;
+}
+export interface WalletDetails extends WalletStatistics {rateLimits?:WalletRateLimit[];keyName?:string;groupName?:string;accountName?:string;planName?:string;expiresAt?:string;valid?:boolean;todayInputTokens?:number;todayOutputTokens?:number;todayCacheReadTokens?:number;totalInputTokens?:number;totalOutputTokens?:number;totalCacheReadTokens?:number;rpm?:number;tpm?:number;upstreamStatus?:'active'|'disabled'|'quota_exhausted'|'expired';todayTokens?:number;totalTokens?:number;totalRequests?:number;quotaLimit?:number;quotaUsed?:number;concurrency?:number;upstreamRate?:number;}
 export type WalletResult = WalletDetails & {status:'available';amount?:number;currency:string;mode:string|null;todayActualCost:number|null;todayRequests:number|null;totalActualCost:number|null} | {status:'unavailable'|'unsupported';error:BalanceFailure};
 
 const protocols:Record<string,BalanceProtocol>={
@@ -36,6 +44,20 @@ function usageRow(row:Record<string,unknown>):WalletUsage {
   const parsed=number(value);
   return parsed===null?[]:[[field,parsed]];
  }));
+}
+function timestamp(value: unknown): string | undefined {
+ if (typeof value === 'string' && Number.isFinite(Date.parse(value))) return new Date(value).toISOString();
+}
+function walletRateLimits(value: unknown): WalletRateLimit[] {
+ if (!Array.isArray(value)) return [];
+ const windows = value.map(record);
+ return walletWindows.flatMap(window => {
+  const entry = windows.find(item => item.window === window);
+  const limit = number(entry?.limit), used = number(entry?.used), remaining = number(entry?.remaining);
+  if (limit === null || limit === 0 || used === null || remaining === null || remaining > limit) return [];
+  const resetAt = timestamp(entry?.reset_at);
+  return [{window, limit, used, remaining, ...(resetAt ? {resetAt} : {})}];
+ });
 }
 export function walletDetails(value:unknown,credential?:string):WalletDetails{
  const data=record(value),usage=record(data.usage),today=record(usage.today),total=record(usage.total);
@@ -70,8 +92,8 @@ export function walletDetails(value:unknown,credential?:string):WalletDetails{
    upstreamRate:data.effective_rate_multiplier??data.rate_multiplier??group.rate_multiplier})){
    const n=number(v);if(n!==null)Object.assign(details,{[k]:n});
  }
- const expires=data.expires_at??key.expires_at??record(data.subscription).expires_at;
- if(typeof expires==='string'&&Number.isFinite(Date.parse(expires)))details.expiresAt=new Date(expires).toISOString();
+ const expires = timestamp(data.expires_at ?? key.expires_at ?? subscription.expires_at);
+ if (expires) details.expiresAt = expires;
  if(typeof data.isValid==='boolean')details.valid=data.isValid;
  return details;
 }
@@ -85,8 +107,11 @@ export function parseWallet(protocol:BalanceProtocol,value:unknown,credential?:s
  }
  const amount=number(data.balance)??number(data.remaining)??number(record(data.quota).remaining);
  const usage=record(data.usage),today=record(usage.today),total=record(usage.total);
- if(amount===null&&!(data.mode==='quota_limited'&&typeof data.isValid==='boolean'))return {status:'unavailable',error:'invalid_response'};
- return {...walletDetails(data,credential),status:'available',...amount!==null?{amount}:{},currency:typeof data.unit==='string'&&data.unit.trim()?data.unit:'USD',mode:typeof data.mode==='string'?data.mode:null,todayActualCost:number(today.actual_cost),todayRequests:number(today.requests),totalActualCost:number(total.actual_cost)};
+ const rateLimits = data.mode === 'quota_limited' ? walletRateLimits(data.rate_limits) : [];
+ if (amount === null && !(data.mode === 'quota_limited' && (typeof data.isValid === 'boolean' || rateLimits.length))) {
+  return {status:'unavailable',error:'invalid_response'};
+ }
+ return {...walletDetails(data,credential),...(rateLimits.length ? {rateLimits} : {}),status:'available',...amount!==null?{amount}:{},currency:typeof data.unit==='string'&&data.unit.trim()?data.unit:'USD',mode:typeof data.mode==='string'?data.mode:null,todayActualCost:number(today.actual_cost),todayRequests:number(today.requests),totalActualCost:number(total.actual_cost)};
 }
 
 export async function readWallet(baseUrl:string,key:string,options:{fetch?:typeof fetch;timeoutMs?:number;maxBytes?:number}={}):Promise<WalletResult>{

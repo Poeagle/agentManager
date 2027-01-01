@@ -45,7 +45,7 @@ export function useClaudeSessionStatus(id: string) {
     walletFailed:wallet.isError,
     keyWallet: wallet.isError ? undefined : wallet.data,
     plan: 'API',
-    value: '余额 ' + (amount ?? (wallet.isPending ? '…' : '暂不可用')),
+    value: '余额 ' + (amount ?? (wallet.isPending ? '…' : !wallet.isError && wallet.data?.status==='available' ? '未提供' : '暂不可用')),
     checkedAt: amount ? wallet.data?.checkedAt : undefined,
     title: provider.name + ' · API 余额',
   };
