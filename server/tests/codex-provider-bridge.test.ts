@@ -264,6 +264,20 @@ it('keeps a trailing stream usage frame on response.completed', async () => {
   }));
 });
 
+it('keeps Codex response.completed parseable when the chat receipt omits cached_tokens', async () => {
+  const frames = [
+    { choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] },
+    { choices: [], usage: { prompt_tokens: 20, completion_tokens: 3, total_tokens: 23 } },
+  ].map(frame => `data: ${JSON.stringify(frame)}\n\n`).join('') + 'data: [DONE]\n\n';
+  const encoder = new TextEncoder();
+  const upstream = new Response(new ReadableStream({ start(controller) { controller.enqueue(encoder.encode(frames)); controller.close(); } }));
+  const writes: string[] = [];
+  const reply = { raw: { write: (value: string) => writes.push(value), end: (value?: string) => { if (value) writes.push(value); } } };
+  await forwardStream(upstream, reply, new AbortController().signal);
+  const completed = writes.join('').split('\n\n').find(event => event.startsWith('event: response.completed\n'))!;
+  expect(JSON.parse(completed.split('data: ')[1]).response.usage.input_tokens_details).toEqual({ cached_tokens: 0 });
+});
+
 it('emits tool item creation before argument deltas and completes once', async () => {
   const frames = [
     { id: 'chat-1', model: 'model-1', choices: [{ delta: { tool_calls: [{ index: 0, id: 'call-1', function: { name: 'lookup', arguments: '{"q":' } }] } }] },

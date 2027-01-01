@@ -461,19 +461,19 @@ it('distinguishes unknown cache counts, explicit misses and DeepSeek cache recei
   const { geminiUsage } = await import('../src/services/agents/gemini-bridge.js');
   const { chatUsageToResponsesUsage: usage } =
     await import('../src/services/agents/codex/responses-chat-bridge.js');
-  expect(geminiUsage({ promptTokenCount: 16 })?.input_tokens_details?.cached_tokens).toBeUndefined();
+  expect(geminiUsage({ promptTokenCount: 16 })?.input_tokens_details?.cached_tokens).toBe(0);
   expect(
     geminiUsage({ promptTokenCount: 16, cachedContentTokenCount: 0 })?.input_tokens_details.cached_tokens,
   ).toBe(0);
-  expect(usage({ prompt_tokens: 16 }).input_tokens_details?.cached_tokens).toBeUndefined();
+  expect(usage({ prompt_tokens: 16 }).input_tokens_details.cached_tokens).toBe(0);
   expect(
     usage({ prompt_tokens: 16, prompt_cache_hit_tokens: 12, prompt_cache_miss_tokens: 4 }).input_tokens_details
       .cached_tokens,
   ).toBe(12);
   expect(
     usage({ prompt_tokens: 16, prompt_cache_hit_tokens: 12, prompt_cache_miss_tokens: 6 }).input_tokens_details
-      ?.cached_tokens,
-  ).toBeUndefined();
+      .cached_tokens,
+  ).toBe(0);
 });
 it.each(['pi', 'opencode', 'deepseek', 'freehand'])(
   'routes %s Grok and Gemini subscriptions to the existing authenticated bridge',

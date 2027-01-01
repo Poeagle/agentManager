@@ -119,24 +119,28 @@ export function chatCompletionToResponse(chat: JsonObject): JsonObject {
   };
 }
 
-/** Map one Chat Completions usage object onto the Responses fields Codex records. */
+/** Map one Chat Completions usage object onto the Responses fields Codex records.
+ * Codex 0.180.0 requires input_tokens_details.cached_tokens. Omitting it fails
+ * the whole turn with "missing field `cached_tokens`". An unverified receipt is
+ * 0, not a missing field and not a claimed hit. */
 export function chatUsageToResponsesUsage(usage: JsonObject): JsonObject {
   const promptDetails = usage.prompt_tokens_details ?? {};
   const completionDetails = usage.completion_tokens_details ?? {};
   const cached = promptDetails.cached_tokens ?? usage.prompt_cache_hit_tokens ?? usage.cached_tokens;
   const missed = usage.prompt_cache_miss_tokens;
-  const known = Number.isSafeInteger(cached) && cached >= 0 && cached <= usage.prompt_tokens &&
-    (missed == null || (Number.isSafeInteger(missed) && missed >= 0 && cached + missed === usage.prompt_tokens));
+  const prompt = usage.prompt_tokens;
+  const consistent = missed == null || (Number.isSafeInteger(missed) && missed >= 0 && cached + missed === prompt);
+  const known = Number.isSafeInteger(cached) && cached >= 0 && Number.isSafeInteger(prompt) && cached <= prompt && consistent;
   const cacheWrite = promptDetails.cache_write_tokens ?? promptDetails.cache_creation_input_tokens;
   return {
-    input_tokens: usage.prompt_tokens ?? 0,
+    input_tokens: prompt ?? 0,
     output_tokens: usage.completion_tokens ?? 0,
     total_tokens: usage.total_tokens ?? 0,
     input_tokens_details: {
-      ...(known ? { cached_tokens: cached } : {}),
-      ...(cacheWrite != null ? { cache_write_tokens: cacheWrite } : {}),
+      cached_tokens: known ? cached : 0,
+      ...(Number.isSafeInteger(cacheWrite) && cacheWrite >= 0 ? { cache_write_tokens: cacheWrite } : {}),
     },
-    output_tokens_details: { reasoning_tokens: completionDetails.reasoning_tokens ?? 0 },
+    output_tokens_details: { reasoning_tokens: Number.isSafeInteger(completionDetails.reasoning_tokens) ? completionDetails.reasoning_tokens : 0 },
   };
 }
 

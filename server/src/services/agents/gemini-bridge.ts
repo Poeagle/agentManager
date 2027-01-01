@@ -229,8 +229,10 @@ export function geminiUsage(metadata: unknown): JsonObject | undefined {
     input_tokens: typeof input === 'number' ? input : 0,
     output_tokens: typeof output === 'number' ? output : 0,
     total_tokens: typeof total === 'number' ? total : (typeof input === 'number' ? input : 0) + (typeof output === 'number' ? output : 0),
-    input_tokens_details: Number.isSafeInteger(usage.cachedContentTokenCount) && usage.cachedContentTokenCount >= 0 && usage.cachedContentTokenCount <= input
-      ? { cached_tokens: usage.cachedContentTokenCount } : {},
+    input_tokens_details: {
+      cached_tokens: Number.isSafeInteger(usage.cachedContentTokenCount) && usage.cachedContentTokenCount >= 0 && usage.cachedContentTokenCount <= input
+        ? usage.cachedContentTokenCount : 0,
+    },
     output_tokens_details: { reasoning_tokens: typeof usage.thoughtsTokenCount === 'number' ? usage.thoughtsTokenCount : 0 },
   };
 }
