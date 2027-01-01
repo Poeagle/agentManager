@@ -1,3 +1,4 @@
+import {apiUsageHistory} from '../api-usage-history.js';
 import {keyInventory} from '../api-keys.js';
 import {localHour} from './quota-ledger.js';
 import {engine} from '../usage-native.js';
@@ -28,6 +29,7 @@ export type ReportTarget = { key: string; ids: string[]; group: boolean; previou
 type PackedRows = { firstCount?:number; days: [string,{count:number;tokens:number|null}][]; blocks: string[]; rawBytes?:number };
 export type ReportResult = {
   partialHours?:string[];
+  recovered?:Record<string,number>;
   hierarchy?:RankingIndex;
   delta?:{base:string;dates:string[]};
   source_tokens?:ReturnType<typeof import('./usage-sources.js').accountSources>;
@@ -224,8 +226,12 @@ export function rankingDay(snapshot:Omit<ReportResult,'bytes'>,date:string,total
 
 export function usageTargetForEnvironments(environments: CodexEnvironment[], group: boolean): ReportTarget {
   const ordered = [...environments].sort((a, b) => a.id.localeCompare(b.id));
+  const routes=ordered.flatMap(e=>e.kind==='provider'&&e.provider?[e.provider]:
+    e.kind==='native'?['native']:[]);
+  const {starts,closed}=apiUsageHistory(routes);
+  const signature=starts.size||closed.length?[createHash('sha256').update(JSON.stringify([[...starts],closed])).digest('hex')]:[];
   return {
-    key: JSON.stringify([group, ordered.map(environment => [environment.id, usageIdentity(environment)])]),
+    key: JSON.stringify([group, ordered.map(environment => [environment.id, usageIdentity(environment)]),...signature]),
     ids: ordered.map(environment => environment.id),
     group,
   };
@@ -772,6 +778,7 @@ export async function readUsageReport(target: ReportTarget, granularity: 'day' |
   const usage = snapshot[granularity];
   const partial=failed||partialInRange(snapshot,granularity,options);
   const includes = (date: string) => (!from || date >= from) && (!to || date <= to);
+  const recovered_requests=Object.entries(snapshot.recovered??{}).reduce((sum,[date,count])=>includes(date)?sum+count:sum,0)||undefined;
   const start=offset??0, size=scoped?(limit??usageReportPageSize):usageResponseRowLimit;
   if(options.view==='periods'){
     const all=snapshot.periods?.[granularity];
@@ -784,7 +791,7 @@ export async function readUsageReport(target: ReportTarget, granularity: 'day' |
     const delta=patch&&patch.length<=size?{base_version:since,replace_dates:changes,full_rows:all.length}:undefined;
     const list=delta?patch!:from||to?all.filter(p=>includes(p.date)):all;
     const {rows:_,...metadata}=usage;
-    return {...metadata,...delta,quota_hours:undefined,view:'periods' as const,
+    return {...metadata,...delta,recovered_requests,quota_hours:undefined,view:'periods' as const,
       ...(!options.metadataOnly&&options.include_rankings&&!from&&!to&&start===0&&snapshot.rankings?.[granularity]
         ?{rankings:snapshot.rankings[granularity]}:{}),
       rows:options.metadataOnly?[]:list.slice(start,start+size),total_rows:list.length,version,
@@ -828,7 +835,7 @@ export async function readUsageReport(target: ReportTarget, granularity: 'day' |
   const segments='quota_segments' in usage&&usage.quota_segments&&usage.checked_at&&
     includes(usageDay(Date.parse(usage.checked_at),usage.timezone))?usage.quota_segments:undefined;
   return {
-    ...usage, quota_segments:segments, rows, total_rows:total, version,
+    ...usage, recovered_requests, quota_segments:segments, rows, total_rows:total, version,
     ...(options.metadataOnly?{quota_hours:undefined}:{}),
     summary:{total_tokens:total&&Number.isSafeInteger(tokens)?tokens:null},
     ...(usage.partial&&(packed?packed.days.reduce((n,[,day])=>n+day.count,0):usage.rows.length)>=reportSnapshotRowLimit?{partial_reason:'snapshot_limit'}:{}),

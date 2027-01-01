@@ -1,3 +1,4 @@
+import {changeApiBindings} from '../api-usage-history.js';
 import { onEnvironmentChange } from '../environment-access.js';
 import {isXaiResponsesHost} from '../responses-endpoint.js';
 import {accountIndexState} from '../../../db/account-index.js';
@@ -598,18 +599,20 @@ async function updateNativeConnection(input:AgentProviderInput):Promise<{restart
   if(!catalog)config=replaceTomlRootString(config,'model_catalog_json',join(dirname(configPath()),'model-catalog.json'));
   await updateNativeProviderCatalog(catalog||join(dirname(configPath()),'model-catalog.json'),next,fields,resetWindows(input.fields));
   writeNativeConfigAtomically(config);
-  saveProviderApiKey('native',input.apiKey);
+  changeApiBindings(() => {
+    saveProviderApiKey('native',input.apiKey);
 
-  // 保存扩展字段（倍率等）到数据库
-  const stored = readAgentManagement('codex');
-  let nativeRecord = stored.providers.find(item => item.id === 'native');
-  if (!nativeRecord) {
-    nativeRecord = { id: 'native', name: nativeProviderName(), kind: 'native', enabled: true, fields: {} };
-    stored.providers.push(nativeRecord);
-  }
-  if(name)stored.defaults.nativeDisplayName=name;
-  nativeRecord.fields = fields;
-  writeAgentManagement('codex', stored);
+    // 保存扩展字段（倍率等）到数据库
+    const stored = readAgentManagement('codex');
+    let nativeRecord = stored.providers.find(item => item.id === 'native');
+    if (!nativeRecord) {
+      nativeRecord = { id: 'native', name: nativeProviderName(), kind: 'native', enabled: true, fields: {} };
+      stored.providers.push(nativeRecord);
+    }
+    if(name)stored.defaults.nativeDisplayName=name;
+    nativeRecord.fields = fields;
+    writeAgentManagement('codex', stored);
+  });
 
   return {restartRequired:connectionChanged||hasCatalogSettings(input)};
 }
@@ -1235,7 +1238,7 @@ async function removeProviderDirectory(providerId: string): Promise<void> {
 export async function removeManagedProviderStorage(providerId: string): Promise<void> {
   await removeProviderDirectory(providerId);
   const db=getDb();
-  db.transaction(()=>{
+  changeApiBindings(()=>{
     db.prepare('DELETE FROM settings WHERE key = ?').run(secretKeyName(providerId));
     deleteGrokCredential(providerId);
     deleteGeminiCredential(providerId);
@@ -1247,7 +1250,7 @@ export async function removeManagedProviderStorage(providerId: string): Promise<
       ...current,
       providers: current.providers.filter(item => item.id !== providerId),
     }));
-  })();
+  });
 }
 
 export function externalProviderCodexHome(provider: StoredProvider): string {
@@ -1568,18 +1571,20 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
       const previousModels=input.fields?.availableModels!==undefined&&priorProvider
         ? await readModelConfigsForProvider(providerId).catch(()=>[]) : [];
       report?.({ stage: 'validate', message: '校验 Provider 配置', progress: 10 });
-      updateAgentManagement('codex', current => {
-        const prior = current.providers.find(item => item.id === providerId);
-        if (!prior) throw Object.assign(Error('原生 Provider 只能在 Codex config.toml 中编辑'), { statusCode: 409 });
-        const fields=preserveDisabledModels(input.fields,previousModels,prior.fields.baseUrl);
-        updated = validateProvider({ ...input, fields, id: providerId }, prior);
-        if (updated.fields.baseUrl !== prior.fields.baseUrl) {
-          for (const model of Object.keys(storedModelImageOverrides(prior.fields.modelImageOverrides))) resetImageModels.add(model);
-          for (const model of Object.keys(storedModelCapabilities(prior.fields.modelContextOverrides))) resetContextModels.add(model);
-        }
-        return { ...current, providers: current.providers.map(item => item.id === providerId ? updated! : item) };
+      changeApiBindings(() => {
+        updateAgentManagement('codex', current => {
+          const prior = current.providers.find(item => item.id === providerId);
+          if (!prior) throw Object.assign(Error('原生 Provider 只能在 Codex config.toml 中编辑'), { statusCode: 409 });
+          const fields=preserveDisabledModels(input.fields,previousModels,prior.fields.baseUrl);
+          updated = validateProvider({ ...input, fields, id: providerId }, prior);
+          if (updated.fields.baseUrl !== prior.fields.baseUrl) {
+            for (const model of Object.keys(storedModelImageOverrides(prior.fields.modelImageOverrides))) resetImageModels.add(model);
+            for (const model of Object.keys(storedModelCapabilities(prior.fields.modelContextOverrides))) resetContextModels.add(model);
+          }
+          return { ...current, providers: current.providers.map(item => item.id === providerId ? updated! : item) };
+        });
+        saveProviderApiKey(providerId, input.apiKey);
       });
-      saveProviderApiKey(providerId, input.apiKey);
       if (updated && (updated.enabled || input.fields?.availableModels !== undefined || input.fields?.modelImageOverrides !== undefined
         || input.fields?.modelContextOverrides !== undefined || resetImageModels.size || resetContextModels.size)) {
         report?.({ stage: 'save', message: '写入 Provider 配置与模型目录', progress: 25 });

@@ -1553,7 +1553,8 @@
 .account-ranking.api-today:not(.personal-ranking) { height: auto; }
 .account-ranking.api-today:not(.personal-ranking) > header + div,
 .api-today .ranking-report { flex: 0 1 auto; }
-.api-ranking .ranking-report { gap: 10px; }
+.api-ranking .ranking-report { gap: 8px; }
+.api-ranking .api-history { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: var(--text-ui-12); color: var(--text-secondary); }
 .api-ranking .ranking-report .api-comparison { flex: none; min-height: 0; }
 .api-ranking .ranking-report .table-wrap:has(.api-projects) { min-height: 0; }
 .api-ranking .api-totals tr > :first-child { width: auto; white-space: nowrap; }
@@ -1583,6 +1584,7 @@
   .api-ranking .ranking-hours .table-wrap { flex: 1 1 100px; }
   .api-ranking .table-wrap { min-height: 0; border: 0; border-radius: 0; }
   .api-ranking .phone-ranking-table tr :is(th,td) { padding: 7px 4px; font-size: clamp(11px,3.3vw,13px); }
+  .api-ranking .api-totals tr :is(th,td) { padding-block: 5px; }
   .api-ranking .api-projects tr > :first-child { min-width: 90px; max-width: 28vw; }
   .api-ranking .api-projects .ranking-cost { font-size: var(--text-ui-11); }
   .compact-ranking .ci-metrics > * { min-height: 48px; justify-content: center; font-size: var(--text-ui-12); }

@@ -28,6 +28,7 @@ const issueLabels:Record<string,string>={
   oversize:'记录超限',symlink:'跳过符号链接',primary_fields:'缺少请求字段',changed_no_usage:'缺少用量明细',
 };
 export type Usage<T=Row>={
+ recovered_requests?:number;
  base_version?:string;replace_dates?:string[];full_rows?:number;
  dimension?:RankingDimension;quota_segments?:QuotaSegment[];observed?:number|null;rankings?:UsageRank[];cycle?:AccountCycle|null;view?:T extends UsageRank?'rankings':T extends AccountRankingRow?'cycle'|'day':'periods';report_generated_at?:string;
  api_pricing?:{currency:string;timezone?:string;today:ApiCost&{date:string;partial:boolean}};

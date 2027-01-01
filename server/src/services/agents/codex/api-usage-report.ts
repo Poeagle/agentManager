@@ -1,7 +1,11 @@
+import {receiptCostBreakdown,tokenColumns} from '../../../db/statistics-storage.js';
+import {apiUsageHistory,type UsageWindow} from '../api-usage-history.js';
+import {receiptLookup} from './usage-partitions.js';
+import {registerUsageLedger,ledgerMatch} from './usage-sources.js';
 import {unindexedGatewayReceipt} from '../gateway-receipts.js';
 import {getDb} from '../../../db/index.js';
 import {aggregateMetrics,recordActivity,type UsageActivity,type Metrics} from '../../../shared/account-metrics.js';
-import {providerUsageIncomplete,readProviderUsage} from '../../provider-usage.js';
+import {providerSources,providerUsageIncomplete,readProviderUsage} from '../../provider-usage.js';
 import {keyInventory} from '../api-keys.js';
 import type {AgentCostEstimate} from '../types.js';
 import {usageDirectoryPresenter} from './account-usage.js';
@@ -38,11 +42,16 @@ export async function repairApiReceipts(signal:AbortSignal){
     ORDER BY seq LIMIT ${priceRepairBatchSize}`);
   const save=db.prepare('UPDATE subscription_receipts SET estimate=? WHERE seq=? AND estimate IS NULL');
   const price=receiptPricer();
+  const starts=new Map<string,number>();
   let cursor=0,changed=0;
   while(!signal.aborted){
+    starts.clear();
     const rows=read.all(cursor) as (Receipt & {seq:number})[];
     const updates=rows.flatMap(row=>{
       cursor=row.seq;
+      const route=row.account.slice('provider:'.length);
+      if(!starts.has(route))starts.set(route,apiUsageHistory([route]).starts.get(route)??0);
+      if(row.at<starts.get(route)!)return [];
       const cost=price(row,JSON.parse(row.tokens));
       return cost?[{seq:row.seq,estimate:JSON.stringify(cost)}]:[];
     });
@@ -55,9 +64,44 @@ export async function repairApiReceipts(signal:AbortSignal){
   return changed;
 }
 
+function claudeEnvironment(route:string){
+  return 'claude-provider:'+(route.startsWith('_claude_')?route.slice(8):'_codex_'+route);
+}
+
+// A rotation may split an hour. Use the original receipt and its recorded
+// tariff, never a current model price or an entire hourly bucket.
+function* windowReceipts(window:UsageWindow,agent:'codex'|'claude',onGap:(at:number)=>void){
+  const {route,from,until}=window;
+  const db=registerUsageLedger(getDb());
+  const codex=agent==='codex';
+  const account=route==='native'?route:'provider:'+route;
+  const environment=codex?account:claudeEnvironment(route);
+  const sources=providerSources(db,{agent,environments:JSON.stringify([environment])});
+  if(!sources.length)return;
+  const rows=db.prepare(`SELECT r.at_ms at,r.amount,r.details,${tokenColumns.map(k=>'r.'+k)},
+      t.shape->>'$.dimensions.model' model,t.shape->>'$.cost.unit' unit,
+      ${codex?'l.cwd AS cwd, l.event_id IS NOT NULL':'NULL AS cwd, 1'} AS verified
+    FROM session_statistics_sources s CROSS JOIN statistics_receipts r USING(source)
+    JOIN statistics_templates t ON t.id=r.template
+    ${codex?`LEFT JOIN ${receiptLookup(db)} l ON ${ledgerMatch()} AND l.provider=@route`:''}
+    WHERE s.source=@source AND r.at_ms>=@from AND r.at_ms<@until AND r.inherited IS NOT 1
+      AND t.shape->>'$.cost.basis'='api'`);
+  for(const source of sources){
+    for(const row of rows.iterate({source:source.source,from,until,account,route}) as Iterable<{
+      at:number;model:string|null;cwd:string|null;verified:number;details:Buffer;unit:string;amount:number|null
+    } & Record<string,unknown>>){
+      if(!row.verified){onGap(row.at);continue;}
+      const tokens=Object.fromEntries(tokenColumns.map(k=>[k,row[k] as number|null]));
+      const cost= row.unit==='USD'||row.unit==='CNY' ? {unit:row.unit,amount:row.amount,
+        basis:'api' as const,complete:row.amount!=null,breakdown:receiptCostBreakdown(row.details)}:null;
+      yield {at:row.at,cwd:row.cwd??source.cwd??'',model:row.model,tokens,cost};
+    }
+  }
+}
+
 // Codex is already in the base report. A Claude bridge receipt supplements
 // the native projection only until its matching message has been indexed.
-export function appendApiUsage(ids:string[],day:UsageReport,hourly:UsageReport,limit:number){
+export function appendApiUsage(ids:string[],day:UsageReport,hourly:UsageReport,limit:number,recovered:Record<string,number>={}){
   const accounts=new Set(ids.filter(id=>id.startsWith('provider:')));
   if(ids.includes('native')&&cachedEngineBalance('native').auth_mode==='api')accounts.add('provider:native');
   if(!accounts.size)return;
@@ -66,10 +110,9 @@ export function appendApiUsage(ids:string[],day:UsageReport,hourly:UsageReport,l
     if(!group.some(key=>accounts.has('provider:'+key.route)))continue;
     for(const key of group)accounts.add('provider:'+key.route);
   }
-  const environments=[...accounts].map(id=>{
-    const route=id.slice('provider:'.length);
-    return 'claude-provider:'+(route.startsWith('_claude_')?route.slice(8):'_codex_'+route);
-  });
+  const routes=[...accounts].map(id=>id.slice('provider:'.length));
+  const {starts,closed}=apiUsageHistory(routes);
+  const environments=routes.filter(route=>!starts.has(route)).map(claudeEnvironment);
   const hourAt=localHour(day.timezone);
   const groups=new Map<string,UsageActivity & {date:string;hour:string;cwd:string;models:Map<string|null,Metrics>}>();
   const currency=('api_pricing' in hourly&&hourly.api_pricing?.currency)||codexApiPricing([...accounts][0])?.unit||'USD';
@@ -100,14 +143,32 @@ export function appendApiUsage(ids:string[],day:UsageReport,hourly:UsageReport,l
       group.models.set(model,previous?aggregateMetrics([previous,metrics]):metrics);
     }
   }
+  function countRecovered(at:number,requests:number){
+    const date=hourAt(at).slice(0,10);
+    recovered[date]=(recovered[date]??0)+requests;
+  }
+  const current=routes.map(route=>({route,from:starts.get(route)??0,until:Number.MAX_SAFE_INTEGER}));
   if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='subscription_receipts'").get()){
     const price=receiptPricer();
     const rows=db.prepare(`SELECT account,at,cwd,model,tokens,requests,estimate FROM subscription_receipts j
-      WHERE account IN (SELECT value FROM json_each(?)) AND identity='api'
-      AND ${unindexedGatewayReceipt} ORDER BY at DESC`);
-    for(const row of rows.iterate(JSON.stringify([...accounts])) as Iterable<Receipt>){
-      const tokens=JSON.parse(row.tokens);
-      add(hourAt(row.at),row.cwd,row.model,tokens,row.requests,price(row,tokens),undefined,row.at);
+      WHERE account=? AND identity='api' AND at>=? AND at<? AND ${unindexedGatewayReceipt} ORDER BY at DESC`);
+    for(const {route,from,until} of [...current,...closed]){
+      for(const row of rows.iterate('provider:'+route,from,until) as Iterable<Receipt>){
+        const tokens=JSON.parse(row.tokens);
+        const historical=until!==Number.MAX_SAFE_INTEGER;
+        if(historical)countRecovered(row.at,row.requests);
+        const cost=historical&&!row.estimate?null:price(row,tokens);
+        add(hourAt(row.at),row.cwd,row.model,tokens,row.requests,cost,undefined,row.at);
+      }
+    }
+  }
+  for(const window of [...closed,...current.filter(item=>item.from>0)]){
+    const agents=window.until===Number.MAX_SAFE_INTEGER?['claude'] as const:['codex','claude'] as const;
+    for(const agent of agents){
+      for(const row of windowReceipts(window,agent,at=>partialHours.add(hourAt(at)))){
+        if(window.until!==Number.MAX_SAFE_INTEGER)countRecovered(row.at,1);
+        add(hourAt(row.at),row.cwd,row.model,row.tokens,1,row.cost,undefined,row.at);
+      }
     }
   }
   if(db.prepare("SELECT 1 FROM session_statistics_sources WHERE agent='claude' AND environment IN (SELECT value FROM json_each(?)) LIMIT 1")

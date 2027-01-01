@@ -1,3 +1,4 @@
+import {changeApiBindings} from '../api-usage-history.js';
 import { modelEffortChoices, modelAccount, type ModelSource } from '../model-source.js';
 import { refreshStoredProviderBilling } from '../provider-billing.js';
 import { providerModelMetadata, providerRateFields, saveModelRates } from '../provider-pricing.js';
@@ -173,7 +174,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
     )
       fail('Provider ID 无效');
     if (input.kind !== undefined && input.kind !== 'api') fail('只支持 API Key');
-    updateAgentManagement(agent, (current) => {
+    changeApiBindings(() => updateAgentManagement(agent, (current) => {
       const prior = current.providers.find((p) => p.id === id);
       if (create && prior) fail('Provider ID 已存在', 409);
       if (!create && !prior) fail('Provider 不存在', 404);
@@ -229,7 +230,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
       if (prior) Object.assign(prior, next);
       else current.providers.push(next);
       return current;
-    });
+    }));
     environmentAccessChanged();
   }
   function management(base: AgentManagementState): Partial<AgentManagementPort> {
@@ -271,7 +272,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
         return inspect();
       },
       deleteProvider: async (id) => {
-        updateAgentManagement(agent, (current) => {
+        changeApiBindings(() => updateAgentManagement(agent, (current) => {
           const p = current.providers.find((item) => item.id === id);
           if (!p) fail('Provider 不存在', 404);
           if (p.fields.sharedKeyId) fail('请在上游中管理共享 Key',409);
@@ -286,7 +287,7 @@ export function managedProviders(agent: string, owner: ModelSource, limits?: Dri
           assertKeyUnused(apiAlias(agent,id));
           getDb().prepare('DELETE FROM settings WHERE key=?').run(secretName(id));
           return { ...current, providers: current.providers.filter((item) => item.id !== id) };
-        });
+        }));
         environmentAccessChanged();
         return inspect();
       },

@@ -1,3 +1,4 @@
+import {changeApiBindings} from './api-usage-history.js';
 import { wireProtocols } from './model-routing.js';
 import { legacyBinding } from './legacy-provider-bindings.js';
 import { apiKeyProbe, reconcileProbes } from './provider-probe.js';
@@ -321,7 +322,7 @@ export async function changeUpstreams(body: unknown, user: string) {
     initialize: string[] = [];
   const release: string[] = [];
   let savedUrl: string | undefined;
-  getDb().transaction(() => {
+  changeApiBindings(() => {
     const inventory = keyInventory('editable');
     if (data.action === 'save_upstream' || data.action === 'delete_upstream') {
       updateAgentManagement('api-upstreams', (current) => {
@@ -496,7 +497,7 @@ export async function changeUpstreams(body: unknown, user: string) {
         return current;
       });
     }
-  })();
+  });
   if (savedUrl && data.action === 'save_key' && data.apiKey)
     reconcileProbes(savedUrl, credential(data.apiKey));
   environmentAccessChanged();

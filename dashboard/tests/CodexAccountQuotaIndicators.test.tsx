@@ -1056,6 +1056,9 @@ it.each(['codex','claude','pi','deepseek','opencode','freehand'])('shows the sam
   expect(totals.getByText('0.04×')).toBeVisible();
   expect(totals.getByRole('row',{name:/平台预估/})).toHaveTextContent('0.0348*');
   expect(totals.getByRole('row',{name:/上游实扣/})).toHaveTextContent('8.5234 USD');
+  const gap=totals.getByRole('row',{name:/上游差额/});
+  expect(gap).toHaveTextContent('+1,643');
+  expect(within(gap).getAllByText('—')).toHaveLength(3);
   expect(totals.getByRole('columnheader',{name:'CNY'})).toBeVisible();
   const projects=within(dialog.getByRole('table',{name:'当前账号今日项目排名'}));
   expect(projects.queryByRole('button')).toBeNull();
@@ -1099,7 +1102,7 @@ it.each([true,false])('separates retained history, empty today and wallet errors
     vi.mocked(fetchJSON).mockImplementation(async url=>{
       if(url.endsWith('/balance')){
         if(state==='failed')throw Error('offline');
-        return {status:'available',amount:7,currency:'USD',todayActualCost:1,todayRequests:12,checkedAt:new Date().toISOString()};
+        return {status:'available',amount:7,currency:'USD',todayActualCost:0.75,todayRequests:10,todayTokens:250,checkedAt:new Date().toISOString()};
       }
       const date=new URL(url,'https://fixture.invalid').searchParams.get('from');
       return {usage:{initialized:true,partial:history,progress:{history_state:history?'retained':'ready',collection_error:null},
@@ -1111,8 +1114,14 @@ it.each([true,false])('separates retained history, empty today and wallet errors
     fireEvent.click(await screen.findByRole('button',{name:state==='failed'?/暂不可用.*查看今日项目排名/:/余额 .*7.*查看今日项目排名/}));
     const dialog=within(await screen.findByRole('dialog'));
     expect(await dialog.findByText(history||state==='empty'?'今天暂无可归属的项目记录':'日常项目')).toBeVisible();
-    expect(!!dialog.queryByText('账号历史核验不完整，已保留旧账')).toBe(history);
+    expect(!!dialog.queryByText('历史核验不全，已保留旧账')).toBe(history);
     expect(!!dialog.queryByText('上游余额读取失败')).toBe(state==='failed');
+    const gap=dialog.queryByRole('row',{name:/上游差额/});
+    if(state==='normal'){
+      expect(gap).toHaveTextContent('−2');
+      expect(gap).toHaveTextContent('+50');
+      expect(gap).toHaveTextContent('−0.2500');
+    }else expect(gap).toBeNull();
     expect(!!dialog.queryByText('上游实扣')).toBe(state!=='failed');
     expect(dialog.queryByText('待确认')).toBeNull();
     view.unmount();

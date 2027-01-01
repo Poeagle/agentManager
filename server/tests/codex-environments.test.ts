@@ -666,6 +666,113 @@ describe('Codex account environments and platform ACLs',()=>{
     expect((await app.inject({url,headers:{cookie:cookies.other}})).statusCode).toBe(403);
   }finally{await usageReports.stopUsageReports();}
  },30000);
+ it('excludes copied Codex receipts and pre-rotation events from both views of an API key',async()=>{
+  const {changeUpstreams}=await import('../src/services/agents/api-upstreams.js');
+  const {initAccountStatus}=await import('../src/services/agents/codex/account-status.js');
+  const {usageDay,usageTimezone}=await import('../src/services/agents/codex/usage-time.js');
+  const {localHour}=await import('../src/services/agents/codex/quota-ledger.js');
+  (await import('../src/services/agents/model-pricing.js')).initModelPricing();
+  (await import('../src/services/agents/codex/account-usage.js')).initAccountUsage();
+  initAccountStatus();
+  const input={action:'save_key',baseUrl:'https://copied.invalid/v1',name:'sample',apiKey:'fixture-copy',
+    fields:{protocol:'responses',models:['m']}};
+  const {keyId,upstreams}=await changeUpstreams(input,admin.id);
+  const account='provider:'+keyId,db=getDb(),now=Date.now()-60000;
+  const day=usageDay(now),zone=usageTimezone(),cwd='/tmp/fixture-project';
+  db.prepare('INSERT INTO codex_usage_status VALUES(?,?,NULL,0)').run(account,new Date().toISOString());
+  db.prepare('INSERT INTO codex_usage_dedup_status(account,ready) VALUES(?,1)').run(account);
+  db.prepare('INSERT INTO codex_usage_snapshots VALUES(?,1)').run(account);
+  db.prepare('INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES(?,?,?)').run(account,day,zone);
+  const add=(id:string,provider:string,at:number,total:number)=>{
+    const tokens=JSON.stringify({input_tokens:total-10,output_tokens:10,cached_input_tokens:0,total_tokens:total,
+      reasoning_output_tokens:0,requests:1,_timezone:zone});
+    db.prepare(`INSERT INTO codex_usage_dedup_events(account,event_key,day,hour,at,cwd,model,provider,tokens)
+      VALUES(?,?,?,?,?,?,'m',?,?)`).run(account,id,usageDay(at),localHour(zone)(at),new Date(at).toISOString(),cwd,provider,tokens);
+    db.prepare(`INSERT INTO codex_usage_events VALUES(?,?,?,?,'m',NULL,?)`).run(account,id,usageDay(at),cwd,tokens);
+  };
+  const check=async(total:number)=>{
+    await usageReports.refreshUsageReports();
+    for(const unit of ['day','hour']){
+      const result=await app.inject({headers:{cookie:cookies.admin},url:`/api/codex/environments/${account}/insights?granularity=${unit}`});
+      expect(result.statusCode).toBe(200);
+      expect(result.json().usage.rows).toMatchObject([{usd_coverage:{total:1},tokens:{total_tokens:total}}]);
+    }
+  };
+  try{
+    add('copy','native',now,300);
+    add('local',keyId,now,120);
+    await check(120);
+    await changeUpstreams({...input,baseUrl:undefined,upstreamId:upstreams[0].id,id:keyId,apiKey:'fixture-rotated'},admin.id);
+    add('next',keyId,Date.now(),250);
+    await check(250);
+  }finally{await usageReports.stopUsageReports();}
+ },30000);
+ it('restores retired API receipts after re-adding a key and isolates later rotations',async()=>{
+  const {changeUpstreams}=await import('../src/services/agents/api-upstreams.js');
+  const {initAccountStatus}=await import('../src/services/agents/codex/account-status.js');
+  const {recordApiReceipt}=await import('../src/services/agents/gateway-receipts.js');
+  const {usageRequestKey}=await import('../src/services/agents/codex/usage-storage.js');
+  const {usageDay}=await import('../src/services/agents/codex/usage-time.js');
+  (await import('../src/services/agents/model-pricing.js')).initModelPricing();
+  initAccountStatus();
+  const db=getDb(),now=Date.now()-60000,at=new Date(now).toISOString(),day=usageDay(now);
+  const save={action:'save_key',baseUrl:'https://retired.invalid/v1',name:'first',apiKey:'fixture-one',
+    fields:{protocol:'responses',models:['m']}};
+  const {keyId:old,upstreams}=await changeUpstreams(save,admin.id);
+  const account='provider:'+old,cwd='/tmp/fixture-project';
+  const tokens={input_tokens:100,cached_input_tokens:10,output_tokens:20,total_tokens:120,reasoning_output_tokens:5};
+  const cost={unit:'USD',amount:0.02,complete:true,basis:'api'};
+  for(const agent of ['claude','codex']){
+    const environment=agent==='claude'?'claude-provider:_codex_'+old:account;
+    db.prepare("INSERT INTO session_statistics_sources VALUES(?,?, 'thread',?,100,'file',0,0,'','','',0,1,1,'null','{}','{}')").run(agent,agent,environment);
+    db.prepare("INSERT INTO session_tab_usage_sources(tab_id,source,project_id,owner_id) VALUES('tab',?,'p',?)").run(agent,owner.id);
+    for(const id of ['original','copy','subscription'])db.prepare("INSERT INTO session_statistics_requests VALUES(?,?,'generation',0,NULL,0,?)")
+      .run(agent,id,JSON.stringify({id,at,tokens,inherited:id==='copy',dimensions:{model:'m'},
+        cost:id==='subscription'?{...cost,basis:'public_usd_reference'}:cost}));
+  }
+  db.prepare(`INSERT INTO codex_usage_dedup_events(account,event_key,day,at,cwd,model,provider,tokens)
+    VALUES(?,?,?,?,?,'m',?,?)`).run(account,usageRequestKey('original'),day,at,cwd,old,JSON.stringify({...tokens,_session:'thread'}));
+  recordApiReceipt(account,now,cwd,owner.id,'m',tokens,'original',cost,'claude');
+  recordApiReceipt(account,now,cwd,owner.id,'m',tokens,'auxiliary',cost,'claude');
+  recordApiReceipt(account,now,cwd,owner.id,'m',tokens,'gateway',cost);
+  await changeUpstreams({action:'delete_key',id:old},admin.id);
+  recordApiReceipt(account,Date.now()+1000,cwd,owner.id,'m',tokens,'after',cost);
+  const edit={...save,baseUrl:undefined,upstreamId:upstreams[0].id};
+  const {keyId:id}=await changeUpstreams({...edit,name:'renamed'},admin.id);
+  const {keyId:other}=await changeUpstreams({...edit,apiKey:'fixture-other'},admin.id);
+  const request=(route:string,cookie=cookies.admin,unit='day')=>app.inject({headers:{cookie},
+    url:`/api/codex/environments/provider:${route}/insights?from=${day}&to=${day}&granularity=${unit}`});
+  try{
+    for(let pass=0;pass<2;pass++){
+      await usageReports.refreshUsageReports();
+      for(const unit of ['day','hour']){
+        const response=await request(id,cookies.admin,unit);
+        expect(response.statusCode).toBe(200);
+        expect(response.json().usage.recovered_requests).toBe(4);
+        expect(response.json().usage.rows).toMatchObject([{project_name:'Project',usd_coverage:{total:4},
+          tokens:{total_tokens:480},api_cost:{amount:expect.closeTo(0.08,8)}}]);
+      }
+      expect((await request(other)).json().usage.rows).toEqual([]);
+      expect((await request(id,cookies.owner)).statusCode).toBe(403);
+      await usageReports.stopUsageReports();
+    }
+    const {appendApiUsage}=await import('../src/services/agents/codex/api-usage-report.js');
+    const {unavailableUsage}=await import('../src/services/agents/codex/account-usage.js');
+    db.prepare(`INSERT INTO session_statistics_requests VALUES('codex','missing', 'generation',0,NULL,0,?)`)
+      .run(JSON.stringify({id:'missing',at,tokens,dimensions:{model:'m'},cost}));
+    const daily:usageReports.UsageReport=unavailableUsage(),hourly:usageReports.UsageReport=unavailableUsage();
+    const gaps=appendApiUsage(['provider:'+id],daily,hourly,100);
+    expect(gaps).toEqual([hourly.rows[0].hour]);
+    expect(daily.rows[0].usd_coverage.total).toBe(4);
+    recordApiReceipt('provider:'+id,now,cwd,owner.id,'m',tokens,'before-rotation',cost);
+    await changeUpstreams({...edit,id,name:'renamed',apiKey:'fixture-rotated'},admin.id);
+    await usageReports.refreshUsageReports();
+    expect((await request(id)).json().usage.rows).toEqual([]);
+    const replacement=await changeUpstreams({...edit,name:'returned'},admin.id);
+    await usageReports.refreshUsageReports();
+    expect((await request(replacement.keyId)).json().usage.rows).toMatchObject([{usd_coverage:{total:5}}]);
+  }finally{await usageReports.stopUsageReports();}
+ },30000);
  it('combines API key usage across engines without re-counting imported turns or crossing credentials',async()=>{
   const {initAccountStatus}=await import('../src/services/agents/codex/account-status.js');
   const {importSubscriptionUsage}=await import('../src/services/agents/codex/subscription-usage.js');

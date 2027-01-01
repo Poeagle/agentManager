@@ -48,6 +48,33 @@ const write = (payload: object, actor = admin) =>
   });
 const upstream = { action: 'save_upstream', name: 'Gateway', baseUrl: 'https://example.invalid/v1/' };
 const choices = (agent: string) => getAgent(agent).environment!.choices!(user);
+it('recovers only a confirmed retired interval and rolls back failed binding changes',async()=>{
+  const {recoverApiUsage,apiUsageHistory,changeApiBindings}=await import('../src/services/agents/api-usage-history.js');
+  const {changeUpstreams}=await import('../src/services/agents/api-upstreams.js');
+  const input={action:'save_key',name:'sample',apiKey:'fixture-usage',fields:{protocol:'responses',models:['m']}};
+  const {keyId:first}=await changeUpstreams({...input,baseUrl:upstream.baseUrl},admin);
+  const {keyId:other}=await changeUpstreams({...input,baseUrl:'https://unrelated.invalid/v1'},admin);
+  const window={route:'native',from:100,until:200};
+  const original={url:'https://example.invalid/v1',secret:input.apiKey};
+  expect(()=>recoverApiUsage(first,window,{...original,secret:'different'})).toThrow();
+  expect(()=>recoverApiUsage(other,window,original)).toThrow();
+  expect(()=>recoverApiUsage(first,{...window,route:other},original)).toThrow();
+  expect(()=>recoverApiUsage(first,{...window,until:50},original)).toThrow();
+  recoverApiUsage(first,window,original);
+  recoverApiUsage(first,window,original);
+  expect(()=>recoverApiUsage(first,{...window,until:300},original)).toThrow();
+  expect(()=>changeApiBindings(()=>{
+    writeAgentManagement(library,{providers:[],defaults:{}});
+    throw Error('rollback');
+  })).toThrow('rollback');
+  expect(apiUsageHistory([first]).closed).toEqual([window]);
+  expect(apiUsageHistory([other]).closed).toEqual([]);
+  expect(apiUsageHistory([first]).starts.size).toBe(0);
+  const saved=getDb().prepare("SELECT value FROM settings WHERE key GLOB 'api_usage_closed:*'").pluck().all();
+  expect(saved).toHaveLength(1);
+  expect(JSON.stringify(saved)).not.toContain(input.apiKey);
+});
+
 it('stores one URL and multiple group keys, with a common grant and no engine setup', async () => {
   expect((await write(upstream, user)).statusCode).toBe(403);
   const result = await write(upstream);

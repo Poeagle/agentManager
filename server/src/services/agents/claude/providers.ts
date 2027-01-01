@@ -1,3 +1,4 @@
+import {changeApiBindings} from '../api-usage-history.js';
 import { directEndpoint, messagesUrl, protocolSelector } from '../model-routing.js';
 import { authorizedApiProvider } from '../shared-api.js';
 import { routeSecret } from '../api-keys.js';
@@ -788,21 +789,23 @@ export function updateClaudeProvider(
     !Array.isArray(fields.models)
   )
     throw Object.assign(Error('Provider 配置不完整'), { statusCode: 400 });
-  updateAgentManagement('claude', (value) => ({
-    ...value,
-    providers: value.providers.map((provider) =>
-      provider.id === providerId
-        ? {
-            ...provider,
-            name: input.name?.trim() || provider.name,
-            kind: input.kind?.trim() || provider.kind,
-            enabled: input.enabled ?? provider.enabled,
-            fields: {...fields,...input.apiKey?.trim()?{envKey:'ANTHROPIC_AUTH_TOKEN'}:{}},
-          }
-        : provider,
-    ),
-  }));
-  saveProviderApiKey(providerId, input.apiKey);
+  changeApiBindings(() => {
+    updateAgentManagement('claude', (value) => ({
+      ...value,
+      providers: value.providers.map((provider) =>
+        provider.id === providerId
+          ? {
+              ...provider,
+              name: input.name?.trim() || provider.name,
+              kind: input.kind?.trim() || provider.kind,
+              enabled: input.enabled ?? provider.enabled,
+              fields: {...fields,...input.apiKey?.trim()?{envKey:'ANTHROPIC_AUTH_TOKEN'}:{}},
+            }
+          : provider,
+      ),
+    }));
+    saveProviderApiKey(providerId, input.apiKey);
+  });
 }
 
 export function deleteClaudeProvider(providerId: string): void {
@@ -817,11 +820,13 @@ export function deleteClaudeProvider(providerId: string): void {
     throw Object.assign(Error('仍有运行中的 Claude 会话绑定此 Provider'), {
       statusCode: 409,
     });
-  updateAgentManagement('claude', (value) => ({
-    ...value,
-    providers: value.providers.filter((provider) => provider.id !== providerId),
-  }));
-  deleteProviderSecret(providerId);
+  changeApiBindings(() => {
+    updateAgentManagement('claude', (value) => ({
+      ...value,
+      providers: value.providers.filter((provider) => provider.id !== providerId),
+    }));
+    deleteProviderSecret(providerId);
+  });
 }
 
 export function toggleClaudeProvider(

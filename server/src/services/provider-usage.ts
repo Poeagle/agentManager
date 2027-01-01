@@ -112,16 +112,8 @@ export function providerUsageIncomplete(initialized:boolean,sources:ReturnType<t
   return !initialized||sources.issues>0||sources.undated>0;
 }
 
-const cache=new WeakMap<Database.Database,Map<string,{json:string;bytes:number}>>();
-export function readProviderUsage(db:Database.Database,agent:string,environments:string[],granularity:'day'|'hour',query:ProviderQuery={},owner=''){
-  const timezone=Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const now=new Date(),date=new Intl.DateTimeFormat('sv-SE',{timeZone:timezone}).format(now);
-  const reader=hourReader(db,timezone);
-  const dimension=query.dimension??granularity;
-  const from=boundary(query.from??'',dimension),to=boundary(query.to??'',dimension,true);
-  const scope={agent,environments:JSON.stringify(environments)};
-  const snapshot=db.transaction(()=>{
-    const rows=db.prepare(`WITH bindings AS MATERIALIZED (
+export function providerSources(db:Database.Database,scope:{agent:string;environments:string}){
+  return db.prepare(`WITH bindings AS MATERIALIZED (
         SELECT n.source,n.agent,n.environment,n.native_id,n.revision,n.caught_up,MAX(n.length-n.offset,0) lag,
           json_extract(summary,'$.reasons') reasons,json_extract(summary,'$.status') status,json_extract(summary,'$.observed_at') observed,
           ${firstBinding('owner_id')} binding_owner,${firstBinding('fact')} binding
@@ -132,6 +124,18 @@ export function readProviderUsage(db:Database.Database,agent:string,environments
         FROM (SELECT *,json_extract(binding,'$.platform_session_id') binding_tab FROM bindings) b
         LEFT JOIN statistics_attribution a ON a.source=b.source AND a.environment=b.environment
       ) SELECT s.*,p.name,p.path cwd FROM assigned s LEFT JOIN projects p ON p.id=s.project ORDER BY source`).all(scope) as Source[];
+}
+
+const cache=new WeakMap<Database.Database,Map<string,{json:string;bytes:number}>>();
+export function readProviderUsage(db:Database.Database,agent:string,environments:string[],granularity:'day'|'hour',query:ProviderQuery={},owner=''){
+  const timezone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const now=new Date(),date=new Intl.DateTimeFormat('sv-SE',{timeZone:timezone}).format(now);
+  const reader=hourReader(db,timezone);
+  const dimension=query.dimension??granularity;
+  const from=boundary(query.from??'',dimension),to=boundary(query.to??'',dimension,true);
+  const scope={agent,environments:JSON.stringify(environments)};
+  const snapshot=db.transaction(()=>{
+    const rows=providerSources(db,scope);
     const inventory=db.prepare('SELECT success_at,result FROM statistics_inventory WHERE agent=?').get(agent) as {success_at:string|null;result:string}|undefined;
     const bounds={...scope,timezone,low:utcHour(from),high:utcHour(to,true),today:utcHour(date),tomorrow:utcHour(date,true)};
     // UTC buckets intersecting either local interval are split by local hour when built.

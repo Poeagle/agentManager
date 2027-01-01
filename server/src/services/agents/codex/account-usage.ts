@@ -1,3 +1,4 @@
+import {apiUsageHistory} from '../api-usage-history.js';
 import {engine as usageEngine} from '../usage-native.js';
 import {reopenDates,writableRecords} from './usage-partitions.js';
 import {accountIndex,accountIndexState} from '../../../db/account-index.js';
@@ -966,9 +967,9 @@ function addApiCost(target:ApiCost,source:ApiCost){
 /** Combine per-request snapshots using their content fingerprints. Conflicting
  * copies are excluded and marked partial rather than counted twice. */
 export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sameKey=false,range:UsageDateRange={},rowLimit=usageResponseRowLimit,
- prepared?: { input: UsageInput; day: ReturnType<typeof cachedAccountUsage> }){
+ prepared?: { input: UsageInput; day: ReturnType<typeof cachedAccountUsage>; filtered:boolean }){
  // One credential can have several Codex histories after a Key migration.
- // Only a wallet spanning different keys needs the upstream provider filter.
+ // A receipt copied into another provider home keeps its original route.
  const single=sameKey && ids.length===1;
  const wallet=!sameKey;
  type GroupEvent={source?:string;day:string;hour:string|null;at?:string|null;cwd:string;model:string|null;tier:string|null;provider:string|null;tokens:string};
@@ -977,6 +978,8 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sam
   const authMode=id==='native'?cachedEngineBalance(id).auth_mode:null;
   return [id==='native'?'native':id.slice('provider:'.length),codexApiPricing(id,authMode)] as const;
  }));
+ const {starts}=apiUsageHistory([...apiProviders].filter(([,pricing])=>pricing).map(([route])=>route));
+ if(prepared&&starts.size)prepared.filtered=true;
  const providerCurrency=[...apiProviders.values()].find(pricing=>pricing?.unit==='USD')?.unit??[...apiProviders.values()].find(pricing=>pricing?.unit==='CNY')?.unit??null;
  const currency=official?'CNY':providerCurrency;
  const timezone=usageTimezone(),billingTimezone=official?'Asia/Shanghai':timezone;
@@ -1018,7 +1021,18 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sam
   const fileRows=input&&snapshot.checked_at&&!currency?csvHourlyEvents(id,snapshot.checked_at,timezone,input.csv):null;
   if(fileRows!==null&&input?.published)storage=csvStorage(id);
   const rows=fileRows??db.prepare('SELECT event_key,day,hour,at,cwd,model,tier,provider,tokens FROM codex_usage_dedup_events WHERE account=?').iterate(id) as Iterable<GroupEvent&{event_key:string}>;
+  const route=environment.provider??id;
   for(const {event_key,...raw} of rows){
+   if(sameKey&&environment.kind==='provider'&&apiProviders.get(route)&&raw.provider&&!apiProviders.has(raw.provider)){
+    if(prepared)prepared.filtered=true;
+    continue;
+   }
+   const start=starts.get(raw.provider&&apiProviders.has(raw.provider)?raw.provider:route);
+   if(start!=null){
+    const at=Date.parse('at' in raw?raw.at??'':'');
+    if(!Number.isFinite(at)){partial=true;continue;}
+    if(at<start)continue;
+   }
    if(wallet&&!raw.provider){partial=true;continue;}if(wallet&&raw.provider!==providerId)continue;
    const parsed=JSON.parse(raw.tokens),legacyKey=typeof parsed._legacy_key==='string'?parsed._legacy_key:null;
    const requestKey=typeof parsed._request_key==='string'?parsed._request_key:null;
@@ -1071,7 +1085,7 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sam
   for(const field of tokenFields){row.tokens[field]=row.tokens[field]===null||tokens[field]===null?null:row.tokens[field]!+tokens[field];model.tokens[field]=model.tokens[field]===null||tokens[field]===null?null:model.tokens[field]!+tokens[field];}
  }
  if(grouped.size>rowLimit)partial=true;
- if(singleAccountUsage&&granularity==='hour'){
+ if(singleAccountUsage&&granularity==='hour'&&!starts.size&&!prepared?.filtered){
   const hourly=hourlyEstimates.get(singleAccountUsage);
   if(hourly?.buckets.size||hourly?.models.size)for(const row of grouped.values())for(const model of row.models.values()){
     const estimate=hourly.buckets.get(JSON.stringify([row.date,row.hour,row.cwd,model.model]));
@@ -1143,7 +1157,13 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
  }
  const deferred={...input,deferQuota:true};
  const day=cachedAccountUsage(id,deferred,{},rowLimit);
- const hour=cachedGroupUsage([id],'hour',true,{},rowLimit,{input:deferred,day});
+ const prepared={input:deferred,day,filtered:false};
+ const hour=cachedGroupUsage([id],'hour',true,{},rowLimit,prepared);
+ if(prepared.filtered){
+   // Daily CSV aggregates lose both provider identity and exact rotation time.
+   const filtered=cachedGroupUsage([id],'day',true,{},rowLimit,prepared);
+   return {day:{...day,...filtered,api_pricing:filtered.api_pricing},hour,revisions:undefined,source_tokens:undefined};
+ }
  if(day.initialized&&hour.initialized)shared?.append(day,hour,incremental?changed:undefined,usageDirectoryPresenter(),rowLimit);
  const recalculated=day.rows.length;
  type ReportRow=import('./usage-reports.js').UsageReport['rows'][number];

@@ -1200,7 +1200,7 @@ test('shared API project ranking shows calls and separates retained history in P
       estimated_usd:0.19,api_cost:{amount,coverage:{total:calls,covered:hour?calls:calls-4}},
     });
     return route.fulfill({json:{usage:{initialized:true,partial:true,progress:{history_state:'retained'},
-      timezone:'Asia/Shanghai',checked_at:date+'T11:20:00+08:00',api_pricing:{currency:'USD'},
+      timezone:'Asia/Shanghai',recovered_requests:7,checked_at:date+'T11:20:00+08:00',api_pricing:{currency:'USD'},
       rows:query.get('granularity')==='hour'
         ?[row(2,22838,0.004777616,date+'T09:00:00+08:00'),row(10,226775,0.030043456,date+'T10:00:00+08:00')]
         :[row(12,249613,0.034821072)],
@@ -1225,6 +1225,9 @@ test('shared API project ranking shows calls and separates retained history in P
       await expect(project).toContainText('0.0348*');
       await expect(project).toContainText('249.61K');
       await expect(actual.getByRole('cell',{name:'1,655'})).toBeVisible();
+      await expect(dialog.getByText('平台含旧绑定 7 次')).toBeInViewport({ratio:1});
+      await expect(dialog.getByText('历史核验不全，已保留旧账')).toBeInViewport({ratio:1,timeout:2000});
+      await expect(totals.getByRole('row',{name:/上游差额/})).toContainText('+1,643');
       await expect(dialog.getByText(/4 次未计价/)).toBeVisible();
       const infoButton=dialog.getByRole('button',{name:'统计说明'});
       await expect(dialog.getByText(/历史回执/)).toHaveCount(0);

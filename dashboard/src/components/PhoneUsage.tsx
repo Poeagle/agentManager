@@ -74,7 +74,7 @@ export function PhoneDailyUsage({userId}:{userId:string}) {
 }
 
 type Row = {name:string;metrics?:Metrics;requests?:number;project?:DailyUsageGroup;children?:Row[]; details?:AccountRankingRow; tokens?:number|null; amount?:number|null; unit?:string; quota?:number|null; partial?:boolean};
-type Report = {rows:Row[];pricing?:ApiPricing;retained?:boolean;hours?:{rows:UsageRow[];timezone:string;date:string;path:string;snapshot?:string;checked:string|null};personal?:Usage;segments?:QuotaSegment[];segment?:QuotaSegment;observed?:number|null;cycle?:AccountCycle|null;today?:string; partial?:boolean};
+type Report = {rows:Row[];pricing?:ApiPricing;recovered?:number;retained?:boolean;hours?:{rows:UsageRow[];timezone:string;date:string;path:string;snapshot?:string;checked:string|null};personal?:Usage;segments?:QuotaSegment[];segment?:QuotaSegment;observed?:number|null;cycle?:AccountCycle|null;today?:string; partial?:boolean};
 type Toggle = {onClose:()=>void};
 
 function personalRow(row:DailyUsageGroup):Row {
@@ -195,7 +195,7 @@ async function loadAccount(account:AccountReport,day:string,hourly:boolean,signa
   const timezone=usage.timezone||displayTimeZone;
   const hours=hourly?{path:account.path,date:day,checked:usage.checked_at,timezone,rows:usage.rows.filter(row=>row.date===day)}:undefined;
   return {pricing,hours,today:todayRange(day,usage.checked_at,timezone),partial:usage.partial,
-    retained:usage.progress?.history_state==='retained',
+    recovered:usage.recovered_requests,retained:usage.progress?.history_state==='retained',
     rows:hourly?[]:apiProjects(usage.groups??groupUsage(usage.rows,'project'),pricing)};
 }
 
@@ -535,6 +535,13 @@ function ApiCells({requests,hit,tokens,amount,partial,unit}:{
   </>;
 }
 
+function difference(actual:number|null|undefined,local:number|null,format:(n:number)=>string){
+  if(actual==null||local==null)return <td>—</td>;
+  const delta=actual-local;
+  const sign=delta<0?'−':delta>0?'+':'';
+  return <td title={preciseCost.format(delta)}>{sign}{format(Math.abs(delta))}</td>;
+}
+
 function ApiTotals({rows,pricing,wallet}:{rows:Row[];pricing:ApiPricing;wallet:AccountReport['wallet']}){
   const priced=rows.filter(row=>row.amount!=null);
   const amount=priced.length?priced.reduce((sum,row)=>sum+row.amount!,0):null;
@@ -547,9 +554,12 @@ function ApiTotals({rows,pricing,wallet}:{rows:Row[];pricing:ApiPricing;wallet:A
   const showOrigin=!!wallet?.origin || wallet?.upstreamRate!=null;
   const origin=wallet?.origin||'—';
   const rate=wallet?.upstreamRate==null?'—':wallet.upstreamRate+'×';
+  const compare=!!rows.length&&!!upstream;
+  const comparableAmount=pricing.useApiCost&&pricing.currency===upstream?.currency&&
+    rows.every(row=>!row.partial&&row.amount!=null);
   const shared=showOrigin&&!narrow&&<>
-    <td rowSpan={rows.length&&upstream?2:1}>{origin}</td>
-    <td rowSpan={rows.length&&upstream?2:1}>{rate}</td>
+    <td rowSpan={compare?3:1}>{origin}</td>
+    <td rowSpan={compare?3:1}>{rate}</td>
   </>;
   return <TableFrame label="今日用量对比" className="api-comparison" tableClassName="phone-ranking-table api-totals" fitWidth pagination={false}
     header={<><th>来源</th>{showOrigin&&!narrow&&<><th className="api-origin-heading">上游地址</th><th>倍率</th></>}<th>次数</th><th>缓存率</th><th>Token</th><th>{pricing.currency}</th></>}>
@@ -561,6 +571,12 @@ function ApiTotals({rows,pricing,wallet}:{rows:Row[];pricing:ApiPricing;wallet:A
         unit={upstream.currency===pricing.currency?undefined:upstream.currency??undefined}
         hit={walletRow({inputTokens:upstream.todayInputTokens,cacheReadTokens:upstream.todayCacheReadTokens,
           cacheWriteTokens:upstream.todayCacheWriteTokens,outputTokens:upstream.todayOutputTokens,totalTokens:upstream.todayTokens},'今日').cacheRate}/>
+    </tr>}
+    {compare&&<tr><th scope="row" title="上游实扣减平台统计">上游差额</th>
+      {difference(upstream.todayRequests,requests,exact)}
+      <td>—</td>
+      {difference(upstream.todayTokens,tokens,formatUsageTokens)}
+      {difference(upstream.todayActualCost,comparableAmount?amount:null,apiAmount)}
     </tr>}
     {showOrigin&&narrow&&<tr><TableSpanningCell columnCount={5}><div className="api-origin">上游地址 <span>{origin}</span>倍率 <span>{rate}</span></div></TableSpanningCell></tr>}
   </TableFrame>;
@@ -689,7 +705,10 @@ function Ranking({title,wallet,walletFailed,hourlyDay,hourlyKey,dimension='proje
     {unplaced>0 && <p role="status">{exact(unplaced)} 笔请求缺少时间，仅计入全天汇总。</p>}
     {personal && !!rows?.length && <PersonalSummary usage={personal}/>}
     {apiRanking&&walletFailed&&<p role="status">上游余额读取失败</p>}
-    {apiRanking&&report?.retained&&<p role="status">账号历史核验不完整，已保留旧账</p>}
+    {apiRanking&&(report?.retained||!!report?.recovered)&&<div className="api-history" role="status">
+      {!!report.recovered&&<span>平台含旧绑定 {exact(report.recovered)} 次</span>}
+      {report.retained&&<span>历史核验不全，已保留旧账</span>}
+    </div>}
     {report?.pricing&&rows&&<ApiTotals wallet={wallet} pricing={report.pricing} rows={rows}/>}
     {unknownProjects ? <p role="status">今日项目用量暂时无法确认</p> :
     !rows?.length ? <p role="status">{report?.segment?'本段暂无请求':apiRanking?'今天暂无可归属的项目记录':rows && !partial?(cycle?'本轮':'今天')+'暂无'+label+'用量':label+'用量暂不可用'}</p> :
@@ -734,7 +753,7 @@ function Ranking({title,wallet,walletFailed,hourlyDay,hourlyKey,dimension='proje
       {!query.isError && report && (!cycle||report.cycle) && <AccountSummary compact={narrow} key={viewKey} label={label} report={report}/>}
     </div>}
     {apiRanking&&!hourlyDay&&showNotes&&!query.isError&&report&&<div className="ranking-source" data-preview-interactive="">
-      {report.pricing?.useApiCost?'平台按 API 费率预估。':'平台采用美元参考价。'}{wallet&&'上游独立采样，统计范围和时间可能不同。'}
+      {report.pricing?.useApiCost?'平台按 API 费率预估。':'平台采用美元参考价。'}{wallet&&'差额为上游减平台，两边采样时间和统计范围可能不同。仅在同币种且平台全部计价时比较金额。'}
       {missing?'* 仅含已计价请求。':''}{report.retained?'部分历史回执无法核验，今天的项目记录和上游实扣分别统计。':report.partial?'部分数据待确认。':''}
     </div>}
     {accountRanking ? <div key={viewKey} className="ranking-report" data-period={cycle?'cycle':'today'}>{body}</div> : body}

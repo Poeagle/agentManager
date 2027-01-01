@@ -87,7 +87,7 @@ export function routingSnapshot<T>(namespace: string, load: () => T) {
     const aliases = namespace === 'aliases';
     const rows = db.prepare<[string], {key: string; value: string}>(
       `SELECT key,value FROM settings WHERE key IN (SELECT value FROM json_each(?))
-        ${aliases ? "OR key GLOB 'agent_management_*_provider_secret:*'" : ''} ORDER BY key`,
+        ${aliases ? "OR key GLOB 'agent_management_*_provider_secret:*' OR key GLOB 'api_usage_closed:*'" : ''} ORDER BY key`,
     );
     let previous: {key:string; value:string}[] | undefined;
     let cached: T;
