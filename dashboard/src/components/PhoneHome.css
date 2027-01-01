@@ -1559,7 +1559,7 @@
 .api-ranking .api-totals tr > :first-child { width: auto; white-space: nowrap; }
 .api-ranking .api-totals [rowspan] { vertical-align: middle; }
 .api-ranking .api-totals [rowspan]:first-of-type,
-.api-ranking .api-totals thead th:nth-child(2) { text-align: left; }
+.api-ranking .api-totals thead th.api-origin-heading { text-align: left; }
 .api-ranking .api-totals [rowspan]:first-of-type { white-space: normal; overflow-wrap: anywhere; }
 .api-ranking .api-totals tbody th { font-weight: 600; }
 .api-origin { display: flex; align-items: baseline; gap: 5px; color: var(--text-secondary); }
@@ -1583,7 +1583,6 @@
   .api-ranking .ranking-hours .table-wrap { flex: 1 1 100px; }
   .api-ranking .table-wrap { min-height: 0; border: 0; border-radius: 0; }
   .api-ranking .phone-ranking-table tr :is(th,td) { padding: 7px 4px; font-size: clamp(11px,3.3vw,13px); }
-  .api-ranking .api-totals thead th:nth-child(2) { text-align: right; }
   .api-ranking .api-projects tr > :first-child { min-width: 90px; max-width: 28vw; }
   .api-ranking .api-projects .ranking-cost { font-size: var(--text-ui-11); }
   .compact-ranking .ci-metrics > * { min-height: 48px; justify-content: center; font-size: var(--text-ui-12); }

@@ -544,14 +544,15 @@ function ApiTotals({rows,pricing,wallet}:{rows:Row[];pricing:ApiPricing;wallet:A
   const upstream=wallet?.status==='available'&&!wallet.stale&&wallet.todayActualCost!=null&&wallet.currency?wallet:null;
   const narrow=useSyncExternalStore(subscribeRankingWidth,isNarrowRanking,()=>false);
   if(!rows.length&&!upstream)return null;
+  const showOrigin=!!wallet?.origin || wallet?.upstreamRate!=null;
   const origin=wallet?.origin||'—';
   const rate=wallet?.upstreamRate==null?'—':wallet.upstreamRate+'×';
-  const shared=!narrow&&<>
+  const shared=showOrigin&&!narrow&&<>
     <td rowSpan={rows.length&&upstream?2:1}>{origin}</td>
     <td rowSpan={rows.length&&upstream?2:1}>{rate}</td>
   </>;
   return <TableFrame label="今日用量对比" className="api-comparison" tableClassName="phone-ranking-table api-totals" fitWidth pagination={false}
-    header={<><th>来源</th>{!narrow&&<><th>上游地址</th><th>倍率</th></>}<th>次数</th><th>缓存率</th><th>Token</th><th>{pricing.currency}</th></>}>
+    header={<><th>来源</th>{showOrigin&&!narrow&&<><th className="api-origin-heading">上游地址</th><th>倍率</th></>}<th>次数</th><th>缓存率</th><th>Token</th><th>{pricing.currency}</th></>}>
     {!!rows.length&&<tr><th scope="row">{pricing.useApiCost?'平台预估':'平台参考'}</th>{shared}
       <ApiCells requests={requests} tokens={tokens} hit={hit} amount={amount} partial={rows.some(row=>row.partial||row.amount==null)}/>
     </tr>}
@@ -561,7 +562,7 @@ function ApiTotals({rows,pricing,wallet}:{rows:Row[];pricing:ApiPricing;wallet:A
         hit={walletRow({inputTokens:upstream.todayInputTokens,cacheReadTokens:upstream.todayCacheReadTokens,
           cacheWriteTokens:upstream.todayCacheWriteTokens,outputTokens:upstream.todayOutputTokens,totalTokens:upstream.todayTokens},'今日').cacheRate}/>
     </tr>}
-    {narrow&&<tr><TableSpanningCell columnCount={5}><div className="api-origin">上游地址 <span>{origin}</span>倍率 <span>{rate}</span></div></TableSpanningCell></tr>}
+    {showOrigin&&narrow&&<tr><TableSpanningCell columnCount={5}><div className="api-origin">上游地址 <span>{origin}</span>倍率 <span>{rate}</span></div></TableSpanningCell></tr>}
   </TableFrame>;
 }
 
@@ -663,6 +664,7 @@ function Ranking({title,wallet,walletFailed,hourlyDay,hourlyKey,dimension='proje
   const apiRanking=name!==undefined&&!subscription;
   const [showNotes,setShowNotes]=useState(false);
   const accountRanking=subscription||apiRanking;
+  const unknownProjects=apiRanking && !rows?.length && report?.partial && !report.retained;
   const missing=report?.pricing?.useApiCost && rows?.reduce((sum,row)=>{
     const coverage=row.metrics?.api_cost?.coverage;
     return sum+(coverage?coverage.total-coverage.covered:0);
@@ -689,7 +691,8 @@ function Ranking({title,wallet,walletFailed,hourlyDay,hourlyKey,dimension='proje
     {apiRanking&&walletFailed&&<p role="status">上游余额读取失败</p>}
     {apiRanking&&report?.retained&&<p role="status">账号历史核验不完整，已保留旧账</p>}
     {report?.pricing&&rows&&<ApiTotals wallet={wallet} pricing={report.pricing} rows={rows}/>}
-    {!rows?.length ? <p role="status">{report?.segment?'本段暂无请求':apiRanking?'今天暂无可归属的项目记录':rows && !partial?(cycle?'本轮':'今天')+'暂无'+label+'用量':label+'用量暂不可用'}</p> :
+    {unknownProjects ? <p role="status">今日项目用量暂时无法确认</p> :
+    !rows?.length ? <p role="status">{report?.segment?'本段暂无请求':apiRanking?'今天暂无可归属的项目记录':rows && !partial?(cycle?'本轮':'今天')+'暂无'+label+'用量':label+'用量暂不可用'}</p> :
     report?.pricing?<ApiProjectTable rows={rows} pricing={report.pricing} title={title}/>:subscription?<AccountTable rows={rows} dimension={dimension} title={title} cycle={cycle}/>:
     <TableFrame label={title} fitWidth pagination={false} tableClassName="phone-ranking-table"
       header={<><th>排名</th><th>{label}</th>
@@ -711,7 +714,7 @@ function Ranking({title,wallet,walletFailed,hourlyDay,hourlyKey,dimension='proje
   const dialogClass=['phone-ranking', (personal||accountRanking)&&'account-ranking', personal&&'personal-ranking',
     apiRanking&&'api-ranking', apiRanking&&!hourlyDay&&'api-today', narrow&&accountRanking&&'compact-ranking', compactHours&&'compact-hours'].filter(Boolean).join(' ');
   const rangeActions=apiRanking&&!hourlyDay&&report&&!query.isError?<>
-    {partial&&(!report.retained||!!missing)&&<span className="api-status">{missing?`${exact(missing)} 次未计价`:'待确认'}</span>}
+    {partial&&!unknownProjects&&(!report.retained||!!missing)&&<span className="api-status">{missing?`${exact(missing)} 次未计价`:'部分数据待确认'}</span>}
     <button type="button" className="ranking-info" aria-label="统计说明" aria-expanded={showNotes}
       onClick={()=>setShowNotes(value=>!value)}><Info size={15}/></button>
   </>:narrow && (dimensions||selection) && <>
@@ -731,7 +734,7 @@ function Ranking({title,wallet,walletFailed,hourlyDay,hourlyKey,dimension='proje
       {!query.isError && report && (!cycle||report.cycle) && <AccountSummary compact={narrow} key={viewKey} label={label} report={report}/>}
     </div>}
     {apiRanking&&!hourlyDay&&showNotes&&!query.isError&&report&&<div className="ranking-source" data-preview-interactive="">
-      {report.pricing?.useApiCost?'平台按 API 费率预估。':'平台采用美元参考价。'}上游独立采样，统计范围和时间可能不同。
+      {report.pricing?.useApiCost?'平台按 API 费率预估。':'平台采用美元参考价。'}{wallet&&'上游独立采样，统计范围和时间可能不同。'}
       {missing?'* 仅含已计价请求。':''}{report.retained?'部分历史回执无法核验，今天的项目记录和上游实扣分别统计。':report.partial?'部分数据待确认。':''}
     </div>}
     {accountRanking ? <div key={viewKey} className="ranking-report" data-period={cycle?'cycle':'today'}>{body}</div> : body}

@@ -584,6 +584,65 @@ describe('Codex account environments and platform ACLs',()=>{
   importSubscriptionUsage(env);
   expect(count()).toBe(6);
  });
+ it('recovers pre-upgrade login turns once in project and hourly reports without reimporting API traffic',async()=>{
+  const {initAccountStatus}=await import('../src/services/agents/codex/account-status.js');
+  const {importSubscriptionUsage}=await import('../src/services/agents/codex/subscription-usage.js');
+  const {homeFor,Journal}=await import('../src/services/agents/stdio/history.js');
+  const {grokCliBaseUrl}=await import('../src/services/agents/codex/grok-subscription.js');
+  const {usageDay,usageTimezone}=await import('../src/services/agents/codex/usage-time.js');
+  (await import('../src/services/agents/model-pricing.js')).initModelPricing();
+  const db=getDb(),env='provider:login';
+  const start=new Date(2026,11,28,23,59).getTime();
+  const at=new Date(start+120000).toISOString(),day=usageDay(start);
+  updateAgentManagement('codex',()=>({defaults:{},providers:[
+    {id:'login',name:'Login',kind:'responses',enabled:true,fields:{authMode:'grok_subscription',models:['grok-4.7'],baseUrl:grokCliBaseUrl}},
+    {id:'key',name:'Login',kind:'responses',enabled:true,fields:{authMode:'api',models:['grok-4.7'],baseUrl:grokCliBaseUrl}},
+  ]}));
+  initAccountStatus();
+  const tokens={input_tokens:722178,cached_input_tokens:670100,output_tokens:20100,total_tokens:742278,reasoning_output_tokens:13800};
+  const write=(id:string,binding:string)=>{
+    const log=new Journal(homeFor('freehand',id),true);
+    try{
+      log.bind({owner:owner.id,remote:'fixture',environment:binding,model:'grok-4.7'});
+      log.save({id:randomUUID(),role:'assistant',phase:'final_answer',timestamp:at,statistics:{tokens,requests:25,
+        complete:true,item_at:at,conclusion:{start_at:new Date(start).toISOString()},cost:{unit:'USD',amount:0.559864,complete:true}}} as any);
+    }finally{log.close();}
+  };
+  const native=randomUUID();
+  for(const [id,binding,journalBinding] of [[native,env,env],[randomUUID(),'provider:key','provider:key'],[randomUUID(),env,'provider:other']]){
+    db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,agent_id,native_session_id,created_by_user_id,agent_environment_id)
+      VALUES(?,'p','test','running','session','freehand','freehand',?,?,?)`).run(id,id,owner.id,binding);
+    write(id,journalBinding);
+  }
+  db.exec('DROP INDEX IF EXISTS subscription_import_binding');
+  initAccountStatus();
+  const log=new Journal(homeFor('freehand',native));
+  try{
+    for(const phase of ['commentary','final_answer'])log.save({id:phase,role:'assistant',phase,timestamp:at,
+      statistics:{tokens,requests:25,item_at:phase==='commentary'?at:new Date(Date.now()+60000).toISOString()}} as any);
+  }finally{log.close();}
+  importSubscriptionUsage(env);
+  importSubscriptionUsage('provider:key');
+  initAccountStatus();
+  importSubscriptionUsage(env);
+  expect(db.prepare('SELECT account,requests FROM subscription_receipts').all()).toEqual([{account:env,requests:25}]);
+  db.prepare('INSERT INTO codex_usage_status VALUES(?,?,NULL,0)').run(env,new Date().toISOString());
+  db.prepare('INSERT INTO codex_usage_dedup_status(account,ready) VALUES(?,1)').run(env);
+  db.prepare('INSERT INTO codex_usage_snapshots VALUES(?,1)').run(env);
+  db.prepare('INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES(?,?,?)').run(env,day,usageTimezone());
+  const url='/api/codex/environments/'+env+'/insights?from='+day+'&to='+day;
+  try{
+    for(const granularity of ['day','hour']){
+      await usageReports.refreshUsageReports();
+      const result=await app.inject({url:url+'&granularity='+granularity,headers:{cookie:cookies.admin}});
+      expect(result.statusCode).toBe(200);
+      const {rows}=result.json().usage;
+      expect(rows).toMatchObject([{date:day,project_name:'Project',tokens,api_cost:{amount:0.559864,coverage:{total:25,covered:25}}}]);
+      if(granularity==='hour')expect(rows[0].hour).toContain(day+'T23:00:00');
+    }
+    expect((await app.inject({url,headers:{cookie:cookies.other}})).statusCode).toBe(403);
+  }finally{await usageReports.stopUsageReports();}
+ },30000);
  it('combines API key usage across engines without re-counting imported turns or crossing credentials',async()=>{
   const {initAccountStatus}=await import('../src/services/agents/codex/account-status.js');
   const {importSubscriptionUsage}=await import('../src/services/agents/codex/subscription-usage.js');

@@ -66,6 +66,8 @@ Codex 的公开美元估值按每次请求的模型、速度和输入长度选�
 
 订阅账号的日报、小时统计和分层排名读取后台发布的内存快照。已结束的分钟按账号和日期分别归档用量与额度，正在采集的分钟只合并到当次报表。首次生成时 `report_pending=true` 表示等待发布，不能解读为零用量。翻页遇到 409 时从首页读取新版本。示例查询 `codex_account.insights` 时传 `query={"view":"cycle","dimension":"project","secondary":"user"}`，按项目展开用户。
 
+查 Grok 或 Gemini 订阅今日项目用量，在 `codex_account.list` 中按 `auth_mode` 和绑定找到账号，沿用下方 `codex_account.insights` 示例。查全天时省略 `granularity`，按小时传 `hour`，两者都省略 `dimension`。`api_cost.amount` 是平台预估。Freehand、Pi、OpenCode 和 dsh 的新请求按请求开始时间记账，旧会话可核验的结算统计按整轮开始时间补记，缺失时用结算时间。`partial=true` 且项目行为空时，用量待确认。
+
 查共享 API Key 全引擎项目用量，先在 `codex_account.list` 定位授权的 API 环境。下例将 `ENV_ID` 换成该环境的 id，日期换成目标本地日。省略 `dimension`，翻页沿用 `usage.version`。同一项目按顶层行汇总 `usd_coverage.total` 和 Token，模型子行不重复相加。同一上游、同一凭据的已授权 Codex 新旧绑定按请求去重，`sources` 可含多个来源。例如旧 `native` 合入共享 Key 后，只查共享 Key 一次，勿再加旧绑定总数。上游账号合并用 `codex_account.group_insights`。上游钱包总量可能包含没有本地项目证据的请求。
 
 ```json

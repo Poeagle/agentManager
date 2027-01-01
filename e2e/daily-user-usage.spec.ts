@@ -660,7 +660,11 @@ test('daily usage fits a short account list and keeps platform reconciliation se
   const account = table.getByRole('rowheader').first();
   const left = (await account.boundingBox())!.x;
   await scroll.evaluate(el=>{el.scrollLeft=el.scrollWidth;});
-  await expect(table.getByText('63.69 (3.14%)')).toBeInViewport({ratio:1});
+  // Horizontal scroll offsets round to CSS pixels. Check the full amount and
+  // quota text independently of the cell's trailing padding.
+  const fee=table.getByRole('cell',{name:'63.69 (3.14%)'});
+  await expect(fee.getByText('63.69',{exact:true})).toBeInViewport({ratio:1});
+  await expect(fee.getByText('(3.14%)',{exact:true})).toBeInViewport({ratio:1});
   expect((await account.boundingBox())!.x).toBeCloseTo(left);
   await page.setViewportSize({width:320,height:360});
   await expect(dialog.getByRole('button',{name:'关闭今日用量'})).toBeInViewport({ratio:1});
@@ -1287,4 +1291,54 @@ test('shared API project ranking shows calls and separates retained history in P
   await page.getByRole('button',{name:'SuperAgent',exact:true}).click();
   await page.getByLabel('企微渠道目录').getByRole('button',{name:'API Chat',exact:true}).click();
   await check(page.getByRole('region',{name:'API Bot 渠道工作区'}),'channels');
+});
+
+test('Freehand Grok project usage recovers from an incomplete snapshot after refresh',async({page},info)=>{
+  const tab='freehand-login-usage';
+  await reportProject(page,tab,true);
+  const id='provider:grok-2';
+  const db=new Database(join(process.cwd(),'.test-data/e2e/agentmanager.db'));
+  try {
+    db.prepare(`UPDATE sessions SET agent_id='freehand',cli_type='freehand',agent_environment_id=?,
+      agent_session_host='managed',native_session_id=codex_session_id,codex_session_id=NULL WHERE id=?`).run(id,tab);
+  }finally{db.close();}
+  const account={id,name:'Grok 2',api_key_id:'grok-2',enabled:true};
+  await page.route('**/api/projects',async route=>{
+    const response=await route.fetch();
+    const body=await response.json();
+    for(const agent of body.agents)if(agent.id==='freehand')agent.launch_providers=[{...account,models:['grok-4.7']}];
+    await route.fulfill({response,json:body});
+  });
+  await page.route('**/api/codex/environments',route=>route.fulfill({json:{environments:[
+    {...account,kind:'provider',can_control:true,auth_mode:'grok'},
+  ]}}));
+  await page.route('**/api/codex/environments/provider%3Agrok-2/grok-allowance',route=>route.fulfill({json:{allowance:{
+    usedPercent:37,remainingPercent:63,resetsAt:Date.now()/1000+3600,checkedAt:new Date().toISOString(),
+  }}}));
+  let published=false;
+  await page.route('**/api/codex/environments/provider%3Agrok-2/insights?from=*',route=>{
+    const query=new URL(route.request().url()).searchParams;
+    const date=query.get('from');
+    const hour=query.get('granularity')==='hour'?date+'T15:00:00+08:00':undefined;
+    return route.fulfill({json:{usage:{initialized:true,partial:true,timezone:'Asia/Shanghai',checked_at:date+'T15:15:00+08:00',
+      api_pricing:{currency:'USD'},rows:published?[{date,hour,project_name:'Demo Project',cwd:'/fixture',
+        tokens:{input_tokens:722178,cached_input_tokens:670100,output_tokens:20100,total_tokens:742278,reasoning_output_tokens:13800},
+        api_cost:{amount:0.559864,coverage:{total:25,covered:25}},estimated_usd:0.559864,usd_coverage:{total:25,covered:25}}]:[],
+    }}});
+  });
+  await page.goto('/');
+  const open=page.getByRole('region',{name:'会话对话'}).filter({visible:true}).getByRole('button',{name:/63%.*查看今日项目排名/});
+  await open.click();
+  const dialog=page.getByRole('dialog',{name:'当前账号今日项目排名'});
+  await expect(dialog.getByText('今日项目用量暂时无法确认')).toBeVisible();
+  await expect(dialog.getByText('今天暂无可归属的项目记录')).toHaveCount(0);
+  published=true;
+  await page.reload();
+  await open.click();
+  await expect(dialog.getByRole('row',{name:/Demo Project/})).toContainText('742.28K');
+  await expect(dialog.getByRole('row',{name:/平台预估/})).toContainText('0.5599');
+  await expect(dialog.getByText(/上游实扣|上游地址|倍率/)).toHaveCount(0);
+  await dialog.screenshot({path:info.outputPath('freehand-grok-day.png')});
+  await dialog.getByRole('button',{name:'每小时'}).click();
+  await expect(page.getByRole('table',{name:'今日每小时项目明细'}).getByRole('row',{name:/Demo Project/})).toContainText('0.5599');
 });

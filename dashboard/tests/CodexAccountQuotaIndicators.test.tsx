@@ -379,6 +379,35 @@ it('shows the remaining Grok allowance in the provider dialog and session header
   expect(header.container.textContent).not.toContain('余额');
 });
 
+it.each([false,true])('distinguishes incomplete account data from zero usage for Freehand Grok (phone=%s)',async phone=>{
+  const id='provider:grok-2';
+  client.setQueryData(['auth-status'],{user:{id:'owner',role:'admin'}});
+  client.setQueryData(['rbac-me'],{permissions:{agent_api:'read'}});
+  client.setQueryData(['projects'],{agents:[{id:'freehand',launch_providers:[{id,api_key_id:'grok-2'}]}]});
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[
+    provider(id,{name:'Grok 2',kind:'provider',auth_mode:'grok',api_key_id:'grok-2',can_control:true}),
+  ]});
+  vi.mocked(api.codexEnvironments.grokAllowance).mockResolvedValue({allowance:{
+    usedPercent:37,remainingPercent:63,resetsAt:Date.now()/1000+3600,checkedAt:new Date().toISOString(),
+  }});
+  vi.mocked(fetchJSON).mockResolvedValue({usage:{initialized:true,partial:true,rows:[]}});
+  render(<QueryClientProvider client={client}><ActiveSessionAccountStatus phone={phone}
+    session={{agent_id:'freehand',cli_type:'freehand',agent_environment_id:id,agent_account_label:'Grok 2'} as Session}/></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole('button',{name:/63%.*查看今日项目排名/}));
+  const dialog=within(await screen.findByRole('dialog'));
+  expect(await dialog.findByText('今日项目用量暂时无法确认')).toBeVisible();
+  expect(dialog.queryByText('今天暂无可归属的项目记录')).toBeNull();
+  vi.mocked(fetchJSON).mockResolvedValue({usage:{initialized:true,partial:true,api_pricing:{currency:'USD'},rows:[{
+    project_name:'Project',cwd:'/fixture',date:'2027-01-01',tokens:{total_tokens:742278},
+    api_cost:{amount:0.559864,coverage:{total:25,covered:25}},usd_coverage:{total:25,covered:25},estimated_usd:0.559864,
+  }]}});
+  await act(()=>client.invalidateQueries({queryKey:['codex-insights']}));
+  expect(await dialog.findByRole('row',{name:/Project/})).toHaveTextContent('742.28K');
+  expect(dialog.getByRole('row',{name:/平台预估/})).toHaveTextContent('0.5599');
+  expect(dialog.queryByText('上游实扣')).toBeNull();
+  expect(dialog.queryAllByText(/上游地址|倍率/)).toHaveLength(0);
+});
+
 it.each(['pi','deepseek','opencode','freehand'])('follows the actual subscription across %s launches and permission changes',async agent_id=>{
   client.setQueryData(['auth-status'], {user:{id:'owner',role:'admin'}});
   client.setQueryData(['rbac-me'], {permissions:{agent_api:'read'}});

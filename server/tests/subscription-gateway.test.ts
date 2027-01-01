@@ -507,7 +507,8 @@ it.each(['pi', 'opencode', 'deepseek', 'freehand'])(
       })),
     }));
     const source = managedProviders(agent, modelAccounts).source;
-    for (const id of ['gemini', 'grok']) {
+    const {TurnUsage}=await import('../src/services/agents/stdio/usage.js');
+    for (const id of ['grok', 'gemini']) {
       const selected = source.choices(user).find((p) => p.id === 'provider:' + id);
       expect(selected?.models).toEqual([id + '-test']);
       const route = source.route(selected!.id);
@@ -515,6 +516,25 @@ it.each(['pi', 'opencode', 'deepseek', 'freehand'])(
         new RegExp('^http://127[.]0[.]0[.]1:[0-9]+/api/codex-providers/' + id + '/v1$'),
       );
       expect(JSON.stringify([route, selected])).not.toMatch(/fixture-access|fixture-refresh/);
+      const turn=new TurnUsage();
+      const gateway=await openGateway(source,{
+        ...agentContext({id:'tab',agent_id:agent,created_by_user_id:user,agent_environment_id:selected!.id}),
+        nativeId:'fixture',projectPath:db.dir,
+      },id+'-test',()=>turn,undefined,undefined,()=>user);
+      try {
+        for(let repeat=0;repeat<2;repeat++){
+          const response=await post(gateway.url+'/responses',{
+            method:'POST',headers:{...gateway.headers,authorization:'Bearer '+gateway.token,'content-type':'application/json'},
+            body:JSON.stringify({model:id+'-test',input:'hello',stream:true}),
+          });
+          expect(response.status).toBe(200);
+          await response.text();
+        }
+        expect(turn.last?.input_tokens).toBe(2000);
+        expect(getDb().prepare(`SELECT actor,cwd,model,requests,json_extract(tokens,'$.input_tokens') AS input
+          FROM subscription_receipts WHERE account=? AND identity='api'`).all(selected!.id))
+          .toEqual([{actor:user,cwd:db.dir,model:id+'-test',requests:1,input:2000}]);
+      } finally { await gateway.close(); }
     }
   },
 );

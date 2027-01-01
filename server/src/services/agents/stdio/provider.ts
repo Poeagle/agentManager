@@ -324,11 +324,14 @@ export async function openGateway(
         result.headers.get('content-type')?.includes('text/event-stream') ?? payload.stream === true;
       // A successful SSE connection can precede the first model event by seconds.
       if (stream) res.flushHeaders();
+      // Custom senders journal their own subscription receipts. Bridged logins
+      // return the same metered response as other configured providers.
+      const receiptAccount = !route.send && selected.api_key_id ? source.bindingFor(selected.api_key_id) : undefined;
       const record=(tokens:Record<string,number|null>,id?:string,estimate?:ReceiptCost,writes?:CacheWrites|null)=>{
         trace?.usage(tokens,writes,estimate);
         recordModelUsage('internal',accountId,tokens);
-        if(account.kind==='API'&&selected.api_key_id){
-          recordApiReceipt(source.bindingFor(selected.api_key_id),Date.parse(requestedAt),
+        if(receiptAccount){
+          recordApiReceipt(receiptAccount,Date.parse(requestedAt),
             context.projectPath??'',sender,model,tokens,id,estimate);
         }
       };
@@ -336,7 +339,7 @@ export async function openGateway(
       const meter=accounting?.request(billingUrl,model,stream,route.billing,requestedAt,record,
         events && !gemini ? countRequest(payload, messages || chat, bytes) : undefined)
         ?? monitorModelUsage(stream, (tokens, id, writes) => {
-          const estimate = account.kind === 'API' && selected.api_key_id && writes !== null
+          const estimate = receiptAccount && writes !== null
             ? estimateProviderApiCost(billingUrl, route.billing, model, requestedAt, tokens, writes) : null;
           record(tokens, id, estimate ?? undefined, writes);
         }, undefined, billingUrl);
