@@ -2,14 +2,13 @@ import {isNativeClient} from '../lib/ai-source';
 import {RemoteInstances} from './RemoteInstances';
 import {useTouchPhone} from '../lib/phone-workspace';
 import {StatusToggle} from './StatusToggle';
-import { AgentPrograms } from './AgentPrograms';
 import {SendGuardSettings} from './SendGuardSettings';
 import {AiSourceFields} from './AiSourceFields';
 import type {AiSource} from '../lib/ai-source';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type PromptEnhancerMode } from '../lib/api';
-import { X, Package, Settings, Check, Loader2, Type, Palette, Sparkles, PlugZap, Search, LockKeyhole } from 'lucide-react';
+import { X, Settings, Check, Loader2, Type, Palette, Sparkles, PlugZap, Search, LockKeyhole } from 'lucide-react';
 import { THEMES, applyTheme, DEFAULT_THEME } from '../lib/themes';
 import {FontPreview} from './FontPreview';
 import {FontPicker} from './FontPicker';
@@ -63,7 +62,7 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
   const [fontInput,setFontInput]=useState('');
   const [theme, setTheme] = useState(DEFAULT_THEME);
   const [saved, setSaved] = useState(false);
-  const [activePage, setActivePage] = useState<'programs' | 'appearance' | 'enhancer' | 'guard' | 'remote'>('programs');
+  const [activePage, setActivePage] = useState<'appearance' | 'enhancer' | 'guard' | 'remote'>('appearance');
 
   // Appearance previews revert to the last successfully persisted settings.
   const persistedThemeRef = useRef(DEFAULT_THEME);
@@ -142,7 +141,6 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
   }
 
   const navigation = [
-    { id: 'programs' as const, label: 'Agent 程序', icon: Package },
     { id: 'appearance' as const, label: '外观', icon: Type },
     { id: 'enhancer' as const, label: '提示词增强', icon: Sparkles },
     ...(administrator&&!readOnly?[{id:'remote' as const,label:'远程实例',icon:PlugZap}]:[]),
@@ -223,8 +221,6 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
             </div>
           )}
           {error && <p role="alert" style={{color:'var(--error)'}}>设置加载失败，{error.message}</p>}
-          {activePage === 'programs' && <AgentPrograms userId={userId} canManage={administrator && !readOnly}
-            settings={data?.settings} canEdit={!readOnly} />}
           {activePage==='remote'&&administrator&&!readOnly&&<RemoteInstances userId={userId}/>}
           {activePage==='guard'&&data?.settings&&<SendGuardSettings value={data.settings.conversation_send_guard} canEdit={administrator&&!readOnly}/>}
           <fieldset disabled={mutation.isPending || (readOnly && activePage !== 'appearance')} className="block" onChange={()=>setSaved(false)}>

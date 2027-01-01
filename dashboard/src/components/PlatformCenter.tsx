@@ -156,9 +156,9 @@ export function PlatformCenter({ ownedProjectIds, agents, phoneAppearance, fromP
                   {current.id === 'users' && query.data && <PermissionCenter currentUser={currentUser} permissions={query.data} />}
                   {current.id === 'settings' && <SettingsPanel userId={currentUser.id} administrator={currentUser.role==='admin'} embedded onClose={onClose} readOnly={!hasPermission(query.data, 'settings', 'write')} />}
                   {current.id === 'providers' && detail && (canConfigure
-                    ? <AgentManagement administrator={currentUser.role==='admin'} phone usage={usage} readOnly={configReadOnly} />
+                    ? <AgentManagement userId={currentUser.id} administrator={currentUser.role==='admin'} phone usage={usage} readOnly={configReadOnly} />
                     : <div className="phone-usage-only">{usage}</div>)}
-                  {current.id === 'agents' && <AgentManagement administrator={currentUser.role==='admin'} readOnly={configReadOnly} />}
+                  {current.id === 'agents' && <AgentManagement userId={currentUser.id} administrator={currentUser.role==='admin'} readOnly={configReadOnly} />}
                   {current.id === 'agent' && <AgentGuide showCatalog={featureAllowed(query.data, "platform_ai", "read")} embedded onClose={onClose} />}
                   {current.id === 'collaboration-skill' && <CollaborationSkill />}
                   {current.id === 'monitor' && <Monitor ownedProjectIds={ownedProjectIds} onBack={onClose} onOpenSession={onOpenSession} canWrite={hasPermission(query.data, 'monitor', 'write')} canDelete={hasPermission(query.data, 'monitor', 'delete')} canOpenSessions={currentUser.role === 'admin'} />}

@@ -66,7 +66,7 @@ Freehand、Pi、OpenCode 和 dsh 切换后核对 `controls.account_target.curren
 
 `scope` 指安装来源，managed 为平台独立目录，local 为平台本地 npm 包，global 为服务器全局 npm 包，environment 为 Python 虚拟环境。已安装但来源未知时显示「外部管理」。`inUse` 表示有 agent 绑定或正在启动，`canUpdate` 表示能确认有更高版本且来源可管理。
 
-普通会话启动命令在「平台设置 → Agent 程序 → 操作 → 编辑」。以 `programs[].agent.id` 拼出 `session_<id>_command`，只读取目标字段。以 Pi 为例：
+普通会话启动命令在「Agent 配置 → Agent 程序 → 操作 → 编辑」。以 `programs[].agent.id` 拼出 `session_<id>_command`，只读取目标字段。以 Pi 为例：
 
 ```json
 {"action":"call","resource":"platform","operation":"settings","select":["settings.session_pi_command"]}
@@ -74,7 +74,7 @@ Freehand、Pi、OpenCode 和 dsh 切换后核对 `controls.account_target.curren
 
 网页通过 `PUT /api/settings` 提交单项，例如 `{"settings":{"session_pi_command":"/opt/tools/pi"}}`。Claude 和 Codex 沿用设置写权限及 CLI 权限参数。带 `executable` 的程序只允许有设置写权限的网页管理员改路径，空字符串恢复 `executable.defaultCommand`。按 `executable.hint` 填程序名或绝对路径，Freehand 需填虚拟环境内的 `bin/freehand`。路径无效返回 400，越权返回 403，程序操作进行中返回 409。保存后核对返回值与重新检测的版本，新启动的进程使用新路径。
 
-有设置写权限的管理员在网页「平台设置 → Agent 程序 → 操作」执行变更。网页向 `POST /api/settings/agent-programs/:agentId/:action` 提交请求，`agentId` 取自 `programs[].agent.id`。网页用请求头 `Prefer: respond-async` 取得 HTTP 202 和 `{job}`，关闭页面后后台继续。省略该请求头时等待下表中的最终结果。
+有设置写权限的管理员在网页「Agent 配置 → Agent 程序 → 操作」执行变更。网页向 `POST /api/settings/agent-programs/:agentId/:action` 提交请求，`agentId` 取自 `programs[].agent.id`。网页用请求头 `Prefer: respond-async` 取得 HTTP 202 和 `{job}`，关闭页面后后台继续。省略该请求头时等待下表中的最终结果。
 
 查询更新、安装和卸载进度用 `GET /api/settings/agent-programs/progress`，沿用设置读权限。
 

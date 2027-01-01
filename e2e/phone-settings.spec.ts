@@ -182,10 +182,10 @@ for (const shell of [false, true]) {
           await more.tap();
           await content.getByRole('button',{name:'新增上游'}).tap();
           const editor=page.getByRole('dialog',{name:'新增上游'});
-          for(const id of ['openCode','dsh','Pi']){
-            await editor.getByRole('checkbox',{name:id,exact:true}).check();
-            expect(await editor.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
-          }
+          await editor.getByLabel('上游名称').fill('Mobile gateway');
+          await editor.getByLabel('API 地址').fill('https://gateway.example.invalid/v1');
+          await expect(editor.getByRole('button',{name:'保存并添加 Key'})).toBeEnabled();
+          expect(await editor.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
           page.once('dialog',dialog=>dialog.accept());
           await editor.getByRole('button',{name:'关闭新增上游'}).tap();
           const group=content.getByRole('table',{name:'上游与 Key'});
@@ -204,6 +204,7 @@ for (const shell of [false, true]) {
           for(const width of [320,390]){
             await page.setViewportSize({width,height:844});
             await expect(content.getByRole('tab',{name:'模型 API'})).toBeInViewport({ratio:1});
+            await expect(content.getByRole('tab',{name:'Agent 程序'})).toBeInViewport({ratio:1});
             await expect(entry).toBeInViewport({ratio:1});
             expect(await atlas.locator('.phone-key-name').evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
             expect(await group.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
@@ -230,6 +231,11 @@ for (const shell of [false, true]) {
           await expect(group.getByRole('row').filter({hasText:'Luna'})).toHaveCount(1);
           await expect(group.getByText('Atlas')).toHaveCount(0);
           await content.getByRole('searchbox',{name:'搜索 Provider'}).clear();
+          await page.route('**/api/settings/agent-programs',route=>route.fulfill({json:{programs:[]}}));
+          await page.route('**/api/settings/agent-programs/progress',route=>route.fulfill({json:{jobs:[]}}));
+          await content.getByRole('tab',{name:'Agent 程序'}).tap();
+          await expect(content.getByText('已安装 0 / 0')).toBeVisible();
+          await expect(content.getByRole('heading',{name:/Agent 程序/})).toHaveCount(0);
           await content.getByRole('tab',{name:'官方账号'}).tap();
           await expect(entry).toBeVisible();
           const list=content.getByRole('table',{name:'Agent Provider'});

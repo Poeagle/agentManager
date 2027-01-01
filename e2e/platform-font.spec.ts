@@ -7,7 +7,7 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
  const open=async()=>{await page.getByTitle('My account').click();await dialog.getByRole('navigation',{name:'平台管理分类'}).getByRole('button',{name:'平台设置',exact:true}).click();await dialog.getByRole('button',{name:'外观',exact:true}).click();};
  const checkNavigation = async () => {
    const tabs = dialog.getByRole('complementary',{name:'设置分类'}).getByRole('button');
-   await expect(tabs).toHaveText(['Agent 程序','外观','提示词增强','远程实例','发送保护']);
+   await expect(tabs).toHaveText(['外观','提示词增强','远程实例','发送保护']);
    const sizes = await tabs.evaluateAll(buttons => buttons.map(button => {
      const {top, height} = button.getBoundingClientRect();
      return [top, height, getComputedStyle(button).fontSize];

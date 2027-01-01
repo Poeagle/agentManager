@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AgentManagementPanel } from '../src/components/AgentManagementPanel';
 import { SettingsModal } from '../src/components/SettingsModal';
 import {fontCatalog} from '../src/lib/font-catalog';
 import { api } from '../src/lib/api';
@@ -9,6 +10,7 @@ import {appFontStack,applyAppFont,clientFont,saveClientFont,validAppFont} from '
 vi.mock('../src/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/lib/api')>();
   return { ...actual, api: { ...actual.api,
+    agentManagement: { ...actual.api.agentManagement, list: async () => ({ agents: [], upstreams: [] }) },
     settings: { ...actual.api.settings, get: vi.fn(), update: vi.fn() },
     promptEnhancer: { ...actual.api.promptEnhancer, config: vi.fn() },
   } };
@@ -34,9 +36,16 @@ describe('settings', () => {
 
   async function mount(readOnly = false) {
     render(<QueryClientProvider client={client}><SettingsModal userId="alice" onClose={vi.fn()} readOnly={readOnly} /></QueryClientProvider>);
-    await screen.findByRole('button',{name:'外观'});
+    await screen.findByLabelText('平台字体');
   }
-  it('edits only the selected command from the default programs page and keeps failed drafts', async () => {
+  const openPrograms = () => fireEvent.click(screen.getByRole('tab',{name:'Agent 程序'}));
+  it('starts platform settings on appearance and loads programs only from Agent configuration', async () => {
+    await mount();
+    expect(screen.getByRole('button',{name:'外观'})).toHaveAttribute('aria-current','page');
+    expect(screen.queryByText('Agent 程序')).toBeNull();
+    expect(vi.mocked(fetch).mock.calls.some(([url])=>String(url).includes('/agent-programs'))).toBe(false);
+  });
+  it('edits only the selected command from the programs tab and keeps failed drafts', async () => {
     const settings = {session_codex_command: 'codex --yolo', session_pi_command: ''};
     vi.mocked(api.settings.get).mockResolvedValue({ settings });
     vi.mocked(api.settings.update).mockRejectedValueOnce(Error('路径无效')).mockImplementation(async patch => ({ok:true, settings:{...settings,...patch}}));
@@ -46,9 +55,10 @@ describe('settings', () => {
     ];
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({programs,jobs:[],clients:[]})));
     const view = (administrator: boolean, readOnly = false) => <QueryClientProvider client={client}>
-      <SettingsModal userId="alice" administrator={administrator} readOnly={readOnly} onClose={vi.fn()} />
+      <AgentManagementPanel userId="alice" administrator={administrator} readOnly={readOnly} />
     </QueryClientProvider>;
     const {rerender} = render(view(false, true));
+    openPrograms();
     expect(screen.queryByRole('button',{name:'普通会话'})).toBeNull();
     fireEvent.click(await screen.findByRole('button',{name:'查看 Codex'}));
     expect(screen.getByLabelText('普通会话启动命令')).toHaveAttribute('readonly');
@@ -83,7 +93,8 @@ describe('settings', () => {
     vi.mocked(api.settings.get).mockResolvedValue({settings:{session_fixture_agent_command:'fixture-runner'}});
     const agent = {id:'fixture_agent',label:'Fixture',presentation:{icon:'agent'}};
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({programs:[{agent,status:'unsupported'}],jobs:[],clients:[]})));
-    await mount();
+    render(<QueryClientProvider client={client}><AgentManagementPanel userId="alice" /></QueryClientProvider>);
+    openPrograms();
     fireEvent.click(await screen.findByRole('button',{name:'编辑 Fixture'}));
     expect(screen.getByLabelText('普通会话启动命令')).toHaveValue('fixture-runner');
     expect(screen.getAllByRole('button',{name:/^编辑 /})).toHaveLength(1);
@@ -104,10 +115,10 @@ describe('settings', () => {
       return Response.json(url === '/api/settings/agent-programs' ? { programs: [row] } : { clients: [] });
     }));
     const view = (admin: boolean) => <QueryClientProvider client={client}>
-      <SettingsModal userId="alice" administrator={admin} readOnly={!admin} onClose={vi.fn()} />
+      <AgentManagementPanel userId="alice" administrator={admin} readOnly={!admin} />
     </QueryClientProvider>;
     const { rerender } = render(view(false));
-    fireEvent.click(screen.getByRole('button', { name: 'Agent 程序' }));
+    openPrograms();
     await screen.findByText('2026-12-26 02:49');
     expect(screen.queryByRole('button', { name: '安装 Pi' })).toBeNull();
     expect(screen.getByText('未安装')).toBeVisible();
@@ -132,8 +143,9 @@ describe('settings', () => {
       status: 'installed', version: '1.9.0', latestVersion: canUpdate ? '1.10.0' : '1.9.0', scope: 'managed', inUse, canUpdate,
     }));
     vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url === '/api/settings/agent-programs' ? { programs } : { clients: [] })));
-    render(<QueryClientProvider client={client}><SettingsModal administrator userId="alice" onClose={vi.fn()} /></QueryClientProvider>);
-    fireEvent.click(screen.getByRole('button', { name: 'Agent 程序' }));
+    render(<QueryClientProvider client={client}><AgentManagementPanel administrator userId="alice" /></QueryClientProvider>);
+    openPrograms();
+    expect(screen.queryByRole('heading',{name:/Agent 程序/})).toBeNull();
     await screen.findByText('已安装 2 / 2');
     expect(screen.getByRole('columnheader', { name: '操作' })).toBeVisible();
     expect(screen.queryByRole('button', { name: '更新 Pi' })).toBeNull();
@@ -163,9 +175,8 @@ describe('settings', () => {
       }
       return Response.json({ clients: [] });
     }));
-    render(<QueryClientProvider client={client}><SettingsModal administrator userId="alice" onClose={vi.fn()} /></QueryClientProvider>);
-    const open = () => fireEvent.click(screen.getByRole('button', { name: 'Agent 程序' }));
-    open();
+    render(<QueryClientProvider client={client}><AgentManagementPanel administrator userId="alice" /></QueryClientProvider>);
+    openPrograms();
     fireEvent.click(await screen.findByRole('button', { name: '更新 Pi' }));
     await waitFor(() => expect(jobs).toHaveLength(1));
     const other = screen.getByRole('button', { name: '更新 Codex' });
@@ -174,10 +185,10 @@ describe('settings', () => {
     accept();
     await waitFor(() => expect(screen.getAllByRole('progressbar')).toHaveLength(2));
     expect(screen.getAllByText(/12s/)).toHaveLength(2);
-    fireEvent.click(screen.getByRole('button', { name: '外观' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'API 上游' }));
     Object.assign(jobs[0], { state: 'failed', error: '更新或验证失败' });
     Object.assign(jobs[1], { stage: 'verifying' });
-    open();
+    openPrograms();
     expect(await screen.findByRole('alert')).toHaveTextContent('Pi 更新或验证失败');
     expect(screen.getByRole('button', { name: '更新 Pi' })).toBeEnabled();
     expect(screen.getByRole('progressbar', { name: 'Codex 更新进度' })).toHaveAttribute('aria-valuenow', '3');

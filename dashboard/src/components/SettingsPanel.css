@@ -317,14 +317,12 @@
 }
 
 .agent-programs { container-type: inline-size; font-size: var(--text-ui-13); }
-.agent-programs-heading, .agent-programs h4, .agent-programs button, .agent-programs tbody th span {
+.agent-programs button, .agent-programs tbody th span {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.agent-programs-heading { justify-content: space-between; margin-bottom: 10px; }
-.agent-programs h4 { font-size: 1rem; font-weight: 600; flex-wrap: wrap; }
-.agent-programs h4 span, .agent-program-note { color: var(--text-secondary); font-size: var(--text-ui-13); font-weight: 400; }
+.agent-program-note { color: var(--text-secondary); font-size: var(--text-ui-13); font-weight: 400; }
 .agent-programs button {
   padding: 4px 10px;
   min-height: var(--ops-control-height);

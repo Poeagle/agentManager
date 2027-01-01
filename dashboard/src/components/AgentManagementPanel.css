@@ -43,6 +43,17 @@
 }
 .agent-management-tabs { display:flex; flex:none; gap:4px; }
 .agent-management-tabs button { min-height:32px; padding:0 10px; border:0; border-bottom:2px solid transparent; background:transparent; color:var(--text-secondary); font:inherit; cursor:pointer; }
+@container (max-width: 420px) {
+  .agent-management-tabs .program-tab-prefix { display: none; }
+  .agent-management-page .phone-provider-nav .agent-management-tabs button {
+    font-size: clamp(12px, 4cqi, var(--provider-body));
+  }
+}
+@container (max-width: 350px) {
+  .agent-management-page .agent-management-tabs { gap: 1px; }
+  .agent-management-page .agent-management-tabs button { padding-inline: 3px; }
+  .agent-management-page .phone-provider-nav .agent-management-tabs button { padding-inline: 0; }
+}
 .agent-management-tabs button[aria-selected="true"] { border-bottom-color:var(--accent); color:var(--text-primary); }
 .agent-management-tabs button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 :is(.agent-provider-toolbar,.agent-model-information-toolbar) {
@@ -750,7 +761,8 @@
 }
 .agent-management-page { container-type:inline-size; }
 @container (max-width:660px) {
-  .agent-provider-toolbar { display:contents; }
+  .agent-provider-toolbar:not(.program-toolbar) { display:contents; }
+  .agent-provider-toolbar.program-toolbar { flex:none; flex-wrap:nowrap; margin-left:auto; }
   .agent-provider-toolbar > span { margin-left:auto; }
   .agent-provider-toolbar .provider-search { order:1; flex-basis:100%; max-width:none; margin-bottom:6px; }
 }

@@ -23,7 +23,7 @@ beforeEach(()=>{
  vi.mocked(api.codexEnvironments.management).mockResolvedValue({environments:[],users:[]});vi.mocked(api.codexEnvironments.usage).mockResolvedValue({tabs:[],busy:false,verified:true});
 });
 afterEach(()=>{client.clear();vi.restoreAllMocks();vi.unstubAllGlobals();});
-const mount=(readOnly=false)=>render(<QueryClientProvider client={client}><AgentManagementPanel readOnly={readOnly}/></QueryClientProvider>);
+const mount=(readOnly=false)=>render(<QueryClientProvider client={client}><AgentManagementPanel userId="alice" readOnly={readOnly}/></QueryClientProvider>);
 const open=async (name='Fixture API',readOnly=false)=>{
  mount(readOnly);
  if(provider.authentication.mode==='account')fireEvent.click(screen.getByRole('tab',{name:'官方账号'}));

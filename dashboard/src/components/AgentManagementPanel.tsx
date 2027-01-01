@@ -3,6 +3,7 @@ import {valueText, statusLabel, statusTone, OperationStatus, liveProviderQuery, 
 import "./AgentManagementPanel.css";
 import "./ProviderModelTable.css";
 import {WalletUsageDetails} from './WalletUsageDetails';
+import {AgentPrograms} from './AgentPrograms';
 import {CustomerKeys} from './CustomerKeys';
 import {EngineDefaults, PhoneKeyRow, UpstreamLibrary, KeyUsageCells, type KeyData, type KeyEditor} from './UpstreamLibrary';
 import {AgentModelInformation} from './AgentModelInformation';
@@ -488,9 +489,9 @@ function ProviderEntry({phone, library, row, readOnly, expanded, onToggle, onOpe
 type ProviderDialog = {type:'add'; agentId:string; kind:string} |
   {type:'edit'; row:ProviderRow; accountDetails:boolean};
 
-export function AgentManagementPanel({readOnly = false, phone = false,administrator=false,usage}: {usage?:React.ReactNode;readOnly?:boolean; phone?:boolean;administrator?:boolean}) {
+export function AgentManagementPanel({userId, readOnly = false, phone = false,administrator=false,usage}: {userId:string;usage?:React.ReactNode;readOnly?:boolean; phone?:boolean;administrator?:boolean}) {
   const client = useQueryClient();
-  const [settingsPage,setSettingsPage] = useState<'api'|'accounts'|'models'|'customers'>('api');
+  const [settingsPage,setSettingsPage] = useState<'api'|'accounts'|'models'|'customers'|'programs'>('api');
   const [expandedProviders,setExpandedProviders] = useState<Set<string>>(()=>new Set());
   const [dialog, setDialog] = useState<ProviderDialog | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -618,8 +619,12 @@ export function AgentManagementPanel({readOnly = false, phone = false,administra
     {([['api','API 上游'],['accounts','官方账号'],['models','模型资料']] as const).map(([id,label])=>
       <button type="button" key={id} role="tab" aria-selected={settingsPage===id} onClick={()=>{setSettingsPage(id);setSearch('');}}>{label}</button>)}
     {administrator&&!readOnly&&<button type="button" role="tab" aria-selected={settingsPage==='customers'} onClick={()=>setSettingsPage('customers')}>模型 API</button>}
+    <button type="button" role="tab" aria-label="Agent 程序" aria-selected={settingsPage==='programs'} onClick={()=>setSettingsPage('programs')}><span className="program-tab-prefix">Agent </span>程序</button>
   </div>;
   const tabs=phone ? <div className="phone-provider-nav">{pages}{usage}</div> : pages;
+  if(settingsPage==='programs')return <div className="agent-management-page">
+    <AgentPrograms userId={userId} navigation={tabs} canManage={administrator && !readOnly} canEdit={!readOnly}/>
+  </div>;
   if(settingsPage==='customers'&&administrator&&!readOnly)return <div className="agent-management-page">{tabs}<CustomerKeys/></div>;
   const navigation=<>
     {tabs}

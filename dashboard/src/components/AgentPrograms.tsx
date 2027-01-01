@@ -6,6 +6,7 @@ import { formatDisplayTimestamp } from '../lib/display-clock';
 import { Dialog } from './Dialog';
 import { AgentIcon } from './AgentIcon';
 import { TableFrame } from './table/DataTable';
+import './SettingsPanel.css';
 
 const labels = { installed: '已安装', missing: '未安装', error: '检测失败', unsupported: '不支持检测' };
 const actions = { install: '安装', update: '更新', uninstall: '卸载' };
@@ -64,9 +65,11 @@ function CommandEditor({ row, value, editable, onClose }: {
   </Dialog>;
 }
 
-export function AgentPrograms({ userId, canManage, settings, canEdit }: {
-  userId: string; canManage: boolean; settings?: Record<string, string>; canEdit: boolean;
+export function AgentPrograms({ userId, canManage, navigation, canEdit }: {
+  userId: string; canManage: boolean; navigation: React.ReactNode; canEdit: boolean;
 }) {
+  const {data, error} = useQuery({queryKey: ['settings'], queryFn: () => api.settings.get()});
+  const settings = data?.settings;
   const [editing, setEditing] = useState<{row: AgentProgram; value: string} | null>(null);
   const editable = (row: AgentProgram) => row.executable ? canManage : canEdit;
   const client = useQueryClient();
@@ -146,14 +149,19 @@ export function AgentPrograms({ userId, canManage, settings, canEdit }: {
     change.mutate({ row, action });
   }
 
-  return <section className="settings-panel-section agent-programs" aria-label="Agent 程序管理">
-    <div className="agent-programs-heading">
-      <h4>Agent 程序{rows && <span>已安装 {rows.filter(row => row.status === 'installed').length} / {rows.length}</span>}</h4>
-      <button type="button" disabled={list.isFetching} onClick={() => { setErrors({}); void list.refetch(); void progress.refetch(); }}>
-        <RefreshCw size={14} className={list.isFetching ? 'animate-spin' : ''} aria-hidden="true" />
-        {list.isFetching ? '检测中…' : '刷新'}
-      </button>
+  return <>
+    <div className="agent-management-navigation">
+      {navigation}
+      <div className="agent-provider-toolbar program-toolbar">
+        {rows && <span aria-live="polite">已安装 {rows.filter(row => row.status === 'installed').length} / {rows.length}</span>}
+        <button type="button" className="agent-management-button" disabled={list.isFetching} onClick={() => { setErrors({}); void list.refetch(); void progress.refetch(); }}>
+          <RefreshCw size={14} className={list.isFetching ? 'animate-spin' : ''} aria-hidden="true" />
+          {list.isFetching ? '检测中…' : '刷新'}
+        </button>
+      </div>
     </div>
+    <section className="agent-programs" aria-label="Agent 程序管理">
+    {error && <p role="alert">设置加载失败，{error.message}</p>}
     {list.error && <p role="alert">{list.error.message}</p>}
     {progress.error && <p role="alert">进度获取失败，请刷新核对操作结果。</p>}
     {rows?.map(({ agent }) => {
@@ -207,5 +215,6 @@ export function AgentPrograms({ userId, canManage, settings, canEdit }: {
     {rows?.some(row => row.status !== 'unsupported' && !row.latestVersion) &&
       <p className="agent-program-note">部分发布信息暂时无法获取，可稍后刷新。</p>}
     {editing && <CommandEditor row={editing.row} value={editing.value} editable={editable(editing.row)} onClose={() => setEditing(null)} />}
-  </section>;
+    </section>
+  </>;
 }

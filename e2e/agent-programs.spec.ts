@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('settings lists registered programs, checks usage and refreshes after installing, updating and confirming removal', async ({ page }, info) => {
+test('Agent configuration lists registered programs, checks usage and refreshes after installing, updating and confirming removal', async ({ page }, info) => {
   const auth = await (await page.request.get('/api/auth/status')).json();
   const login = await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: { username: 'e2e-admin', password: 'test-password' },
@@ -43,10 +43,26 @@ test('settings lists registered programs, checks usage and refreshes after insta
   await page.goto('/');
   await page.getByTitle('My account', { exact: true }).click();
   const platform = page.getByRole('dialog', { name: '平台管理', exact: true });
-  await platform.getByRole('button', { name: '平台设置', exact: true }).click();
-  await expect(platform.getByRole('button', { name: 'Agent 程序', exact: true })).toHaveAttribute('aria-current', 'page');
+  await platform.getByRole('button', { name: 'Agent 配置', exact: true }).click();
+  const programs = platform.getByRole('tab', { name: 'Agent 程序', exact: true });
+  await programs.click();
+  await expect(programs).toHaveAttribute('aria-selected', 'true');
+  await expect(platform.getByRole('heading', {name: /Agent 程序/})).toHaveCount(0);
   const table = platform.getByRole('table', { name: 'Agent 程序版本' });
   await expect(table.getByRole('row')).toHaveCount(agents.length + 1);
+  const installed = platform.getByText(/^已安装 \d+ \/ \d+$/);
+  const refresh = platform.getByRole('button',{name:'刷新',exact:true});
+  async function checkToolbar(width:number) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(programs).toBeInViewport({ratio:1});
+    await expect(installed).toBeInViewport();
+    const controls = width >= 1000 ? [programs, installed, refresh] : [installed, refresh];
+    const positions = await Promise.all(controls.map(async item => {
+      const {y,height} = (await item.boundingBox())!;
+      return y+height/2;
+    }));
+    expect(Math.max(...positions)-Math.min(...positions)).toBeLessThan(2);
+  }
   await expect(table.getByRole('button', { name: /^编辑 / })).toHaveCount(agents.length);
   const edit = table.getByRole('button', { name: '编辑 Codex' });
   const editor = page.getByRole('dialog', { name: '编辑 Codex', exact: true });
@@ -56,7 +72,7 @@ test('settings lists registered programs, checks usage and refreshes after insta
   await expect(pi).toContainText('未安装');
   await expect(pi).toContainText('2026-12-29 19:51');
   for (const width of [1280, 320, 390]) {
-    await page.setViewportSize({ width, height: 844 });
+    await checkToolbar(width);
     await expect(pi.getByRole('button', { name: '安装 Pi' })).toBeInViewport();
     const name = table.getByRole('rowheader', { name: 'openCode', exact: true });
     expect(await name.locator('span').first().evaluate(el => {
@@ -111,7 +127,7 @@ test('settings lists registered programs, checks usage and refreshes after insta
   await expect(table.getByRole('button', { name: '更新 Codex' })).toBeEnabled();
   await expect(remove).toHaveCount(0);
   for (const width of [1280, 320, 390]) {
-    await page.setViewportSize({ width, height: 844 });
+    await checkToolbar(width);
     await expect(progress).toBeInViewport();
     expect(await table.evaluate(el => el.scrollWidth <= el.parentElement!.clientWidth + 1)).toBe(true);
     expect(await progress.evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
@@ -123,8 +139,8 @@ test('settings lists registered programs, checks usage and refreshes after insta
   await page.setViewportSize({ width: 1280, height: 844 });
   await page.reload();
   await page.getByTitle('My account', { exact: true }).click();
-  await platform.getByRole('button', { name: '平台设置', exact: true }).click();
-  await expect(platform.getByRole('button', { name: 'Agent 程序', exact: true })).toHaveAttribute('aria-current', 'page');
+  await platform.getByRole('button', { name: 'Agent 配置', exact: true }).click();
+  await programs.click();
   await expect(progress).toContainText('12s');
   await edit.click();
   await expect(input).toHaveValue('codex --profile test --yolo');
