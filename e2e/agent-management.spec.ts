@@ -578,7 +578,17 @@ test('shares a single header and one line per upstream and Key across mixed prot
   const unavailable=table.getByRole('button',{name:'更新 gemini 的余额和用量'});
   await expect(unavailable).toHaveText('不支持');
   await expect(unavailable).toHaveAccessibleDescription('该 Provider 未声明余额接口');
-  await expect(table.getByRole('columnheader',{name:'今日费用'})).toHaveCSS('font-weight','500');
+  const header=table.getByRole('columnheader',{name:'今日费用'});
+  await expect(header).toHaveCSS('font-weight','500');
+  const tabs=page.getByRole('tablist',{name:'Agent 配置页面'});
+  const active=tabs.getByRole('tab',{selected:true});
+  await expect(active).toHaveCSS('border-bottom-width','0px');
+  await expect(active).toHaveCSS('border-radius','6px');
+  await expect(active).toHaveCSS('background-color',await header.evaluate(el=>getComputedStyle(el).backgroundColor));
+  await expect(tabs.getByRole('tab',{name:'官方账号'})).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+  await page.mouse.move(0,0);
+  await expect(header.locator('.smart-table-sort svg')).toHaveCSS('opacity','0');
+  await page.getByRole('dialog',{name:'平台管理',exact:true}).screenshot({path:info.outputPath('agent-config.png')});
   for(const width of [1603,1550,1280,960]){
     await page.setViewportSize({width,height:840});
     await expect(rows.last().getByRole('cell')).toHaveCount(11);

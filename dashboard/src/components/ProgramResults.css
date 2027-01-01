@@ -173,19 +173,7 @@
 }
 .program-output-switch {
   display: flex;
-  gap: 18px;
-  border-bottom: 1px solid var(--border);
-}
-.program-detail .program-output-switch button {
-  padding-block: 7px;
-  border-bottom: 2px solid transparent;
-  color: var(--text-secondary);
-  font-size: var(--text-ui-13);
-}
-.program-detail .program-output-switch button[aria-pressed=true] {
-  border-color: var(--accent);
-  color: var(--accent-ink);
-  font-weight: 600;
+  gap: 4px;
 }
 
 .program-log-dialog > div:has(> .program-run-actions) {

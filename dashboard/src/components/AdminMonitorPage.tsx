@@ -9,7 +9,7 @@ import { TableActionButton, TableActions } from './table/TableActions';
 import {loginDevice} from '../lib/login-device';
 import { RowActionsMenu } from './table/RowActionsMenu';
 import { tableTime, useTableModel } from './table/use-table-model';
-import { DataTable, TableExpandButton, TableStateRow } from './table/DataTable';
+import { TableSpanningCell, DataTable, TableExpandButton, TableStateRow } from './table/DataTable';
 import { Children, isValidElement, type ReactElement, Fragment, createContext, useContext, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -285,7 +285,7 @@ export function AdminMonitorPage({ ownedProjectIds, onBack, onOpenSession, canWr
 
         {showStatusHelp && <StatusGuide />}
 
-          <DataTable label="用户监控" model={usersTable} resetPageKey={search} fitWidth expandable actions actionsWidth={100} className="mb-3 monitor-tree" columnWidths={['w-[18%]','w-[10%]','w-24','w-20','w-24','w-[11%]','w-[12%]','','w-[13%]']}
+          <DataTable label="用户监控" model={usersTable} resetPageKey={search} fitWidth expandable actions actionsWidth={62} className="mb-3 monitor-tree" columnWidths={['w-[14%]','w-[8%]','w-[8%]','w-[6.5%]','w-[8%]','w-[12%]','w-[12%]','','w-[14%]']}
             loading={isLoading} error={!data && error ? error instanceof Error ? error.message : '监控数据加载失败' : undefined}
             onRetry={() => { void refetch(); }} empty={usersTable.rows.length === 0} emptyMessage="没有匹配的用户、项目或 agent">
             {usersTable.rows.map(({ user, projects }) => {
@@ -461,7 +461,7 @@ function ProjectTree({ userId, project, sessions, collapsed, onToggle, reference
       <td>{project.is_active?'当前项目':project.is_open?'已打开':'未打开'}</td>
       <td/><td>{tabs.length}</td><td>{sessions.filter(session=>ACTIVE_STATUSES.has(session.status)).length}</td>
       <td><MemoryTotal {...projectMemory(sessions)}/></td>
-      <td colSpan={3} title={project.path??undefined}>{project.path||'未关联'}</td>
+      <TableSpanningCell columnCount={3} title={project.path??undefined}>{project.path||'未关联'}</TableSpanningCell>
       <td>{controls}</td>
     </tr>}>
       {tabs.map((tab) => <TabRow key={`${tab.kind}:${tab.id}`} userId={userId} projectId={project.id!} tab={tab} session={sessionById.get(tab.id)} referenceTime={referenceTime} onOpen={() => project.id && onOpenSession(project.id, tab.id)} onChanged={onChanged} />)}
@@ -572,11 +572,11 @@ function TabRow({ userId, projectId, tab, session, referenceTime, onOpen, onChan
         {actionError && <div className="mt-1 text-ui-10" style={{ color: 'var(--error)' }}>{actionError}</div>}
       </td>
       <td >{session ? <ExecutionState session={session} /> : <span style={{ color: 'var(--text-muted)' }}>会话状态未知</span>}</td>
-      <td colSpan={3}>
+      <TableSpanningCell columnCount={3}>
         {session ? <OutputInsight session={session} /> : <span style={{ color: 'var(--text-muted)' }}>—</span>}
-      </td>
+      </TableSpanningCell>
       <SessionResources session={session} />
-      <td colSpan={2} title={session?.task}>{kindLabel}{session && session.task !== tab.name ? ' · '+session.task : ''}</td>
+      <TableSpanningCell columnCount={2} title={session?.task}>{kindLabel}{session && session.task !== tab.name ? ' · '+session.task : ''}</TableSpanningCell>
       <td title={absoluteTime(session?.last_activity_at??null)}>{relativeTime(session?.last_activity_at??null,referenceTime)}</td>
       <td className="text-right">
         <TableActions>
@@ -621,9 +621,9 @@ function BackgroundSessionRow({ session, referenceTime, onOpen }: { session: Adm
     <tr className="tree-child">
       <td/><td className="tree-label"><button onClick={onOpen} disabled={!canOpenSessions} className="flex min-w-0 items-center gap-2 text-left"><TerminalSquare className="h-4 w-4 shrink-0" style={{ color: 'var(--text-muted)' }} /><span className="min-w-0"><span className="block truncate font-semibold" title={session.task}>{session.task}</span></span></button></td>
       <td ><ExecutionState session={session} /></td>
-      <td colSpan={3}><OutputInsight session={session} /></td>
+      <TableSpanningCell columnCount={3}><OutputInsight session={session} /></TableSpanningCell>
       <SessionResources session={session} />
-      <td colSpan={2}>{sessionType(session)} · 后台会话</td>
+      <TableSpanningCell columnCount={2}>{sessionType(session)} · 后台会话</TableSpanningCell>
       <td title={absoluteTime(session.last_activity_at)}>{relativeTime(session.last_activity_at, referenceTime)}</td>
       <td><TableActions><TableActionButton onClick={onOpen} disabled={!canOpenSessions} style={{ color: 'var(--accent)' }} aria-label={`打开后台会话 ${session.task}`}><ExternalLink className="h-3.5 w-3.5" /></TableActionButton></TableActions></td>
     </tr>

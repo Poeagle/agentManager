@@ -610,8 +610,8 @@ test('daily usage fits a short account list and keeps platform reconciliation se
     const projectView = new URL(route.request().url()).searchParams.get('group_by')==='project';
     const external_usage={requests:199,estimated_usd:15.6414};
     const rows = projectView ? Array.from({length:12},(_,i)=>({...idle,key:String(i),name:'项目 '+(i+1),external_usage:i===0?external_usage:undefined}))
-      : [{...active,children:[{...active,name:'项目 1',external_usage}]}, {...idle,key:'wallet',name:'gpt'},
-         {...idle,key:'free',name:'ym'}, {...idle,key:'other',name:'gpt'}];
+      : [{...active,children:[{...active,name:'项目 1',external_usage,usage:{...usage,requests:5419,tool_calls:5209,tokens:{total_tokens:705546057,input_tokens:704101454,cached_input_tokens:695733733,output_tokens:1444603,reasoning_output_tokens:184078}}}]}, {...idle,key:'wallet',name:'gpt'},
+         {...idle,key:'free',name:'ym'}, {...idle,key:'other',name:'test · t1 API 余额暂不可用',usage:{...usage,complete:false,requests:12125,tool_calls:23512,tokens:{...usage.tokens,output_tokens:413178,reasoning_output_tokens:226365}}}];
     return route.fulfill({json:{usage,breakdown:{dimensions:projectView?['project']:['engine','project'],rows},
       reconciliation:{projects:[{account:'alex',project:'项目 1',requests:818,total_usd:66.69,mine_usd:63.69,others_usd:1,pending_usd:2,pending_requests:2}],assigned:815,missing_project:72,unassigned:1098,unassigned_tokens:156692315,copies:0,inherited:0}}});
   });
@@ -622,10 +622,13 @@ test('daily usage fits a short account list and keeps platform reconciliation se
   const table = dialog.getByRole('table');
   const audit = dialog.getByLabel('平台用量对账');
   await expect(table).toContainText('91.20');
+  await expect(table).toContainText('≥102.05M');
   await expect(table).toContainText('94%');
   await expect(audit).toHaveCount(0);
   await expect(dialog).not.toContainText(/全平台请求|项目金额核对|待确认/);
   await page.mouse.move(0,0);
+  await expect(table.locator('tbody td').first()).toHaveCSS('padding-right','4px');
+  expect(await table.locator('thead .smart-table-sort span').evaluateAll(labels=>labels.filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.textContent))).toEqual([]);
   await dialog.screenshot({path:info.outputPath('report.png')});
   expect((await dialog.boundingBox())!.height).toBeLessThan(350);
   await expect(dialog.getByRole('group',{name:'今日用量明细分页'})).toHaveCount(0);
@@ -641,6 +644,9 @@ test('daily usage fits a short account list and keeps platform reconciliation se
   await expect(filter).toHaveCSS('opacity','1');
   await table.getByRole('button',{name:'展开 alex'}).press('Enter');
   await expect(table.getByText('项目 1')).toBeVisible();
+  const expanded = table.getByRole('row',{name:/项目 1 /}).first();
+  for(const count of ['705.55M','5.42K','5.21K']) await expect(expanded).toContainText(count);
+  expect(await scroll.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(0);
   const extra=table.getByRole('row',{name:/平台外用量（按目录）/});
   await expect(extra).toContainText('199 次 · 15.64 USD');
   await dialog.screenshot({path:info.outputPath('external.png')});
@@ -656,7 +662,7 @@ test('daily usage fits a short account list and keeps platform reconciliation se
   await page.setViewportSize({width:390,height:844});
   await dialog.screenshot({path:info.outputPath('report-mobile.png')});
   expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
-  await expect(table.getByText('102.05M')).toBeInViewport({ratio:1});
+  await expect(table.getByText('102.05M',{exact:true})).toBeInViewport({ratio:1});
   const account = table.getByRole('rowheader').first();
   const left = (await account.boundingBox())!.x;
   await scroll.evaluate(el=>{el.scrollLeft=el.scrollWidth;});

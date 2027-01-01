@@ -200,11 +200,6 @@ export function SettingsModal({ userId, onClose, readOnly = false, embedded = fa
                     onClick={() => setActivePage(item.id)}
                     aria-current={active ? 'page' : undefined}
                     className="flex w-full items-center gap-2 rounded-md text-left font-medium transition-colors"
-                    style={{
-                      color: active ? 'var(--accent)' : 'var(--text-secondary)',
-                      background: active ? 'var(--bg-secondary)' : 'transparent',
-                      boxShadow: active ? 'inset 0 0 0 1px var(--border)' : 'none',
-                    }}
                   >
                     <Icon className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">{item.label}</span>

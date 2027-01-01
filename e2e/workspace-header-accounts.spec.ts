@@ -358,8 +358,8 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   await expect(title).toHaveCount(0);
   await expect(subscription).toBeVisible();
   for (const tab of [first,subscription]) {
-    await expect(tab.locator('.ci-provider-tab-name')).toHaveCSS('font-size','16px');
-    await expect(tab.locator('.ci-provider-tab-name')).toHaveCSS('font-weight',tab===first?'700':'600');
+    await expect(tab.locator('.ci-provider-tab-name')).toHaveCSS('font-size','13px');
+    await expect(tab.locator('.ci-provider-tab-name')).toHaveCSS('font-weight',tab===first?'600':'500');
     if (tab===first) await expect(tab.locator('.ci-provider-tab-value')).toHaveCSS('font-size','13px');
   }
   await firstRow.screenshot({path:testInfo.outputPath('usage-title.png')});

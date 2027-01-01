@@ -1,12 +1,4 @@
-.ci-interval {
- display:inline-flex;
- gap:2px;
- padding:2px;
- border-radius:6px;
- background:var(--bg-tertiary);
-}
-.ci-interval button { padding:0 9px; border-radius:4px; color:var(--text-secondary); }
-.ci-interval button[aria-pressed=true] {color:var(--accent); background:var(--bg-primary);}
+.ci-interval {display:inline-flex;gap:4px;}
 .ci-analysis,.ci-ranking-detail {
  --series:var(--accent);
  container-type:inline-size;

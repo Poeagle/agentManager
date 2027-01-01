@@ -183,39 +183,10 @@
   }
 }
 /* One-line, dense financial table. Keep status and group secondary to model and spend. */
-.manager-ui .library-entries > .data-table {
-  table-layout: auto;
-  font-size: var(--type-label);
-  line-height: var(--type-ui-leading);
-  font-variant-numeric: tabular-nums;
-}
-.manager-ui .library-entries > .data-table > thead > tr > th {
-  height: 40px;
-  padding: 6px;
-  font-size: var(--type-secondary);
-  font-weight: var(--type-medium);
-  color: var(--text-secondary);
-  background: color-mix(in srgb, var(--text-primary) 4%, var(--ops-surface));
-}
-.library-entries > .data-table > thead .smart-table-heading {
-  gap: 2px;
-  justify-content: flex-start;
-}
-.library-entries > .data-table > thead .smart-table-sort {
-  min-width: max-content;
-  gap: 2px;
-}
-.library-entries > .data-table > thead .smart-table-filter {
-  padding: 4px 1px;
-}
-.library-entries > .data-table > thead th[aria-sort='none'] .smart-table-sort svg {
-  opacity: .38;
-}
-@media (hover:hover) and (pointer:fine) {
-  .library-entries th:not(:hover, :focus-within) .smart-table-filter:not([data-filter-active], [aria-expanded='true']) {
-    opacity: 0;
-  }
-}
+.manager-ui .library-entries > .data-table {table-layout:auto;}
+.library-entries > .data-table > thead > tr > th {padding-inline:6px;}
+.library-entries > .data-table > thead .smart-table-sort {min-width:max-content;}
+.library-entries > .data-table > thead .smart-table-filter {padding-inline:1px;}
 .library-entries > .data-table > thead .table-actions-column {
   width: 1%;
   min-width: 0;
@@ -223,7 +194,6 @@
 }
 .manager-ui .library-entries > .data-table > tbody > tr:is(.library-row,.library-parent) > td {
   padding: 7px 6px;
-  border-bottom-color: color-mix(in srgb, var(--text-primary) 12%, transparent);
 }
 .manager-ui .library-entries > .data-table > tbody > .library-parent > td {
   background: color-mix(in srgb, var(--text-primary) 2.5%, var(--ops-surface));
@@ -281,7 +251,7 @@
   text-align: right;
 }
 .library-entries > .data-table > thead th:is(:nth-child(5), :nth-child(n + 7)) .smart-table-heading {
-  justify-content: flex-end;
+  justify-content: flex-start;
   flex-direction: row-reverse;
 }
 .library-entries > .data-table > thead th:is(:nth-child(5), :nth-child(n + 7)) .smart-table-sort {

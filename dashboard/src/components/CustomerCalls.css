@@ -22,21 +22,7 @@
 .customer-keys.ck-calls {
   padding-top: 0;
 }
-.ck-calls > nav {
-  border-bottom: 1px solid var(--border);
-  gap: 20px;
-}
-.ck-calls > nav button {
-  font-weight: 500;
-  padding: 0 2px 8px;
-  border-bottom: 2px solid transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-.ck-calls > nav button[aria-pressed='true'] {
-  border-color: var(--accent);
-  color: var(--accent);
-}
+.ck-calls > nav { gap:4px; }
 .ck-calls .ck-clients {
   border: 0;
   padding-top: 0;
@@ -185,22 +171,7 @@
 .manager-dialog.ck-request > header {
   padding-block: 0;
 }
-.ck-request-tabs {
-  display: flex;
-  gap: 18px;
-}
-.ck-request-tabs button {
-  padding: 10px 1px 8px;
-  border-bottom: 2px solid transparent;
-  color: var(--text-secondary);
-  font-size: var(--text-ui-13);
-  font-weight: 600;
-  cursor: pointer;
-}
-.ck-request-tabs button[aria-selected='true'] {
-  color: var(--accent);
-  border-color: currentColor;
-}
+.ck-request-tabs {display:flex;gap:4px;}
 .manager-dialog.ck-request > div {
   display: flex;
   padding: 0;

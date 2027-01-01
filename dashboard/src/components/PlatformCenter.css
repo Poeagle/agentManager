@@ -71,7 +71,6 @@
   min-width: 0;
   width: 100%;
   gap: 8px;
-  border-bottom: 1px solid var(--border);
 }
 .phone-provider-nav .agent-management-tabs {
   flex: 1;
@@ -92,7 +91,6 @@
   font-size: min(var(--provider-body), max(14px, 4.1vw));
   font-weight: 500;
 }
-.phone-provider-nav .agent-management-tabs button[aria-selected=true],
 .phone-provider-usage {
   color: var(--accent-ink);
   font-weight: 600;

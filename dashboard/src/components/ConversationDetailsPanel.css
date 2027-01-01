@@ -10,28 +10,10 @@
 .conversation-detail-tabs {
   display: flex;
   flex: none;
-  gap: 10px;
-  border-bottom: 1px solid var(--border);
+  gap: 4px;
+  overflow-x:auto;
 }
-.conversation-detail-tabs button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 8px 12px;
-  border-bottom: 2px solid transparent;
-  font-size: var(--text-ui-13);
-  white-space: nowrap;
-  color: var(--text-secondary);
-}
-.conversation-detail-tabs button[aria-selected="true"] {
-  border-color: var(--accent);
-  color: var(--accent);
-  font-weight: 650;
-}
-.conversation-detail-tabs button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
+.conversation-detail-tabs button {display:inline-flex;align-items:center;gap:5px;}
 .conversation-cache-count {
   padding-inline: 6px;
   border-radius: 10px;

@@ -1336,7 +1336,7 @@ export function ProjectDashboard({ ownerId, onOpenProject, onOpenSession, projec
             {projectTable.active && <div className="flex items-center gap-3 text-xs" style={{ color: 'var(--text-secondary)' }}>
               <span>{projectTable.rows.length} / {projects.length} 个项目</span><TableActionButton  onClick={projectTable.reset}>清除排序和筛选</TableActionButton>
             </div>}
-            <DataTable label="项目列表" className={allColumns ? undefined : "workspace-project-directory"} model={projectTable} resetPageKey={searchQuery} minWidth={936} expandable actions columnWidths={['w-[166px]', 'w-[120px]', 'w-[120px]', '', 'w-[164px]', 'w-[128px]']}
+            <DataTable label="项目列表" className={allColumns ? undefined : "workspace-project-directory"} model={projectTable} resetPageKey={searchQuery} minWidth={936} expandable actions columnWidths={['w-[196px]', 'w-[120px]', 'w-[120px]', '', 'w-[164px]', 'w-[128px]']}
               loading={loadingProjects} error={projectsError?.message} onRetry={() => { void queryClient.invalidateQueries({ queryKey: ['projects'] }); }}
               empty={projectTable.rows.length === 0} emptyMessage={searchQuery || projectTable.active ? '没有匹配的项目' : canCreateProjects ? '暂无项目，添加项目目录后即可开始。' : '暂无本人创建的项目。'}>{projectTable.rows.map((project) => {
                   const expanded = expandedProjects.has(project.id);

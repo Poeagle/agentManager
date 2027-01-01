@@ -21,27 +21,7 @@
 .remote-panel button:enabled { cursor: pointer; }
 .remote-panel .pair-link:hover { color: var(--accent-ink); }
 .remote-panel button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
-.pair-switch {
-  width: fit-content;
-  padding: 3px;
-  gap: 2px;
-  margin: 0;
-  border-radius: 9px;
-  background: var(--bg-secondary);
-}
-.pair-switch button {
-  padding: 6px 18px;
-  border-radius: 7px;
-  color: var(--text-secondary);
-  font-size: var(--text-ui-13);
-  font-weight: 500;
-}
-.pair-switch button[aria-pressed=true] {
-  background: var(--bg-primary);
-  color: var(--accent-ink);
-  box-shadow: inset 0 0 0 1px var(--border),0 1px 3px #0000000a;
-  font-weight: 600;
-}
+.pair-switch {width:fit-content;gap:4px;margin:0;}
 .remote-panel fieldset, .pair-join, .pair-code { min-width: 0; margin: 0; padding: 0; border: 0; }
 .remote-panel fieldset, .pair-row { display: grid; gap: 16px; }
 .pair-row { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }

@@ -10,13 +10,12 @@
 .permission-tabs,.permission-actions,.permission-tools,.permission-footer,.permission-fields {
   display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0;
 }
-.permission-tabs {flex:none;flex-wrap:nowrap;overflow-x:auto;border-bottom:1px solid var(--border);gap:18px;scrollbar-width:thin}
+.permission-tabs {flex:none;flex-wrap:nowrap;overflow-x:auto;gap:8px;scrollbar-width:thin}
 .permission-tabs button,.permission-footer button,.permission-create,.permission-actions button,.permission-save {
   display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:none;color:var(--text-secondary);white-space:nowrap;
 }
-.permission-tabs button {min-height:32px;font-weight:var(--type-medium);border-bottom:2px solid transparent;padding:0 2px;font-size:var(--type-label)}
-.permission-tabs button[aria-pressed=true],.permission-actions button[aria-pressed=true] {color:var(--accent);border-color:var(--accent);font-weight:var(--type-strong)}
-.permission-tabs button:hover,.permission-actions button:hover,.permission-name:hover {color:var(--accent)}
+.permission-actions button[aria-pressed=true] {color:var(--accent);border-color:var(--accent);font-weight:var(--type-strong)}
+.permission-actions button:hover,.permission-name:hover {color:var(--accent)}
 .permission-directory {display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;padding:10px 12px;gap:8px}
 .permission-scroll {min-height:0;overflow:auto;scrollbar-width:thin}
 .permission-search {display:flex;align-items:center;gap:6px;min-width:0;flex:1;max-width:304px;color:var(--text-secondary);border:1px solid var(--border);border-radius:6px;background:var(--bg-primary)}
@@ -41,10 +40,9 @@
 .permission-users-sidebar .permission-search {min-width:0;max-width:none}
 .permission-center .permission-users-sidebar .permission-create {width:32px;height:32px;padding:0}
 .permission-user-list {display:flex;flex-direction:column;gap:2px;overflow:auto;scrollbar-width:thin}
-.permission-subjects {display:flex;gap:2px;padding:3px;border-radius:6px;background:var(--bg-secondary)}
-.permission-subjects button {flex:1;min-height:26px;font-weight:var(--type-medium);border-radius:4px;color:var(--text-secondary)}
-.permission-users-sidebar .permission-subjects button[aria-pressed=true] {background:var(--bg-primary);box-shadow:0 1px 3px #0001}
-.permission-categories>[role=group] {display:flex;align-items:center;gap:14px;flex:none}
+.permission-subjects {display:flex;gap:4px}
+.permission-subjects button {flex:1}
+.permission-categories>[role=group] {display:flex;align-items:center;gap:4px;flex:none}
 .permission-categories>[role=group]+[role=group]::before {content:'';height:14px;border-left:1px solid var(--border)}
 .permission-resources-only {display:flex;flex:1;min-height:0;min-width:0}
 .permission-resources-only .permission-user-content {flex:1}
@@ -107,7 +105,7 @@
 .permission-detail .table-wrap {max-height:clamp(240px,46dvh,540px);scrollbar-width:thin}
 .permission-user-content .permission-detail .table-wrap {max-height:max(220px,calc(100cqh - 150px))}
 .permission-detail .data-table select {width:100%;max-width:148px;font-size:var(--type-secondary);min-height:26px;height:26px;padding:1px 6px}
-.manager-ui .permission-detail :is(.feature-table,.engine-access-table,.project-permission-table,.agent-permission-table,.knowledge-permission-table)>.data-table>tbody>tr:not(.table-detail-row)>td {padding-block:3px}
+.permission-detail .data-table td:has(select) {padding-block:5px}
 .permission-detail .data-table input[type=checkbox] {width:15px;height:15px;vertical-align:middle;cursor:pointer}
 .permission-detail .data-table input:disabled {opacity:.55;cursor:not-allowed}
 .permission-detail .data-table tr[data-changed=true]>td {background:var(--selection)}

@@ -91,8 +91,8 @@
 .ci-wallet-list .wallet-open { margin-inline-start: auto; }
 .manager-dialog.wallet-dialog > header { padding-block: 0; gap: 18px; }
 .wallet-dialog > header h3 { flex: 0 1 auto; }
-.wallet-dialog .ci-tabs { flex: 1; margin: 0; border: 0; gap: 14px; }
-.wallet-dialog .ci-tabs button { white-space: nowrap; min-height: 42px; }
+.wallet-dialog .ci-tabs { flex: 1; margin: 0; border: 0; gap: 4px; }
+.wallet-dialog .ci-tabs button { white-space: nowrap; }
 .wallet-dialog .ci-tabs button:focus-visible { outline-offset: -3px; border-radius: 4px; }
 .wallet-dialog .wallet-fields:empty { display: none; }
 .wallet-dialog .wallet-fields { gap: 8px 20px; }

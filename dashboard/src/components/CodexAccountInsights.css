@@ -11,9 +11,7 @@
 .ci-button:disabled{opacity:.45;cursor:not-allowed;}
 .ci-button:hover:not(:disabled){border-color:var(--accent);color:var(--accent);}
 .ci-link{display:flex;align-items:center;gap:3px;color:var(--accent);font-size:var(--text-ui-12);}
-.ci-tabs{display:flex;gap:24px;border-bottom:1px solid var(--border);margin-bottom:10px;}
-.ci-tabs button{padding:5px 4px 6px;border-bottom:2px solid transparent;color:var(--text-secondary);font-size:var(--text-ui-13);line-height:1.375rem;}
-.ci-tabs button[aria-selected=true]{border-color:var(--accent);color:var(--accent);font-weight:600;}
+.ci-tabs{display:flex;gap:4px;margin-bottom:10px;}
 .ci-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0 0 4px;}
 .ci-toolbar label{display:flex;gap:6px;align-items:center;color:var(--text-secondary);}
 .ci-toolbar select{min-width:66px;text-align:center;}
@@ -24,10 +22,8 @@
  box-sizing:border-box;height:28px;min-height:28px;padding:3px 8px;border-radius:6px;
  font-family:inherit;font-size:var(--text-ui-12);line-height:1.25rem;
 }
-.ci-toolbar .ci-tabs{flex:none;gap:2px;margin:0 5px 0 0;border:0;padding:2px;background:var(--bg-secondary);border-radius:8px;}
-.ci-toolbar .ci-tabs button{border:0;white-space:nowrap;font-weight:500;}
-.ci-toolbar .ci-tabs button[aria-selected=true]{background:var(--bg-primary);box-shadow:0 1px 3px #0001;}
-.ci-toolbar .ci-tabs button:hover,.ci-toolbar .ci-button:hover{color:var(--accent);}
+.ci-toolbar .ci-tabs{flex:none;margin:0 5px 0 0;}
+.ci-toolbar .ci-button:hover{color:var(--accent);}
 .ci-toolbar :focus-visible,.ci-status-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:-1px;}
 .ci-toolbar .ci-button{color:var(--text-secondary);}
 .ci-toolbar .ci-dates{flex-wrap:nowrap;min-width:0;}
@@ -103,7 +99,7 @@
  .codex-insights:not(.ci-claude-report) .ci-usage-table .ci-directory-cell{text-align:left;}
  .codex-insights:not(.ci-claude-report) .ci-usage-table th[aria-label="工作目录"] .smart-table-heading{justify-content:flex-start;}
 }
-.ci-table th{position:sticky;top:0;z-index:1;text-align:left;border-bottom:1px solid var(--border);}
+.ci-table th{position:sticky;top:0;z-index:1;text-align:left;}
 .ci-table tr:last-child td{border-bottom:0;}
 .ci-usage-table th:nth-child(n+3),.ci-usage-table td:nth-child(n+3){text-align:right;font-variant-numeric:tabular-nums;}
 .ci-directory-cell{color:var(--text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
@@ -151,7 +147,6 @@
 .manager-ui .ci-usage-table .smart-table-sort{gap:2px;overflow:visible;}
 .ci-usage-table .smart-table-sort>span{overflow:visible;text-overflow:clip;}
 .manager-ui .ci-usage-table .smart-table-filter{padding:2px;}
-.ci-usage-table th[aria-sort=none] .smart-table-sort svg,.ci-usage-table .smart-table-filter:not([style]) svg{opacity:.56;}
 .ci-usage-table th:is(:hover,:focus-within) svg{opacity:1;}
 .manager-ui .ci-header-details{font-size:var(--text-ui-11);line-height:1.125rem;}
 .ci-header-summary{gap:12px;padding:4px 0;font-variant-numeric:tabular-nums;}
@@ -180,7 +175,7 @@
 .ci-pagination>span:has(+.ci-status-toggle){margin:0;}
 .ci-usage-cost,.ci-token-cost{white-space:nowrap;}
 .ci-point-price,.ci-token-cost{color:var(--text-secondary);font-weight:400;font-size:var(--text-ui-11);}
-.ci-provider-tabs{gap:12px;overflow-x:auto;scrollbar-width:thin;}
+.ci-provider-tabs{padding-block:6px;overflow-x:auto;scrollbar-width:thin;}
 .ci-provider-tabs button{flex:none;max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .ci-provider-tabs button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;}
 .codex-insights>.ci-header-details{margin-bottom:6px;}
@@ -188,9 +183,8 @@
 
 /* Account overview and usage share the original compact report scale, not the management grid. */
 .manager-ui.ci-provider-dialog {
-  --type-table-heading:var(--text-ui-12);
-  --type-content:var(--text-ui-12);
-  --type-table-leading:1.375rem;
+  --grid-body:var(--text-ui-12);
+  --grid-line:1.375rem;
   --type-ui-leading:1.375rem;
   line-height:1.375rem;
 }
@@ -215,10 +209,8 @@
 .ci-provider-dialog .ci-provider-tabs{grid-column:1;grid-row:1/3;align-self:start;flex:1;min-width:0;margin:0;border:0;}
 .ci-provider-dialog .ci-provider-summary{flex-wrap:wrap;white-space:normal;overflow-wrap:anywhere;flex-shrink:0;}
 .ci-provider-summary>span{max-width:100%;}
-.ci-provider-dialog .ci-provider-tabs button{display:flex;align-items:center;height:40px;padding-block:0;border:0;gap:4px;max-width:min(14rem,100%);}
-.ci-provider-dialog .ci-provider-tabs button[aria-selected=true]{box-shadow:inset 0 -2px var(--accent);}
-.ci-provider-tab-name{overflow:hidden;text-overflow:ellipsis;font-size:16px;font-weight:600;}
-.ci-provider-tabs [aria-selected=true] .ci-provider-tab-name{font-weight:700;}
+.ci-provider-dialog .ci-provider-tabs button{display:flex;align-items:center;gap:4px;max-width:min(14rem,100%);}
+.ci-provider-tab-name{overflow:hidden;text-overflow:ellipsis;}
 .ci-provider-dialog .ci-account-overview{flex:none;max-height:min(30dvh,240px);overflow:auto;margin-bottom:6px;}
 .ci-table.ci-account-table{min-width:100%;table-layout:auto;font-variant-numeric:tabular-nums;}
 .ci-account-table tbody tr{cursor:pointer;}

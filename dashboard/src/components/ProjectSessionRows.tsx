@@ -6,7 +6,7 @@ import type { Session } from '../lib/api';
 import { useStreamStore } from '../lib/websocket';
 import {BranchTools} from './table/BranchTools';
 import {useTablePagination,tablePageRows} from './table/TablePagination';
-import { TableStateRow } from './table/DataTable';
+import { TableSpanningCell, TableStateRow } from './table/DataTable';
 import { tableTime, useTableModel } from './table/use-table-model';
 import { isSessionEnded, signalForSession } from '../lib/session-signal-model';
 
@@ -42,7 +42,7 @@ export function ProjectSessionRows({ projectId, onOpen }: { projectId: string; o
     <td title={session.content_summary??undefined}>{session.content_summary||'—'}</td>
     <td aria-label={'客户端 '+client(session)}>{client(session)}</td>
     <td>{session.signal?.title??session.status}</td>
-    <td colSpan={2}>{tableTime(activity(session))==null?'—':formatDisplayTimestamp(tableTime(activity(session)))}</td>
+    <TableSpanningCell columnCount={2}>{tableTime(activity(session))==null?'—':formatDisplayTimestamp(tableTime(activity(session)))}</TableSpanningCell>
     <td><TableActionButton onClick={()=>onOpen(session.id)}>查看</TableActionButton></td>
   </tr>);
 }

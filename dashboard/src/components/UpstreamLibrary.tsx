@@ -18,7 +18,7 @@ import {
 import { BalanceSummary, balanceError, engineBalanceOptions } from './CodexEngineBalance';
 import { Dialog } from './Dialog';
 import { formatDisplayTimestamp } from '../lib/display-clock';
-import { TableHeaders, TableDetailRow, TableFrame } from './table/DataTable';
+import { TableActionsHeader, TableSpanningCell, TableHeaders, TableDetailRow, TableFrame } from './table/DataTable';
 import { TableActions, TableActionButton } from './table/TableActions';
 import { useTableModel, type TableColumn } from './table/use-table-model';
 import './UpstreamLibrary.css';
@@ -678,9 +678,7 @@ function KeyTable({
           ) : (
             <>
               <TableHeaders model={table} />
-              <th ref={actionsHeader} className="table-actions-column">
-                操作
-              </th>
+              <TableActionsHeader headerRef={actionsHeader} />
             </>
           )
         }
@@ -695,7 +693,7 @@ function KeyTable({
           return (
             <Fragment key={g.baseUrl}>
               <tr className="library-parent">
-                <td colSpan={columnCount}>
+                <TableSpanningCell columnCount={columnCount}>
                   <div className="library-summary">
                     <button
                       type="button"
@@ -731,7 +729,7 @@ function KeyTable({
                       </TableActions>
                     )}
                   </div>
-                </td>
+                </TableSpanningCell>
               </tr>
               {expanded &&
                 items.map((row) => {

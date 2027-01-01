@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { TableExpandButton } from './DataTable';
+import { TableSpanningCell, TableExpandButton } from './DataTable';
 
 // A branch is a single pagination item, so the parent cannot be split from its children.
 export function GroupedRows<T>({
@@ -18,11 +18,11 @@ export function GroupedRows<T>({
   return (
     <>
       <tr className="branch-parent">
-        <td colSpan={2}>
+        <TableSpanningCell columnCount={2}>
           <TableExpandButton expanded={open} label={label} onClick={() => setOpen(!open)} />
           <strong title={label}>{label}</strong>
-        </td>
-        <td colSpan={columns - 2}>{items.length} 项</td>
+        </TableSpanningCell>
+        <TableSpanningCell columnCount={columns - 2}>{items.length} 项</TableSpanningCell>
       </tr>
       {open && items.map((item) => render(item, true))}
     </>

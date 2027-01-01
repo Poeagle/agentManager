@@ -1,5 +1,5 @@
 import { TableActionButton } from './TableActions';
-import { Children, isValidElement, type CSSProperties, type ReactNode, type TdHTMLAttributes } from 'react';
+import { Children, isValidElement, type CSSProperties, type Ref, type ReactNode, type TdHTMLAttributes } from 'react';
 import { Loader2 } from 'lucide-react';
 import { TableColumnHeader } from './TableColumnHeader';
 import type { TableModel } from './use-table-model';
@@ -67,9 +67,13 @@ export function DataTable<T>({ label, model, children, minWidth = 640, fitWidth 
     resetPageKey={JSON.stringify([resetPageKey, model.sort, model.filters])}
     style={fitWidth?undefined:{minWidth:`var(--manager-table-minimum,${minWidth}px)`,'--table-requested':`${minWidth}px`,'--table-natural':`${natural}px`} as CSSProperties}
     columns={!fitWidth&&!columnWidths&&<colgroup>{selectionHeader!==undefined&&<col style={{width:32}}/>}{expandable&&<col style={{'--column-width':'28px'} as CSSProperties}/>}{widths.map((width,i)=><col key={i} style={{'--column-width':`${width}px`} as CSSProperties}/>)}{actions&&<col style={{'--column-width':`${actionWidth}px`} as CSSProperties}/>}</colgroup>}
-    header={<>{selectionHeader!==undefined&&<th style={{width:32}}>{selectionHeader}</th>}{expandable&&<th className="table-expand-column" aria-label="展开详情"/>}{model.columns.map((column,index)=><TableColumnHeader key={column.key} table={model} columnKey={column.key} className={columnWidths?.[index]}/>)}{actions&&<th className="table-actions-column" style={actionsWidth===undefined?undefined:{width:actionsWidth}}>操作</th>}</>}>
+    header={<>{selectionHeader!==undefined&&<th style={{width:32}}>{selectionHeader}</th>}{expandable&&<th className="table-expand-column" aria-label="展开详情"/>}{model.columns.map((column,index)=><TableColumnHeader key={column.key} table={model} columnKey={column.key} className={columnWidths?.[index]}/>)}{actions&&<TableActionsHeader width={actionsWidth}/>}</>}>
     {loading?<TableStateRow columnCount={columnCount} loading>加载中…</TableStateRow>:error?<TableStateRow columnCount={columnCount} error onRetry={onRetry}>{error}</TableStateRow>:empty?<TableStateRow columnCount={columnCount}>{emptyMessage}</TableStateRow>:children}
   </TableFrame>;
+}
+
+export function TableActionsHeader({ width, headerRef }: { width?: number; headerRef?: Ref<HTMLTableCellElement> }) {
+  return <th ref={headerRef} className="table-actions-column" style={width===undefined ? undefined : {width}}>操作</th>;
 }
 
 export function TableSpanningCell({columnCount, ...props}: {columnCount: number} & Omit<TdHTMLAttributes<HTMLTableCellElement>, 'colSpan'>) {

@@ -6,7 +6,7 @@ import { fetchJSON } from '../lib/api';
 import { formatDisplayTimestamp } from '../lib/display-clock';
 import { copyConversationText } from '../lib/conversation-clipboard';
 import { Dialog } from './Dialog';
-import { TableFrame } from './table/DataTable';
+import { TableSpanningCell, TableFrame } from './table/DataTable';
 import './RemoteInstances.css';
 
 const status = { online: '在线', offline: '等待重连', pairing: '等待配对', disabled: '授权失效' };
@@ -529,9 +529,9 @@ export function RemoteInstances({ userId }: { userId: string }) {
             })
           ) : (
             <tr>
-              <td className="pair-empty" colSpan={7}>
+              <TableSpanningCell className="pair-empty" columnCount={7}>
                 暂无远程连接，点击「添加连接」开始配对。
-              </td>
+              </TableSpanningCell>
             </tr>
           )}
         </TableFrame>

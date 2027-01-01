@@ -87,7 +87,7 @@ export function AgentPermissions({projectId,readOnly,editor,columnCount}:{column
                 <option value="">未授权</option>
                 {(['read','write','delete'] as const).map(value=><option key={value} value={value} disabled={!allowed}>{labels[value]}</option>)}
               </select>}</td>
-            {columnCount && columnCount>3 && <td colSpan={columnCount-3} className="text-[var(--text-secondary)]">{tab.type} · 当前权限</td>}
+            {columnCount && columnCount>3 && <TableSpanningCell columnCount={columnCount-3} className="text-[var(--text-secondary)]">{tab.type} · 当前权限</TableSpanningCell>}
             <td>{result(tab,grant?.effective_level)}</td>
           </>}
         </tr>;

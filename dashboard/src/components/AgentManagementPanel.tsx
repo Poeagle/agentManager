@@ -18,7 +18,7 @@ import {CircleAlert, Pencil, Loader2, Plus, RefreshCw, SlidersHorizontal, Trash2
 import {api, GenerationProbeError, type AgentManagementField, type AgentManagementState, type AgentProviderState, type DetectedAgentModel} from "../lib/api";
 import {AgentIcon} from "./AgentIcon";
 import {Dialog} from "./Dialog";
-import {DataTable, TableFrame, TableDetailRow, TableExpandButton} from './table/DataTable';
+import {TableSpanningCell, DataTable, TableFrame, TableDetailRow, TableExpandButton} from './table/DataTable';
 import {TableActionButton, TableActions} from './table/TableActions';
 import {useTableModel, type TableModel, type TableColumn} from './table/use-table-model';
 
@@ -474,12 +474,12 @@ function ProviderEntry({phone, library, row, readOnly, expanded, onToggle, onOpe
     : provider ? <ProviderModelsExpansion agentId={agentId} imagesInNativeConfig={editors?.imagesInNativeConfig} provider={provider} detected={[]} readOnly={readOnly||!canOpen} onChanged={onChanged}/> : null);
   const modelLabel = `Provider ${name} 的模型`;
   if(library?.needsSetup){
-    return <tr className="library-setup"><td colSpan={library.columnCount}>
+    return <tr className="library-setup"><TableSpanningCell columnCount={library.columnCount}>
       <div className="library-summary">
         <span>{name}</span>{state}
         <TableActions><TableActionButton aria-label={label} disabled={!canOpen} onClick={onOpen}>{action}</TableActionButton></TableActions>
       </div>
-    </td></tr>;
+    </TableSpanningCell></tr>;
   }
   if(library && phone)return <PhoneKeyRow row={library} expanded={expanded} toggle={onToggle}
     balance={balance} rate={rateButton} actions={<button type="button" aria-label={label} disabled={!canOpen} onClick={onOpen}>{action}</button>}>
