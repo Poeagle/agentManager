@@ -1,7 +1,7 @@
 import { Brain, ChevronRight } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useConversationPreviewActive } from "./ConversationImagePreview";
-import { Dialog } from "./Dialog";
+import { ConversationDetailDialog } from "./ConversationDialogCard";
 
 export function ConversationThinking({
   agentName,
@@ -49,9 +49,9 @@ export function ConversationThinking({
         <ChevronRight className="session-chat-thinking-chevron" size={13} aria-hidden="true" />
       </button>
       {open && (
-        <Dialog dismissOnTap title={label} size="lg" className="conversation-detail-dialog" onClose={() => setOpen(false)}>
+        <ConversationDetailDialog title={label} onClose={() => setOpen(false)}>
           <div className="session-chat-thinking-body">{body}</div>
-        </Dialog>
+        </ConversationDetailDialog>
       )}
     </>
   );

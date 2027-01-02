@@ -1,7 +1,7 @@
 import { TableFrame, TableSpanningCell } from './table/DataTable';
 import { useEffect, useMemo, useRef, useState, Fragment, type ReactNode } from 'react';
 import { skipToken, useQuery } from '@tanstack/react-query';
-import { fetchJSON, type CodexEngineBalance, type AuthStatus } from '../lib/api';
+import { fetchJSON, type AuthStatus } from '../lib/api';
 import {
   intervals,
   facets,
@@ -14,7 +14,7 @@ import {
 } from '../../../server/src/shared/request-insights';
 import { Dialog } from './Dialog';
 import { UsageRangePicker, shiftDate } from './UsageRangePicker';
-import { numeric, formatUsageTokens, usagePercent } from './usage-report-data';
+import { usagePercent } from './usage-report-data';
 import './request-insights.css';
 
 import { RefreshCw, LockKeyhole, ChevronRight, ChevronDown } from 'lucide-react';
@@ -40,68 +40,6 @@ import { Plot, pointLabel } from './InsightPlot';
 import { estimatedServerNow, displayTimeZone } from '../lib/display-clock';
 import { hasPermission } from '../lib/permissions';
 import type { MyPermissions } from '../lib/api';
-function Reconciliation({
-  wallet,
-  report,
-  start,
-  end,
-}: {
-  wallet: Partial<CodexEngineBalance>;
-  report: InsightReport;
-  start: string;
-  end: string;
-}) {
-  const date = clock(report.timezone);
-  const local = new Map(report.points.map((point) => [date(point.at).slice(0, 10), point]));
-  const days = wallet.dailyUsage
-    ?.filter((row) => row.date >= start && row.date <= end)
-    .sort((a, b) => b.date.localeCompare(a.date));
-  if (!days?.length) return <small>暂无上游日账单</small>;
-  const money = numeric;
-  return (
-    <div className="ri-scroll">
-      <TableFrame
-        pagination={false}
-        tableClassName=""
-        label="每日对账"
-        header={
-          <>
-            {[
-              '日期',
-              '上游请求',
-              '本地请求',
-              '上游 Token',
-              '本地 Token',
-              '标准费用',
-              '实际扣费',
-              '有效倍率',
-              '本地预估',
-            ].map((t) => (
-              <th key={t}>{t}</th>
-            ))}
-          </>
-        }
-      >
-        {days.map(({ date, requests, totalTokens, cost, actualCost }) => {
-          const p = local.get(date);
-          return (
-            <tr key={date}>
-              <td>{date}</td>
-              <td>{requests ?? '—'}</td>
-              <td>{p?.requests ?? '—'}</td>
-              <td>{totalTokens == null ? '—' : formatUsageTokens(totalTokens)}</td>
-              <td>{p ? value(p, 'total') : '—'}</td>
-              <td>{money(cost)}</td>
-              <td>{money(actualCost)}</td>
-              <td>{cost != null && cost > 0 && actualCost != null ? money(actualCost / cost) + '×' : '—'}</td>
-              <td>{p ? value(p, 'cost') : '—'}</td>
-            </tr>
-          );
-        })}
-      </TableFrame>
-    </div>
-  );
-}
 function useReport(params: URLSearchParams, enabled = true) {
   const path = '/agent-management/upstreams/insights?' + params;
   // Only a dimension switch may retain the last result, never a scope, filter,
@@ -131,7 +69,6 @@ type Props = {
   agent?: string;
   account?: string;
   name?: string;
-  wallet?: Partial<CodexEngineBalance>;
   onClose: () => void;
 };
 const titles = {
@@ -209,7 +146,6 @@ function AnalysisGrid({
             ...p,
             id: `${p.at}:${i}`,
             name:
-              (report.interval === 'turn' ? `第 ${report.count - report.points.length + i + 1} 轮 · ` : '') +
               pointLabel(report, stamp, p, true),
             i,
           }))
@@ -458,7 +394,6 @@ export function RequestInsights({
   initialKey,
   model,
   fixed,
-  wallet,
   name,
   onClose,
 }: Props) {
@@ -470,6 +405,7 @@ export function RequestInsights({
   const locked = { agent, account, key: initialKey, model };
   const [filters, setFilters] = useState<Filters>(fixed?.filters ?? {});
   const [chosen, setLines] = useState<Series[]>();
+  const [traceTools, setTraceTools] = useState<HTMLDivElement|null>(null);
   const [trajectory, showTrace] = useState(false);
   const [group, setGroup] = useState<Dimension>(personal ? 'model' : 'time');
   const [unit, setUnit] = useState<Interval>('auto'),
@@ -509,7 +445,7 @@ export function RequestInsights({
     from: rolling ? now - 86400000 : from ? midnight(from, zone) : 0,
     until: to ? Math.min(now + 1, midnight(shiftDate(to, 1), zone)) : now + 1,
   });
-  const range = fixed?.range ?? zoom ?? bounds(period.from, period.to, period.rolling);
+  const range = zoom ?? fixed?.range ?? bounds(period.from, period.to, period.rolling);
   const params = new URLSearchParams({
     scope,
     ...(group === 'time' ? {} : { group }),
@@ -561,6 +497,30 @@ export function RequestInsights({
     paginate(1);
     select(undefined);
   }
+  function magnify(b: Bounds) {
+    reset();
+    setZoom(b);
+  }
+  useEffect(() => {
+    if (!zoom) return;
+    const restore = (e: Event) => {
+      if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
+      const frame = focus.current?.closest('[role=dialog]');
+      if (!frame || !(e.target instanceof Element) || e.target.closest('[role=dialog]') !== frame) return;
+      if (e instanceof KeyboardEvent) {
+        e.preventDefault();
+        e.stopPropagation();
+      } else if (e.target.closest('.ri-dual,.ri-trace')) return;
+      reset();
+      setZoom(undefined);
+    };
+    window.addEventListener('pointerdown', restore, true);
+    window.addEventListener('keydown', restore, true);
+    return () => {
+      window.removeEventListener('pointerdown', restore, true);
+      window.removeEventListener('keydown', restore, true);
+    };
+  }, [zoom]);
   function apply(f: Filters) {
     reset();
     setZoom(undefined);
@@ -594,7 +554,6 @@ export function RequestInsights({
           (k === 'key' || k === 'upstream' ? !!report?.keys.length : !!report?.options[k]?.length))),
   );
   const title = titles[scope];
-  const canReconcile = wallet?.dailyUsage?.length && (initialKey || account) && !model && !zoom;
   const tabName = agent ? (report?.names?.agent?.[agent] ?? name) : undefined;
   const scopeLabel =
     fixed?.title ??
@@ -628,7 +587,7 @@ export function RequestInsights({
             <span className="ri-lock">
               <LockKeyhole size={12} />
               {model && <b>{model}</b>}
-              {!fixed && !agent && periodLabel}
+
             </span>
           )}
           {agent &&
@@ -677,9 +636,10 @@ export function RequestInsights({
               </button>
             </div>
           )}
+          {trajectory && <div className="ri-trace-tools" ref={setTraceTools} />}
           <span className="ri-fill" />
           <div className="ri-controls">
-            {free && (
+            {!fixed && (
               <UsageRangePicker
                 {...period}
                 allowRolling
@@ -731,8 +691,8 @@ export function RequestInsights({
       }
     >
       <div className="ri-body" aria-busy={main.isFetching}>
-        {free && filterOptions.current && (
-          <InsightFilters report={filterOptions.current} filters={filters} apply={apply} />
+        {!trajectory && filterOptions.current && (
+          <InsightFilters locked={locked} report={filterOptions.current} filters={filters} apply={apply} />
         )}
         {zoom && (
           <button
@@ -741,7 +701,7 @@ export function RequestInsights({
               setZoom(undefined);
             }}
           >
-            还原缩放 · {stamp(zoom.from).slice(5, 16)} – {stamp(zoom.until - 1).slice(5, 16)}
+            还原缩放 · {stamp(zoom.from).slice(5, 19)} – {stamp(zoom.until - 1).slice(5, 19)}
           </button>
         )}
         {!trajectory && compare && (
@@ -789,7 +749,7 @@ export function RequestInsights({
           <p role="status">正在读取用量…</p>
         ) : trajectory ? (
           report.timeline ? (
-            <AgentTimeline key={params.toString()} timeline={report.timeline} timezone={timezone} />
+            <AgentTimeline key={params.toString()} timeline={report.timeline} timezone={timezone} toolbar={traceTools} onZoom={magnify} />
           ) : (
             <p role="status">暂无轨迹</p>
           )
@@ -808,7 +768,7 @@ export function RequestInsights({
                 (report.interval === 'request' ? defaultLines.filter((k) => k !== 'requests') : defaultLines)
               }
               setLines={setLines}
-              today={personal}
+              today={personal && !zoom && periodLabel === '今天' && !Object.values(filters).some(ids=>ids?.length)}
               openAgent={free ? openAgent : undefined}
               onModel={setModel}
               summaryLabel={
@@ -821,11 +781,7 @@ export function RequestInsights({
                 paginate(1);
                 if (report.interval !== 'turn') select(p);
               }}
-              onZoom={(b) => {
-                if (!free) return;
-                reset();
-                setZoom(b);
-              }}
+              onZoom={magnify}
             >
               <div className="ri-line ri-dim" role="group" aria-label="分组维度">
                 <button aria-pressed={group === 'time'} onClick={() => setGroup('time')}>
@@ -838,25 +794,6 @@ export function RequestInsights({
                 ))}
               </div>
             </AnalysisGrid>
-            {!!canReconcile &&
-              wallet &&
-              (report.interval === 'day' && !period.rolling ? (
-                <Reconciliation
-                  wallet={wallet}
-                  report={report}
-                  start={period.from}
-                  end={period.to || stamp(range.until - 1).slice(0, 10)}
-                />
-              ) : (
-                <button
-                  onClick={() => {
-                    setUnit('day');
-                    dates(stamp(range.from).slice(0, 10), stamp(range.until - 1).slice(0, 10), false);
-                  }}
-                >
-                  按自然日对账
-                </button>
-              ))}
           </>
         )}
       </div>
@@ -902,7 +839,7 @@ export function RequestInsights({
           model={inspectModel}
           fixed={{
             range,
-            filters: { ...filters, model: undefined },
+            filters: Object.fromEntries(Object.entries(filters).filter(([field]) => field !== 'model')),
             title:
               scopeLabel +
               ' · ' +
@@ -963,6 +900,6 @@ export function AnalysisButton({
     </>
   );
 }
-export function InsightEntry({ id, wallet }: { id: string; wallet?: CodexEngineBalance }) {
-  return <AnalysisButton className="" initialKey={id} wallet={wallet} />;
+export function InsightEntry({ id }: { id: string }) {
+  return <AnalysisButton className="" initialKey={id} />;
 }

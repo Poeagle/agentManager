@@ -1,8 +1,10 @@
+import { createPortal } from 'react-dom';
+import { useInsightBrush } from './use-insight-brush';
 import { TableFrame } from './table/DataTable';
 import { useState } from 'react';
 import type { AgentTimeline as Timeline, TimelineEvent } from '../../../server/src/shared/request-insights';
 import { formatUsageTokens as tokens, usagePercent, numeric } from './usage-report-data';
-import { clock } from './insight-metrics';
+import { clock, type Bounds } from './insight-metrics';
 
 type Point = Timeline['calls'][number];
 const events: Record<TimelineEvent['kind'], string> = {
@@ -63,7 +65,7 @@ function curve(data: Point[], get: (p: Point) => number | null | undefined, max:
   close();
   return path;
 }
-export function AgentTimeline({ timeline, timezone }: { timeline: Timeline; timezone: string }) {
+export function AgentTimeline({ timeline, timezone, toolbar, onZoom }: { timeline: Timeline; timezone: string; toolbar?: HTMLElement|null; onZoom?:(range:Bounds)=>void }) {
   const { calls } = timeline;
   const turns = calls.some((p) => p.turn),
     requests = calls.some((p) => !p.turn);
@@ -76,6 +78,10 @@ export function AgentTimeline({ timeline, timezone }: { timeline: Timeline; time
     index = Math.min(end, focus ?? end),
     point = data[index];
   const unit = byTurn ? '轮' : '次请求';
+  const {drag, handlers}=useInsightBrush((el, client)=>{
+    const r=el.getBoundingClientRect();
+    return Math.max(0,Math.min(end,Math.round(((client-r.left)*end)/r.width)));
+  },select,(first,last)=>onZoom?.({from:data[first].at,until:data[last].at+1}));
   const max = Math.max(1, ...data.map((p) => p.input ?? 0));
   const costMax = Math.max(0, ...data.map((p) => p.cost ?? 0));
   const highlight = changes(data);
@@ -96,9 +102,8 @@ export function AgentTimeline({ timeline, timezone }: { timeline: Timeline; time
   const positioned = marks.filter((e) => e.kind !== 'edit' && e.index <= end && e.at >= data[0]?.at);
   const before = data[index - 1];
   const prior = before;
-  return (
-    <section aria-label="agent 轨迹" className="ri-timeline">
-      <div className="ri-line">
+  const controls = (
+      <div className="ri-line ri-trace-actions">
         {turns &&
           requests &&
           [false, true].map((t) => (
@@ -115,7 +120,7 @@ export function AgentTimeline({ timeline, timezone }: { timeline: Timeline; time
           ))}
         {point && (
           <span>
-            {byTurn ? '整轮结算' : '逐次请求'} · {data.length} {unit}
+            {data.length} {unit}
           </span>
         )}
         {timeline.limited && <small>部分记录</small>}
@@ -125,12 +130,17 @@ export function AgentTimeline({ timeline, timezone }: { timeline: Timeline; time
           </button>
         ))}
       </div>
+  );
+  const crossDay = point && date(data[0].at).slice(0,10)!==date(data[end].at).slice(0,10);
+  return (
+    <section aria-label="agent 轨迹" className="ri-timeline">
+      {toolbar ? createPortal(controls,toolbar) : controls}
       {!point && !marks.length && <p role="status">暂无轨迹</p>}
       {point && (
         <>
           <div className="ri-line ri-sample" aria-live="polite">
             <span>
-              第 {index + 1} {unit} · {time(point.at)}
+              {date(point.at).slice(5,23)}
             </span>
             {point.model && <span>{point.model}</span>}
             {byTurn && point.requests != null && <span>{point.requests} 次请求</span>}
@@ -180,16 +190,10 @@ export function AgentTimeline({ timeline, timezone }: { timeline: Timeline; time
                   select(Math.max(0, Math.min(end, jump[e.key])));
                 }
               }}
-              onPointerMove={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                select(Math.max(0, Math.min(end, Math.round(((e.clientX - r.left) * end) / r.width))));
-              }}
-              onPointerDown={(e) => {
-                const rect = e.currentTarget.getBoundingClientRect();
-                select(Math.max(0, Math.min(end, Math.round(((e.clientX - rect.left) / rect.width) * end))));
-              }}
+              {...handlers}
             >
               <div className="ri-track">
+                <span className="ri-trace-left-title">输入 Token</span>
                 <small>{tokens(max)}</small>
                 <small>0</small>
                 <svg
@@ -236,6 +240,10 @@ export function AgentTimeline({ timeline, timezone }: { timeline: Timeline; time
                   />
                 ))}
                 <span className="ri-guide" style={{ left: `${(100 * index) / end}%` }} />
+                {drag!=null && drag!==index && <span className="ri-drag" style={{left:`${100*Math.min(drag,index)/end}%`,width:`${100*Math.abs(drag-index)/end}%`}}/>}
+                <span className="ri-trace-values ri-trace-title">
+                  <span>缓存率</span>{costMax>0 && <span> | 费用</span>}
+                </span>
                 <span className="ri-trace-values">
                   <span>100%</span>
                   {costMax > 0 && <span> | {numeric(costMax)}</span>}
@@ -244,7 +252,7 @@ export function AgentTimeline({ timeline, timezone }: { timeline: Timeline; time
               <div className="ri-ticks">
                 {Array.from({ length: Math.min(5, data.length) }, (_, i) => (
                   <span key={i}>
-                    第 {1 + Math.round((i * end) / Math.min(4, end))} {byTurn ? '轮' : '次'}
+                    {date(data[Math.round(i*end/Math.min(4,end))].at).slice(crossDay ? 5 : 11,19)}
                   </span>
                 ))}
               </div>

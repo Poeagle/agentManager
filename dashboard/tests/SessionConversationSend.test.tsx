@@ -177,14 +177,14 @@ describe('conversation send transaction', () => {
     const emit=(native_id:string,turn_id:string)=>Socket.latest.emit({type:'progress_statistics',native_id,progress:{...progress,turn_id}});
     act(()=>Socket.latest.emit({type:'snapshot',messages:[{id:'start',role:'user',text:'continue',turn_id:'first'}],turn_id:'first',busy:true,stage:'tools'}));
     act(()=>{emit('old','first');emit('native','previous');});
-    await waitFor(()=>expect(footer).toHaveTextContent('Context 256K | —'));
+    await waitFor(()=>expect(footer).toHaveTextContent('256K | —'));
     expect(footer).not.toHaveTextContent('120K');
     act(()=>{emit('native','first');emit('native','first');});
-    await waitFor(()=>expect(footer).toHaveTextContent('Context 256K | 25%'));
-    expect(footer).toHaveTextContent('Cache 80%');
+    await waitFor(()=>expect(footer).toHaveTextContent('256K | 25%'));
+    expect(footer).toHaveTextContent('80%');
     expect(footer).not.toHaveTextContent('120K');
     act(()=>Socket.latest.emit({type:'usage',native_id:'native',observed_at:'2027-01-01T00:00:00Z',usage:{window:256000,last:{total_tokens:128000},total:{total_tokens:248000}}}));
-    await waitFor(()=>expect(footer).toHaveTextContent('Context 256K | 50%'));
+    await waitFor(()=>expect(footer).toHaveTextContent('256K | 50%'));
     expect(footer).not.toHaveTextContent('248K');
     expect(footer).not.toHaveTextContent('120K');
   });

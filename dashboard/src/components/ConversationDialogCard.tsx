@@ -40,3 +40,14 @@ function DialogCardState({title,triggerLabel,summary,children,actions,active=tru
     </CardPreviewContext.Provider>}
   </>;
 }
+
+export function ConversationDetailDialog({title,actions,children,onClose}: {
+  title:string;actions?:ReactNode;children:ReactNode;onClose:()=>void;
+}) {
+  const [maximized,setMaximized]=useState(false);
+  return <Dialog dismissOnTap title={title} size="image" maxWidth="88vw" maximized={maximized}
+    onToggleMaximized={()=>setMaximized(!maximized)} className="conversation-detail-dialog session-chat-tool-dialog"
+    maxHeight={maximized?"calc(100dvh - 32px)":"66dvh"} onClose={onClose} actions={actions}>
+    {children}
+  </Dialog>;
+}

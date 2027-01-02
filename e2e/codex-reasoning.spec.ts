@@ -100,6 +100,13 @@ test('keeps native Codex thinking inside its Progress step and Final after reloa
       await finalSummary.click();
       const dialog=page.getByRole('dialog',{name:'codex 的思考过程'});
       await expect(dialog.locator('.session-chat-thinking-body')).toHaveText(second);
+      const size=page.viewportSize()!;
+      const box=(await dialog.boundingBox())!;
+      expect(box.width).toBeCloseTo(size.width*.88,0);
+      expect(box.height).toBeCloseTo(size.height*.66,0);
+      await dialog.getByRole('button',{name:'最大化预览窗口'}).click();
+      expect((await dialog.boundingBox())!.height).toBeGreaterThan(box.height);
+      await dialog.getByRole('button',{name:'还原预览窗口'}).click();
       await dialog.getByRole('button',{name:'关闭codex 的思考过程'}).click();
       await expect(dialog).toBeHidden();
     };
@@ -117,6 +124,7 @@ test('keeps native Codex thinking inside its Progress step and Final after reloa
     await expect(final.getByText(answer,{exact:true})).toBeVisible();
     await verifyPlacement();
     await page.setViewportSize({width:390,height:844});
+    await verifyPlacement();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   }finally{
     if(sessionId)await page.request.delete(`/api/sessions/${sessionId}`).catch(()=>{});

@@ -266,9 +266,9 @@ test('freehand streams before completion and applies a resized window on the nex
       await editor.press('Enter');
       await expect(chat.getByText('首段'+n,{exact:true})).toBeVisible();
       if (n === 1) {
-        await expect(chat.locator('.conversation-status-metrics')).toContainText('Context 256K | —');
+        await expect(chat.locator('.conversation-status-metrics')).toContainText('256K | —');
         await page.reload();
-        await expect(chat.locator('.conversation-status-metrics')).toContainText('Context 256K | —');
+        await expect(chat.locator('.conversation-status-metrics')).toContainText('256K | —');
         await save(192000,keyId);
       }
       proceed!();
@@ -287,13 +287,13 @@ test('freehand streams before completion and applies a resized window on the nex
     for(const reload of [false,true]) {
       if(reload) await page.reload();
       await expect(footer).not.toContainText('本轮 Tokens');
-      await expect(footer).toContainText('Cache 75%');
-      await expect(footer).toContainText('Context 192K | 25%');
+      await expect(footer).toContainText('75%');
+      await expect(footer).toContainText('192K | 25%');
     }
     proceed!();
     await expect(chat.getByText('measured',{exact:true})).toBeVisible();
     await expect(footer.getByLabel('Cumulative token usage')).toHaveCount(0);
-    await expect(footer).toContainText('Context 192K | 25%');
+    await expect(footer).toContainText('192K | 25%');
     await expect(footer).not.toContainText('本轮 Tokens');
   } finally {
     proceed?.();
@@ -431,7 +431,7 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     await expect(footer).toHaveAttribute('title',/240 tokens/);
     const settledCost=chat.getByText(/^本会话预估 .* USD$/);
     await expect(settledCost).toHaveCount(0);
-    await expect(chat.getByLabel('Cache hit rate 60%')).toBeVisible();
+    await expect(chat.getByRole('button',{name:'会话详情',exact:true})).toHaveText('60%');
     await expect(chat.getByLabel('View context token details')).toHaveAttribute('title',/latest request: 120 tokens/);
     await chat.getByLabel('View context token details').click();
     const details=page.getByRole('dialog',{name:'上下文 Token 详情'});

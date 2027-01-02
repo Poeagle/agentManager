@@ -596,7 +596,7 @@ test('daily usage fits a short account list and keeps platform reconciliation se
   await page.goto('/');
   await page.getByRole('button',{name:'查看今日 Token 用量'}).filter({visible:true}).click();
   const dialog=page.getByRole('dialog',{name:'我的用量分析'});
-  await dialog.getByRole('button',{name:'Engine 账号'}).click();
+  await dialog.getByRole('button',{name:'Engine 账号',exact:true}).click();
   const table=dialog.getByRole('table',{name:'用量分布'});
   await expect(table).toContainText('xd · 63a');
   await expect(table).toContainText('ym');

@@ -910,7 +910,7 @@ function KeyRow({
   const controls = (
     <TableActions>
       {!phone && wallet}
-      <InsightEntry id={p.id} wallet={info}/>
+      <InsightEntry id={p.id}/>
       <TableActionButton aria-label={(readOnly ? '查看' : '编辑') + ' Key ' + displayName} onClick={() => edit(p)}>
         {!readOnly && <Pencil size={12} />}
         {readOnly ? '配置' : '编辑'}

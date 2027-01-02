@@ -1,3 +1,4 @@
+import { useInsightBrush } from './use-insight-brush';
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { InsightReport, InsightPoint } from '../../../server/src/shared/request-insights';
 import { type Bounds, clock, metrics, series, type Series, value } from './insight-metrics';
@@ -28,7 +29,7 @@ export function pointLabel(
       return from.slice(0, 10);
     case 'turn':
     case 'request':
-      return from.slice(full && !sameDay ? 5 : 11, full ? 23 : 19);
+      return from.slice(sameDay ? 11 : 5, full ? 23 : 19);
     default:
       return from.slice(sameDay ? 11 : 5, 16) + (full ? ' – ' + until.slice(11, 16) : '');
   }
@@ -137,9 +138,6 @@ export function Plot({
 }) {
   const { points, interval } = report;
   const stamp = useMemo(() => clock(report.timezone), [report.timezone]);
-  const [drag, start] = useState<number | null>(null);
-  const anchor = useRef(0);
-  const zooming = useRef(false);
   const plot = useRef<HTMLDivElement>(null);
   const [pixels, resize] = useState(600);
   const last = points.length - 1;
@@ -175,17 +173,20 @@ export function Plot({
     const x = points.map((p, i) => (1000 * (ordinal ? i + 0.5 : p.at - points[0].at + step / 2)) / span);
     return { x, width: Math.min(45, Math.max(0.26, (480 * step) / span)) };
   }, [points, interval, last]);
+  const {drag, handlers} = useInsightBrush((_, client) => nearest(client), hover,
+    (first, last) => onZoom({from:points[first].at, until:Math.max(...points.slice(first,last+1).map(p=>p.until))}),
+    i => onSelect(points[i]));
   if (!visible) return null;
   const current = index == null ? undefined : points[index];
   const pos = current ? x[index!] / 10 : 0;
-  const label = (i: number) =>
-    interval === 'turn' || interval === 'request'
-      ? `#${Math.max(0, report.count - points.length) + i + 1}`
-      : pointLabel(report, stamp, points[i]);
-  const tickGap = ((label(0).length * 7 + 10) * 1000) / Math.max(pixels, 1);
+  const label = (i: number) => pointLabel(report, stamp, points[i]);
+  // Keep timestamps inside the plot, including the first and last dense samples.
+  const tickGap = Math.min(1000, ((label(0).length * 7 + 16) * 1000) / Math.max(pixels, 1));
+  const tickX = (i: number) => Math.max(tickGap / 2, Math.min(1000 - tickGap / 2, x[i]));
   const ticks = [0];
-  for (let i = 1; i <= last; i++)
-    if (x[i] - x[ticks.at(-1)!] >= tickGap && (i === last || x[last] - x[i] >= tickGap)) ticks.push(i);
+  for (let i = 1; i <= last; i++) {
+    if (tickX(i) - tickX(ticks.at(-1)!) >= tickGap && (i === last || tickX(last) - tickX(i) >= tickGap)) ticks.push(i);
+  }
   function nearest(client: number) {
     const box = plot.current!.getBoundingClientRect();
     const target = (1000 * (client - box.left)) / box.width;
@@ -203,20 +204,10 @@ export function Plot({
     return (
       !!side.length && (
         <div className={'ri-scale' + (right ? ' ri-right' : '')}>
-          {[null, 4, 3, 2, 1, 0].map((t) => (
-            <div key={t ?? 'title'}>
-              {side.map(({ keys, label, max }, i) => (
-                <span
-                  key={label}
-                  style={{
-                    color: series[keys[0]],
-                    opacity: highlight && !keys.includes(highlight) ? 0.4 : 1,
-                  }}
-                >
-                  {i > 0 && <em> | </em>}
-                  {t == null ? label : tick(keys[0], (max * t) / 4)}
-                </span>
-              ))}
+          {side.map(({ keys, label, max }) => (
+            <div key={label} style={{ color:series[keys[0]], opacity:highlight && !keys.includes(highlight) ? 0.4 : 1 }}>
+              <b>{label}</b>
+              {[4,3,2,1,0].map(t=><span key={t}>{tick(keys[0],max*t/4)}</span>)}
             </div>
           ))}
         </div>
@@ -253,28 +244,7 @@ export function Plot({
       onPointerLeave={() => {
         if (drag == null) hover(null);
       }}
-      onPointerCancel={() => {
-        start(null);
-        hover(null);
-      }}
-      onPointerDown={(e) => {
-        if (e.button !== 0) return;
-        e.currentTarget.setPointerCapture(e.pointerId);
-        const i = nearest(e.clientX);
-        anchor.current = e.clientX;
-        zooming.current = e.shiftKey;
-        start(i);
-        hover(i);
-      }}
-      onPointerMove={(e) => hover(nearest(e.clientX))}
-      onPointerUp={(e) => {
-        if (drag == null) return;
-        start(null);
-        const i = nearest(e.clientX);
-        if (Math.abs(e.clientX - anchor.current) < 6) onSelect(points[i]);
-        else if (zooming.current && e.shiftKey && drag !== i)
-          onZoom({ from: points[Math.min(i, drag)].at, until: points[Math.max(i, drag)].until });
-      }}
+      {...handlers}
     >
       <div className="ri-combo">
         <div
@@ -284,17 +254,16 @@ export function Plot({
         >
           {lines.map((k) => (
             <span key={k} onPointerEnter={() => emphasize(k)} onPointerLeave={() => emphasize(undefined)}>
-              <i className={bars.has(k) ? '' : 'ri-line-key'} style={{ background: series[k] }} />
+              <i className={bars.has(k) ? '' : 'ri-line-key'} style={{ background: series[k], color: series[k] }} />
               {metrics[k]} <b style={{ color: series[k] }}>{value(current ?? report.summary, k)}</b>
             </span>
           ))}
           <small>{current ? pointLabel(report, stamp, current, true) : '合计'}</small>
         </div>
+        {axisLabels(false)}
         <div className="ri-field" ref={plot}>
-          {axisLabels(false)}
-          {axisLabels(true)}
           {current && <div className="ri-cursor" style={{ left: pos + '%', width: width / 7 + '%' }} />}
-          {drag != null && current && drag !== index && zooming.current && (
+          {drag != null && current && drag !== index && (
             <div
               className="ri-drag"
               style={{ left: Math.min(x[drag] / 10, pos) + '%', width: Math.abs(x[drag] / 10 - pos) + '%' }}
@@ -344,16 +313,17 @@ export function Plot({
               <span
                 key={i}
                 style={{
-                  left: x[i] / 10 + '%',
-                  visibility: current && Math.abs(pos - x[i] / 10) < tickGap / 10 ? 'hidden' : undefined,
+                  left: tickX(i) / 10 + '%',
+                  visibility: current && Math.abs(tickX(index!) - tickX(i)) < tickGap ? 'hidden' : undefined,
                 }}
               >
                 {label(i)}
               </span>
             ))}
-            {current && <strong style={{ left: pos + '%' }}>{label(index!)}</strong>}
+            {current && <strong style={{ left: tickX(index!) / 10 + '%' }}>{label(index!)}</strong>}
           </div>
         </div>
+        {axisLabels(true)}
       </div>
     </div>
   );

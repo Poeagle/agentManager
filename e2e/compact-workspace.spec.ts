@@ -728,8 +728,21 @@ test('toggles nested agents after refresh and keeps children visible when the pa
   const peer = nav.locator('[data-session-id="lineage-peer"]');
   const childConversation = page.getByRole('region', { name: '会话对话' }).and(page.locator('[data-session-id="lineage-child"]'));
   const usage = childConversation.getByLabel('Model and session status');
-  await expect(usage.getByRole('button', { name: 'View context token details' })).toHaveText('Context 40K | 30%');
-  await expect(usage.getByRole('button', { name: 'Details', exact: true })).toBeVisible();
+  async function expectCompactReadings() {
+    const cache = usage.getByRole('button', { name: '会话详情', exact: true });
+    const context = usage.getByRole('button', { name: 'View context token details' });
+    await expect(cache.locator('i')).toBeVisible();
+    await expect(context.locator('i')).toBeVisible();
+    const centers = await usage.locator('.conversation-control-cache, .conversation-control-context').locator('i, [data-metric-value]').evaluateAll(nodes => nodes.map(node => {
+      const rect = node.getBoundingClientRect();
+      return rect.y + rect.height / 2;
+    }));
+    expect(centers).toHaveLength(4);
+    expect(Math.max(...centers) - Math.min(...centers), 'rings and percentage share one line').toBeLessThan(2);
+    await expect(cache).toHaveText('90.9%');
+    await expect(context).toHaveText('40K | 30%');
+  }
+  await expectCompactReadings();
   await expect(childConversation.getByRole('combobox', { name: '选择模型' })).toBeVisible();
   await expect(childConversation.getByRole('combobox', { name: '选择 Codex 账号环境' })).toBeVisible();
   await expect(childConversation.getByRole('textbox', { name: '发送给当前 Agent 的消息' })).toBeVisible();
@@ -772,7 +785,7 @@ test('toggles nested agents after refresh and keeps children visible when the pa
   await expectAligned(parent, peer);
 
   await page.reload();
-  await expect(usage.getByRole('button', { name: 'View context token details' })).toHaveText('Context 40K | 30%');
+  await expectCompactReadings();
   await expect(parentToggle).toHaveAttribute('aria-expanded', 'false');
   await expect(child).toHaveCount(0);
   await expect(projectBadge).toHaveText('2');
@@ -797,13 +810,15 @@ test('toggles nested agents after refresh and keeps children visible when the pa
   await expect(child.getByTitle('由其他 agent 创建，上级当前未打开')).toBeVisible();
   await expect(grandchild).toBeVisible();
 
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(usage.getByRole('button', { name: 'View context token details' })).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.getByRole('button', { name: '项目导航', exact: true }).click();
-  await expect(child).toBeVisible();
-  await expect(peer).toBeVisible();
+  await page.setViewportSize({ width: 850, height: 844 });
+  await expectCompactReadings();
   await expectAligned(child, peer);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole('button', {name:'发送选项'})).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByRole('button', { name: '切换 agent', exact: true }).click();
+  const mobile = page.getByRole('dialog', {name:'切换 agent'});
+  for(const name of ['验证子任务','独立会话']) await expect(mobile.getByRole('button',{name,exact:true})).toBeVisible();
 });
 
 test('sidebar shows the latest activity first and batches parallel runtime updates each minute', async ({ page }) => {

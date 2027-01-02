@@ -1433,6 +1433,8 @@ test('SuperAgent opens each chat’s relative report after switching and refresh
       writeFileSync(join(artifact_directory,file), '# ' + name + '检查结果');
       engine.record(native_id,'response_item',{type:'message',role:'assistant',phase:'final_answer',
         content:[{type:'output_text',text:'[最新验收报告](./' + file + ') · [缺失文件](./missing.md) · [越界文件](../outside.md)'}]});
+      const usage={input_tokens:1000,cached_input_tokens:801,output_tokens:50,total_tokens:1050};
+      engine.record(native_id,'event_msg',{type:'token_count',info:{total_token_usage:usage,last_token_usage:usage,model_context_window:5000}});
       chats.push({id,name});
     }
     await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[],activeTab:'channel-workspace-' + chats[0].id}}});
@@ -1441,6 +1443,9 @@ test('SuperAgent opens each chat’s relative report after switching and refresh
     const checkReport = async (name:string) => {
       const chat = page.getByRole('region',{name:name + ' 渠道工作区'});
       await expect(chat.getByText('最新验收报告',{exact:false})).toBeVisible();
+      const metrics=chat.getByLabel('Model and session status');
+      await expect(metrics.getByRole('button',{name:'会话详情'})).toHaveText('80.1%');
+      await expect(metrics).toContainText('5K | 21%');
       const report = chat.getByRole('link',{name:'最新验收报告'});
       await expect(report).toBeVisible({timeout:5000});
       await expect(chat.getByRole('link',{name:'越界文件'})).toHaveCount(0);

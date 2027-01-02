@@ -245,7 +245,7 @@ function AccountRanking({account,name,userId,onClose}:{account:AccountReport;nam
     {subscription && <button type="button" aria-pressed={cycle} onClick={()=>changePeriod(true)}>本轮</button>}
     <button type="button" aria-pressed={!cycle&&!hourly} onClick={()=>changePeriod(false)}>今日</button>
     {chartButton}
-    <AnalysisButton className="ranking-analysis" scope="platform" account={account.id} name={name} wallet={account.wallet}>分析</AnalysisButton>
+    <AnalysisButton className="ranking-analysis" scope="platform" account={account.id} name={name}>分析</AnalysisButton>
   </div>;
   const segments=subscription&&!cycle&&!query.isError?splitRanking(query.data):undefined;
   const segment=segments?.find(s=>(s.start_ms??s.start)===selectedStart);

@@ -95,7 +95,9 @@ export function ConversationControls({sessionId,active,phone=false,accountTarget
   const cacheColor=cacheRate===null?'var(--text-muted)':metricColor('cacheRate',cacheRate);
   const context=contextUsedPercent(usage);
   const canInspect=data?.agent?.capabilities.contextBreakdown===true;
-  const occupancy=context!==null&&<><i aria-hidden="true" style={{background:`conic-gradient(var(--accent) ${context}%, var(--border) 0)`}}/><span>Context {compact(usage!.window!)} | {metricText(context, metricColor('quota',context))}%</span></>;
+  const cacheHint=`${pending?'本轮':'当前会话累计'}缓存命中率 ${cacheRate===null?'未知':cacheRate+'%'}，点击查看会话详情`;
+  const contextHint=`上下文窗口 ${usage?.window?.toLocaleString()} tokens，最近一次请求 ${usage?.last.total_tokens?.toLocaleString()} tokens（已用 ${context}%）`;
+  const occupancy=context!==null&&<><i aria-hidden="true" style={{background:`conic-gradient(var(--accent) ${context}%, var(--border) 0)`}}/><span>{compact(usage!.window!)} | {metricText(context, metricColor('quota',context))}%</span></>;
   const currentEnvironment=environments.data?.environments.find(e=>e.id===environments.data?.current);
   const modelEnvironment=(!model?.provider||model.provider===data?.provider)?currentEnvironment:environments.data?.environments.find(e=>e.provider===model?.provider);
   const referenceCredits=modelEnvironment?.auth_mode==='account'?model?.reference_credits:null;
@@ -214,11 +216,14 @@ export function ConversationControls({sessionId,active,phone=false,accountTarget
         {onBrief&&<button type="button" disabled={!canEdit('newConversation')||busyBlocked||compacting||operating||briefDisabled} title={busy?"停止当前执行后整理对话并发送到新会话":"整理已有对话并在新会话中发送"} onClick={()=>void perform('brief')}>{operation==='brief'?<Loader2 size={12} className="animate-spin motion-reduce:animate-none"/>:<Layers3 size={12}/>}简要压缩</button>}
         {onNewConversation&&<button type="button" disabled={!canEdit('newConversation')||replacing||operating} title="停止当前任务并新开会话，旧会话在后台归档" onClick={()=>void perform('new')}>{operation==='new'?<Loader2 size={12} className="animate-spin motion-reduce:animate-none"/>:<Plus size={12}/>}新开</button>}
         <div role="group" aria-label="Model and session status" className="conversation-status-metrics">
-          <button type="button" className="conversation-control-cache" onClick={()=>setExpanded(true)} aria-label="会话详情" aria-haspopup="dialog" title={pending?'本轮缓存命中量占输入量的比例':'当前会话累计缓存命中率，点击查看会话详情'}>{cacheRate===null ? 'Cache —' : <span aria-label={`Cache hit rate ${cacheRate}%`}><i aria-hidden="true" style={{background:`conic-gradient(${cacheColor} ${cacheRate}%, var(--border) 0)`}}/>Cache <strong style={{font:'inherit'}}>{metricText(cacheRate, cacheColor)}%</strong></span>}</button>
-          {data.native_id&&pending&&context===null&&usage?.window!=null&&usage.window>0&&<span className="conversation-control-context" title="等待最近一次请求的用量回执">Context {compact(usage.window)} | —</span>}
+          <button type="button" className="conversation-control-cache" onClick={()=>setExpanded(true)} aria-label="会话详情" aria-description={cacheHint} aria-haspopup="dialog" title={cacheHint}>
+            <i aria-hidden="true" style={{background:cacheRate===null?'var(--border)':`conic-gradient(${cacheColor} ${cacheRate}%, var(--border) 0)`}}/>
+            <span>{cacheRate===null?'—':metricText(`${cacheRate}%`,cacheColor)}</span>
+          </button>
+          {data.native_id&&pending&&context===null&&usage?.window!=null&&usage.window>0&&<span className="conversation-control-context" title="上下文窗口，等待最近一次请求的用量回执">{compact(usage.window)} | —</span>}
           {data.native_id&&context!==null&&(canInspect
-            ? <button type="button" className="conversation-control-context" aria-label="View context token details" aria-haspopup="dialog" title={`Context window: ${usage?.window?.toLocaleString()} tokens; latest request: ${usage?.last.total_tokens?.toLocaleString()} tokens (${context}% used). Click for details.`} onClick={()=>setContextOpen(true)}>{occupancy}</button>
-            : <span className="conversation-control-context">{occupancy}</span>)}
+            ? <button type="button" className="conversation-control-context" aria-label="View context token details" aria-description={contextHint} aria-haspopup="dialog" title={`${contextHint}，点击查看详情`} onClick={()=>setContextOpen(true)}>{occupancy}</button>
+            : <span className="conversation-control-context" role="img" aria-label={contextHint} title={contextHint}>{occupancy}</span>)}
           <AgentLifetime sessionId={sessionId} active={active}/>
           {shortLimit&&<span title={shortLimit.resets_at?`Resets: ${formatDisplayTimestamp(shortLimit.resets_at*1000)}`:undefined}>{shortLimit.minutes%60===0?`${shortLimit.minutes/60}h`:`${shortLimit.minutes}m`} remaining {metricText(Math.round(100-shortLimit.used_percent), quotaColor(Math.round(100-shortLimit.used_percent)))}%</span>}
           {(error||notice)&&<span className="conversation-control-message" role={error?'alert':'status'} title={error?error:notice}>{error?error:notice}</span>}

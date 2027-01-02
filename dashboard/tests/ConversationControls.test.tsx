@@ -15,7 +15,7 @@ describe('compact conversation controls',()=>{
  it('keeps native occupancy without requesting unsupported breakdowns',async()=>{
   data.agent={...data.agent!,capabilities:{...data.agent!.capabilities,contextBreakdown:false}};
   vi.mocked(api.agent.contextBreakdown).mockClear();
-  mount();fireEvent.click(await screen.findByText(reading('Context 40K | 30%')));
+  mount();fireEvent.click(await screen.findByText(reading('40K | 30%')));
   expect(api.agent.contextBreakdown).not.toHaveBeenCalled();
   expect(screen.queryByRole('button',{name:'View context token details'})).toBeNull();
  });
@@ -25,9 +25,9 @@ describe('compact conversation controls',()=>{
   data.usage_observed_at=observed;
   client.setQueryData(['conversation-usage','s'],{native_id:'native',observed_at:observed,usage:{...data.usage,window:1000000}},{updatedAt:1});
   mount();
-  expect(await screen.findByText(reading('Context 100K | 14%'))).toBeTruthy();
+  expect(await screen.findByText(reading('100K | 14%'))).toBeTruthy();
   act(()=>client.setQueryData(['conversation-usage','s'],{native_id:'native',observed_at:observed,usage:{...data.usage,window:200000}},{updatedAt:Date.now()+1}));
-  expect(await screen.findByText(reading('Context 200K | 7%'))).toBeTruthy();
+  expect(await screen.findByText(reading('200K | 7%'))).toBeTruthy();
  });
  it('shows the upstream alongside the selected API Key without changing the provider ID',async()=>{
   data.agent={...data.agent!,id:'deepseek',label:'dsh',environmentSelector:undefined};
@@ -205,9 +205,9 @@ describe('compact conversation controls',()=>{
   const view=(metadata:SessionMetadata)=><QueryClientProvider client={client}><ConversationControls sessionId="s" active metadata={metadata}/></QueryClientProvider>;
   const {rerender}=render(view(pending));
   const cache=await screen.findByRole('button',{name:'会话详情'});
-  expect(cache).toHaveTextContent('Cache 90%');
+  expect(cache).toHaveTextContent(/^90%$/);
   rerender(view({...pending,status:'complete'}));
-  expect(cache).toHaveTextContent('Cache 90%');
+  expect(cache).toHaveTextContent(/^90%$/);
  });
  it.each([{input_tokens:330200000,cached_input_tokens:327800000},{input_tokens:100},{input_tokens:0}])('keeps cumulative metrics out of the toolbar for %j',async total=>{
   data={...data,usage:{total,last:{},window:475000}};
@@ -225,22 +225,22 @@ describe('compact conversation controls',()=>{
   data.models[0]={...data.models[0],context_window:1050000,official_context_window:1050000};
   data.usage={total:{total_tokens:57478},last:{total_tokens:29068},window:237500};
   mount();
-  expect(await screen.findByText(reading('Context 237.5K | 12%'))).toBeVisible();
+  expect(await screen.findByText(reading('237.5K | 12%'))).toBeVisible();
   fireEvent.mouseEnter(screen.getByRole('combobox',{name:'选择模型'}).closest('label')!);
   const tooltip=screen.getByRole('tooltip');
   expect(tooltip).toHaveTextContent('当前可用上下文237,500 tokens');
   expect(tooltip).toHaveTextContent('官方上下文1,050,000 tokens');
   await act(async()=>{client.setQueryData(['conversation-usage','s'],{native_id:'native',observed_at:'2026-11-16T01:00:00Z',usage:{total:{},last:{total_tokens:40000},window:80000}});});
-  expect(await screen.findByText(reading('Context 80K | 50%'))).toBeVisible();
+  expect(await screen.findByText(reading('80K | 50%'))).toBeVisible();
   expect(tooltip).toHaveTextContent('当前可用上下文80,000 tokens');
  });
  it('shows window capacity beside context usage and updates both from live events',async()=>{
   data={...data,usage:{total:{total_tokens:9999999},last:{total_tokens:166250},window:475000}};
-  mount();expect(await screen.findByText(reading('Context 475K | 35%'))).toBeVisible();
+  mount();expect(await screen.findByText(reading('475K | 35%'))).toBeVisible();
   expect(screen.getByRole('button',{name:'View context token details'})).toHaveAttribute('title',expect.stringContaining('475,000 tokens'));
   expect(screen.queryByText(/Tokens Window/)).not.toBeInTheDocument();expect(screen.queryByLabelText('Cumulative token usage')).toBeNull();
   await act(async()=>{client.setQueryData(['conversation-usage','s'],{native_id:'native',observed_at:'2026-11-16T01:00:00Z',usage:{total:{},last:{total_tokens:40000},window:80000}});});
-  expect(await screen.findByText(reading('Context 80K | 50%'))).toBeVisible();
+  expect(await screen.findByText(reading('80K | 50%'))).toBeVisible();
  });
  it.each([{total:{},last:{total_tokens:100}}, {total:{},last:{total_tokens:100},window:0}, {total:{},last:{},window:475000}])('omits the context indicator when capacity or recent usage is unknown',async usage=>{
   data={...data,usage};mount();await screen.findByRole('button',{name:'会话详情'});
@@ -342,15 +342,15 @@ describe('compact conversation controls',()=>{
  });
  it('shows the cumulative cache hit rate before context and updates it live',async()=>{
   data={...data,usage:{...data.usage!,total:{total_tokens:400000,input_tokens:1000,cached_input_tokens:974}}};
-  mount();const cache=await screen.findByLabelText('Cache hit rate 97.4%');expect(cache.querySelector('i')?.style.background).toMatch(/conic-gradient.*--usage-low.*97.4%/);expect(cache.compareDocumentPosition(screen.getByText(reading('Context 40K | 30%')))&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  mount();const cache=await screen.findByRole('button',{name:'会话详情'});expect(cache).toHaveTextContent(/^97\.4%$/);expect(cache).toHaveAccessibleDescription(/缓存命中率 97.4%/);expect(cache.querySelector('i')?.style.background).toMatch(/conic-gradient.*--usage-low.*97.4%/);expect(cache.compareDocumentPosition(screen.getByText(reading('40K | 30%')))&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   await act(async()=>{client.setQueryData(['conversation-usage','s'],{native_id:'native',observed_at:'2026-11-02T03:20:55Z',usage:{last:{total_tokens:1000,input_tokens:1000,cached_input_tokens:1000},total:{input_tokens:2000,cached_input_tokens:500},window:40000}});});
-  expect(await screen.findByLabelText('Cache hit rate 25%')).toBeVisible();
+  await waitFor(()=>expect(cache).toHaveTextContent(/^25%$/));
   await act(async()=>{client.setQueryData(['conversation-usage','s'],{native_id:'native',observed_at:'2026-11-02T03:20:56Z',usage:{last:{input_tokens:1000,cached_input_tokens:1000},total:{input_tokens:0,cached_input_tokens:0},window:40000}});});
-  await waitFor(()=>expect(screen.queryByLabelText(/Cache hit rate/)).not.toBeInTheDocument());
+  await waitFor(()=>expect(cache).toHaveTextContent(/^—$/));
  });
  it('reads context categories only after clicking the usage indicator without reloading controls',async()=>{
   vi.mocked(api.agent.contextBreakdown).mockReset().mockResolvedValue({context:{source:'jsonl',exact:false,method:'characters_div_3',checked_at:'2026-11-11T12:00:00Z',observed_at:null,model:'model-a',usage:null,partial:false,warnings:[],files_read:1,records_read:1,bytes_read:100,compactions:0,categories:[{id:'user',name:'用户消息',tokens:100,count:1,detail:[]}]}});
-  mount();await screen.findByText(reading('Context 40K | 30%'));expect(screen.queryByText(/Tokens Window/)).not.toBeInTheDocument();expect(api.agent.contextBreakdown).not.toHaveBeenCalled();const calls=vi.mocked(api.agent.controls).mock.calls.length;
+  mount();await screen.findByText(reading('40K | 30%'));expect(screen.queryByText(/Tokens Window/)).not.toBeInTheDocument();expect(api.agent.contextBreakdown).not.toHaveBeenCalled();const calls=vi.mocked(api.agent.controls).mock.calls.length;
   fireEvent.click(screen.getByRole('button',{name:'View context token details'}));const dialog=await screen.findByRole('dialog',{name:'上下文 Token 详情'});expect(await within(dialog).findByRole('rowheader',{name:'用户消息'})).toBeVisible();expect(api.agent.controls).toHaveBeenCalledTimes(calls);expect(api.agent.contextBreakdown).toHaveBeenCalledTimes(1);fireEvent.keyDown(dialog,{key:'Escape'});expect(screen.queryByRole('dialog')).toBeNull();
  });
  it('places editable controls in the composer slot and keeps usage beside New',async()=>{
@@ -360,8 +360,8 @@ describe('compact conversation controls',()=>{
   expect(within(slot).getByLabelText('选择推理强度')).toBeVisible();
   expect(within(slot).getByRole('button',{name:'压缩'})).toBeVisible();
   expect(within(slot).getByRole('button',{name:'新开'})).toBeVisible();
-  expect(within(slot).getByText(reading('Context 40K | 30%'))).toBeVisible();
-  expect(within(view.container).queryByText(reading('Context 40K | 30%'))).toBeNull();
+  expect(within(slot).getByText(reading('40K | 30%'))).toBeVisible();
+  expect(within(view.container).queryByText(reading('40K | 30%'))).toBeNull();
   expect(within(slot).queryByText('/project')).not.toBeInTheDocument();
   expect(within(view.container).queryByText('/project')).not.toBeInTheDocument();
   view.unmount();expect(slot).toBeEmptyDOMElement();slot.remove();
@@ -384,17 +384,17 @@ describe('compact conversation controls',()=>{
   expect(screen.getByRole('button',{name:'简要压缩'})).toBeDisabled();
  });
  it('updates usage immediately without an extra controls request and ignores an older metadata refresh',async()=>{
-  mount();await screen.findByText(reading('Context 40K | 30%'));const calls=vi.mocked(api.agent.controls).mock.calls.length;
+  mount();await screen.findByText(reading('40K | 30%'));const calls=vi.mocked(api.agent.controls).mock.calls.length;
   await act(async()=>{client.setQueryData(['conversation-usage','s'],{native_id:'native',observed_at:'2026-11-02T03:20:55Z',usage:{last:{total_tokens:2400,input_tokens:2000,cached_input_tokens:1900,output_tokens:400},total:{total_tokens:402400,input_tokens:400000,cached_input_tokens:380000},window:40000}});});
-  expect(await screen.findByText(reading('Context 40K | 6%'))).toBeVisible();expect(api.agent.controls).toHaveBeenCalledTimes(calls);
+  expect(await screen.findByText(reading('40K | 6%'))).toBeVisible();expect(api.agent.controls).toHaveBeenCalledTimes(calls);
   await act(async()=>{await client.invalidateQueries({queryKey:['conversation-controls','s']});});
-  expect(screen.getByText(reading('Context 40K | 6%'))).toBeVisible();
+  expect(screen.getByText(reading('40K | 6%'))).toBeVisible();
   fireEvent.click(screen.getByRole('button',{name:'会话详情'}));const dialog=screen.getByRole('dialog',{name:'会话详情'});expect(within(dialog).getByRole('rowheader',{name:'缓存命中率'}).parentElement).toHaveTextContent('95.0%');
  });
  it('does not mix another native thread usage into this tab',async()=>{
-  mount();await screen.findByText(reading('Context 40K | 30%'));
+  mount();await screen.findByText(reading('40K | 30%'));
   await act(async()=>{client.setQueryData(['conversation-usage','s'],{native_id:'other',observed_at:'2026-11-02T03:20:55Z',usage:{last:{total_tokens:1000},total:{},window:40000}});});
-  expect(screen.getByText(reading('Context 40K | 30%'))).toBeVisible();
+  expect(screen.getByText(reading('40K | 30%'))).toBeVisible();
  });
  it('refreshes every five minutes, ignores focus refresh without a redundant manual refresh action',async()=>{
   vi.useFakeTimers();vi.mocked(api.agent.controls).mockClear();
@@ -408,7 +408,7 @@ describe('compact conversation controls',()=>{
 
  it('opens the overview and switches among three table pages by keyboard',async()=>{
   mount();
-  expect(await screen.findByText(reading('Context 40K | 30%'))).toBeVisible();
+  expect(await screen.findByText(reading('40K | 30%'))).toBeVisible();
   expect(screen.queryByText(/Weekly remaining/)).not.toBeInTheDocument();
   const details=screen.getByRole('button',{name:'会话详情'});
   details.focus();

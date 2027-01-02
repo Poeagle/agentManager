@@ -34,7 +34,9 @@ export function InsightFilters({
   report,
   filters,
   apply,
+  locked,
 }: {
+  locked: Partial<Record<Group,string|undefined>>;
   report: InsightReport;
   filters: Filters;
   apply: (f: Filters) => void;
@@ -75,7 +77,7 @@ export function InsightFilters({
     warn('');
     apply(next);
   }
-  const visible = fields.filter((k) => filters[k]?.length || options(k).length);
+  const visible = fields.filter((k) => !locked[k] && !(locked.key && k==='upstream') && (filters[k]?.length || options(k).length));
   if (!visible.length) return null;
   return (
     <div

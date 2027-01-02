@@ -192,7 +192,7 @@ test('model controls use native capabilities and a docked file stays readable wh
     await expect(level).toHaveValue('high');
     expect(inputs).toHaveLength(0);
   } finally { await phone.close(); }
-  await page.goto('/');const modelSelect=page.getByRole('combobox',{name:'选择模型'}),strength=page.getByRole('combobox',{name:'选择推理强度'}),input=page.getByRole('textbox',{name:'发送给当前 Agent 的消息'});await expect(modelSelect).toHaveValue(modelKey('model-a'));await expect(page.getByText('Context 40K | 30%',{exact:true})).toBeVisible();await expect(page.getByLabel('Weekly remaining 75%')).toHaveCount(0);
+  await page.goto('/');const modelSelect=page.getByRole('combobox',{name:'选择模型'}),strength=page.getByRole('combobox',{name:'选择推理强度'}),input=page.getByRole('textbox',{name:'发送给当前 Agent 的消息'});await expect(modelSelect).toHaveValue(modelKey('model-a'));await expect(page.getByText('40K | 30%',{exact:true})).toBeVisible();await expect(page.getByLabel('Weekly remaining 75%')).toHaveCount(0);
   await expect(modelSelect.locator('option:checked')).toHaveText('Model A');
   await modelSelect.hover();
   await expect(page.getByRole('tooltip').locator('strong').first()).toHaveText('Model A');
@@ -306,7 +306,7 @@ test('model controls use native capabilities and a docked file stays readable wh
     record('token_usage_record',{turn_id:'compact-turn',response_id:'compact-response',usage:compactUsage})+
     record('event_msg',{type:'token_count',info:{total_token_usage:{total_tokens:500000},last_token_usage:compactUsage,model_context_window:40000}}));
   for(const client of wss.clients){client.send(JSON.stringify({method:'thread/tokenUsage/updated',params:{threadId:native,turnId:'compact-turn',tokenUsage:{last:{totalTokens:2400,inputTokens:2000,cachedInputTokens:1900,outputTokens:400,reasoningOutputTokens:200},total:{totalTokens:500000},modelContextWindow:40000}}}));client.send(JSON.stringify({method:'item/completed',params:{threadId:native,turnId:'compact-turn',item:{id:'compact-item',type:'contextCompaction'}}}));client.send(JSON.stringify({method:'thread/status/changed',params:{threadId:native,status:{type:'idle'}}}));}
-  await expect(page.getByText('Context compaction complete',{exact:true})).toBeVisible();await expect(page.getByText('Context 40K | 6%',{exact:true})).toBeVisible();await page.screenshot({path:testInfo.outputPath('compaction-completed.png')});
+  await expect(page.getByText('Context compaction complete',{exact:true})).toBeVisible();await expect(page.getByText('40K | 6%',{exact:true})).toBeVisible();await page.screenshot({path:testInfo.outputPath('compaction-completed.png')});
   await expect(compressing).toBeHidden();
   await expect(monitor.getByText('Context compaction complete',{exact:true})).toBeHidden();
   await monitor.close();

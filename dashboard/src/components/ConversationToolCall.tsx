@@ -1,10 +1,8 @@
 import type {CommandLoader,CommandPreview} from '../lib/tool-command';
-import {useState} from 'react';
 import {AlertCircle,CheckCircle2,LoaderCircle,Search,SquareTerminal} from 'lucide-react';
 import type {ConversationMessage} from '../lib/api';
-import {ConversationDialogCard} from './ConversationDialogCard';
+import {ConversationDialogCard,ConversationDetailDialog} from './ConversationDialogCard';
 import {ToolPayload} from './ToolPayload';
-import {Dialog} from './Dialog';
 
 type ToolBlock = Extract<NonNullable<ConversationMessage['content_blocks']>[number],{type:'tool_use'}>;
 const toolStatuses = {running:'运行中', completed:'完成', failed:'失败'} as const;
@@ -20,11 +18,9 @@ interface ToolDetails {
 }
 
 export function ToolCallDialog({name, status, input, result, summary, preview, loadCommand, onClose}: ToolDetails & {onClose:()=>void}) {
-  const [maximized,setMaximized]=useState(false);
   const StatusIcon=status==='running'?LoaderCircle:status==='failed'?AlertCircle:CheckCircle2;
   const toolName = name || '工具名未记录';
-  return <Dialog dismissOnTap title="工具调用详情" size="image" maxWidth="88vw" maximized={maximized} onToggleMaximized={()=>setMaximized(!maximized)} className="conversation-detail-dialog session-chat-tool-dialog"
-    maxHeight={maximized?"calc(100dvh - 32px)":"66dvh"} onClose={onClose}
+  return <ConversationDetailDialog title="工具调用详情" onClose={onClose}
     actions={<div className="session-chat-tool-heading">
       <span className="session-chat-tool-name" title={name}>{toolName}</span>
       <span className="session-chat-tool-status" data-status={status} aria-live="polite">
@@ -36,7 +32,7 @@ export function ToolCallDialog({name, status, input, result, summary, preview, l
       <ToolPayload title="输出结果" value={status==='running' && !result ? undefined : result}
         empty={status==='running' ? '等待工具输出…' : '暂无结果记录'} status={status}/>
     </div>
-  </Dialog>;
+  </ConversationDetailDialog>;
 }
 
 export function ConversationToolCall({block,active}:{block:ToolBlock;active?:boolean}) {

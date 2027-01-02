@@ -208,7 +208,7 @@ it('shows one amount across API and account on Today and opens locked analysis w
   await userEvent.click(button);
   const dialog = screen.getByRole('dialog', { name: '我的用量分析' });
   expect(within(dialog).getByLabelText('统计粒度')).not.toHaveFocus();
-  expect(within(dialog).queryByRole('button', { name: /时间范围/ })).toBeNull();
+  expect(within(dialog).getByRole('button', { name: /时间范围/ })).toBeVisible();
 });
 it.each(['admin', 'member'])('opens one personal analysis with account details, role %s', async (role) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
