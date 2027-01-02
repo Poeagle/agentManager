@@ -1,3 +1,4 @@
+import {isGrokSubscription} from './account-status.js';
 import {apiUsageHistory} from '../api-usage-history.js';
 import {keyInventory} from '../api-keys.js';
 import {localHour} from './quota-ledger.js';
@@ -465,6 +466,45 @@ export async function stopUsageReports() {
 
 type DayBounds = {start_at:string;end_at:string};
 type QuotaBasis = {accountUsd:number;quota:number;published?:string};
+
+// Only pass published cost denominators and observed weekly points to the
+// analysis worker. Filtered rows must never become their own denominator.
+export function insightQuotaSnapshot(from:number,until:number){
+  const accounts=new Map<string,{through:number;amount:number;points:number|null}>();
+  const priceVersion=usageRateVersion();
+  for(const env of allCodexEnvironments()){
+    if(!env.enabled)continue;
+    const id=env.id;
+    if(env.kind==='provider' && !isGrokSubscription(env))continue;
+    if(env.kind==='native'&&cachedEngineBalance(id,'upstream',env).auth_mode!=='account')continue;
+    const snapshot=snapshots.get(usageTargetForEnvironments([env],false).key);
+    accounts.set(id,{through:0,amount:0,points:null});
+    if(!snapshot||snapshot.priceVersion&&snapshot.priceVersion!==priceVersion)continue;
+    const report=snapshot.day;
+    if(!report.initialized||!report.checked_at||!('quota_basis' in report)||report.quota_basis!=='period'
+        ||!('identity_changes' in report.quota_range)||report.quota_range.identity_changes)continue;
+    const through=Date.parse(report.checked_at);
+    // Share the full selected period. The account ledger publishes observations
+    // by hour, so both cost and quota include the same boundary hours.
+    const hour=localHour(report.timezone);
+    const start=Date.parse(hour(from)), end=Date.parse(hour(until-1));
+    const hourly=snapshot.hour;
+    if(!hourly.initialized||hourly.checked_at!==report.checked_at||hourly.timezone!==report.timezone||
+      (snapshot.packed?.hour?.days.reduce((n,[,d])=>n+d.count,0)??hourly.rows.length)>=reportSnapshotRowLimit)continue;
+    let amount=0,points:number|null=null;
+    for(const sample of report.quota_hours){
+      const at=Date.parse(sample.hour);
+      if(!sample.legacy&&at>=start&&at<=end)points=(points??0)+sample.quota;
+    }
+    for(const row of snapshot.periods?.hour??hourly.rows){
+      if(!('hour' in row)||!row.hour||row.estimated_usd==null)continue;
+      const at=Date.parse(row.hour);
+      if(at>=start&&at<=end)amount+=row.estimated_usd;
+    }
+    accounts.set(id,{through,amount,points});
+  }
+  return {revision,accounts,priceVersion};
+}
 
 // Transfer only period totals and the publication boundary to the reader.
 export function dailyQuotaSnapshot(bounds:DayBounds) {

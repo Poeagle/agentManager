@@ -1,7 +1,7 @@
 import { useInsightBrush } from './use-insight-brush';
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { InsightReport, InsightPoint } from '../../../server/src/shared/request-insights';
-import { type Bounds, clock, metrics, series, type Series, value } from './insight-metrics';
+import { type Bounds, clock, metrics, pointLabel, series, type Series, value } from './insight-metrics';
 import { formatUsageTokens, numeric } from './usage-report-data';
 
 const tokenKeys: Series[] = ['read', 'fresh', 'write', 'input', 'output', 'total'];
@@ -11,29 +11,8 @@ const scales: { keys: Series[]; label: string; right?: boolean }[] = [
   { keys: tokenKeys, label: 'Token' },
   { keys: ['hit'], label: '缓存率', right: true },
   { keys: ['cost'], label: '费用', right: true },
+  { keys: ['weeklyQuota'], label: '预估周额度', right:true },
 ];
-export function pointLabel(
-  report: InsightReport,
-  stamp: (n: number) => string,
-  p: InsightPoint,
-  full = false,
-) {
-  const from = stamp(p.at),
-    until = stamp(p.until);
-  const sameDay = stamp(report.points[0].at).slice(0, 10) === stamp(report.points.at(-1)!.at).slice(0, 10);
-  switch (report.interval) {
-    case 'month':
-      return from.slice(0, 7);
-    case 'week':
-    case 'day':
-      return from.slice(0, 10);
-    case 'turn':
-    case 'request':
-      return from.slice(sameDay ? 11 : 5, full ? 23 : 19);
-    default:
-      return from.slice(sameDay ? 11 : 5, 16) + (full ? ' – ' + until.slice(11, 16) : '');
-  }
-}
 function ceiling(n: number) {
   if (!n) return 1;
   const unit = 10 ** Math.floor(Math.log10(n / 4));
@@ -55,7 +34,7 @@ function scale(points: InsightPoint[], axis: Series[]) {
   return ceiling(peak);
 }
 function tick(k: Series, n: number) {
-  if (k === 'hit') return n + '%';
+  if (k === 'hit' || k==='weeklyQuota') return numeric(n) + '%';
   return tokenKeys.includes(k) || k === 'requests' || k === 'tools'
     ? formatUsageTokens(n)
     : n > 0 && n < 0.01
@@ -93,7 +72,7 @@ const Traces = memo(function Traces({
       const to = `${x[i]} ${100 - height}`;
       if (!previous || previous[k] == null) return `M${to}`;
       // Empty buckets are zero volume, not a zero hit rate. Never manufacture missing prices.
-      if (idle && previous.until < p.at && k !== 'hit') {
+      if (idle && previous.until < p.at && k !== 'hit' && k!=='weeklyQuota') {
         const step =
           ((x[i] - x[i - 1]) * Math.max(p.until - p.at, previous.until - previous.at)) / (p.at - previous.at);
         const dx = Math.min(step, (x[i] - x[i - 1]) / 2);
@@ -173,6 +152,18 @@ export function Plot({
     const x = points.map((p, i) => (1000 * (ordinal ? i + 0.5 : p.at - points[0].at + step / 2)) / span);
     return { x, width: Math.min(45, Math.max(0.26, (480 * step) / span)) };
   }, [points, interval, last]);
+  function nearest(client: number) {
+    const box = plot.current!.getBoundingClientRect();
+    const target = (1000 * (client - box.left)) / box.width;
+    let l = 0,
+      r = last;
+    while (l < r) {
+      const m = (l + r) >> 1;
+      if (x[m] < target) l = m + 1;
+      else r = m;
+    }
+    return l > 0 && target - x[l - 1] < x[l] - target ? l - 1 : l;
+  }
   const {drag, handlers} = useInsightBrush((_, client) => nearest(client), hover,
     (first, last) => onZoom({from:points[first].at, until:Math.max(...points.slice(first,last+1).map(p=>p.until))}),
     i => onSelect(points[i]));
@@ -186,18 +177,6 @@ export function Plot({
   const ticks = [0];
   for (let i = 1; i <= last; i++) {
     if (tickX(i) - tickX(ticks.at(-1)!) >= tickGap && (i === last || tickX(last) - tickX(i) >= tickGap)) ticks.push(i);
-  }
-  function nearest(client: number) {
-    const box = plot.current!.getBoundingClientRect();
-    const target = (1000 * (client - box.left)) / box.width;
-    let l = 0,
-      r = last;
-    while (l < r) {
-      const m = (l + r) >> 1;
-      if (x[m] < target) l = m + 1;
-      else r = m;
-    }
-    return l > 0 && target - x[l - 1] < x[l] - target ? l - 1 : l;
   }
   function axisLabels(right: boolean) {
     const side = axes.filter((a) => !!a.right === right);

@@ -65,7 +65,17 @@ function curve(data: Point[], get: (p: Point) => number | null | undefined, max:
   close();
   return path;
 }
-export function AgentTimeline({ timeline, timezone, toolbar, onZoom }: { timeline: Timeline; timezone: string; toolbar?: HTMLElement|null; onZoom?:(range:Bounds)=>void }) {
+export function AgentTimeline({
+  timeline,
+  timezone,
+  toolbar,
+  onZoom,
+}: {
+  timeline: Timeline;
+  timezone: string;
+  toolbar?: HTMLElement | null;
+  onZoom?: (range: Bounds) => void;
+}) {
   const { calls } = timeline;
   const turns = calls.some((p) => p.turn),
     requests = calls.some((p) => !p.turn);
@@ -73,15 +83,20 @@ export function AgentTimeline({ timeline, timezone, toolbar, onZoom }: { timelin
   const data = calls.filter((p) => !!p.turn === byTurn);
   const date = clock(timezone),
     time = (at: number) => date(at).slice(5, 19);
+  const [details, showDetails] = useState(false);
   const [focus, select] = useState<number>();
   const end = data.length - 1,
     index = Math.min(end, focus ?? end),
     point = data[index];
   const unit = byTurn ? '轮' : '次请求';
-  const {drag, handlers}=useInsightBrush((el, client)=>{
-    const r=el.getBoundingClientRect();
-    return Math.max(0,Math.min(end,Math.round(((client-r.left)*end)/r.width)));
-  },select,(first,last)=>onZoom?.({from:data[first].at,until:data[last].at+1}));
+  const { drag, handlers } = useInsightBrush(
+    (el, client) => {
+      const r = el.getBoundingClientRect();
+      return Math.max(0, Math.min(end, Math.round(((client - r.left) * end) / r.width)));
+    },
+    select,
+    (first, last) => onZoom?.({ from: data[first].at, until: data[last].at + 1 }),
+  );
   const max = Math.max(1, ...data.map((p) => p.input ?? 0));
   const costMax = Math.max(0, ...data.map((p) => p.cost ?? 0));
   const highlight = changes(data);
@@ -103,45 +118,43 @@ export function AgentTimeline({ timeline, timezone, toolbar, onZoom }: { timelin
   const before = data[index - 1];
   const prior = before;
   const controls = (
-      <div className="ri-line ri-trace-actions">
-        {turns &&
-          requests &&
-          [false, true].map((t) => (
-            <button
-              key={String(t)}
-              aria-pressed={byTurn === t}
-              onClick={() => {
-                switchUnit(t);
-                select(undefined);
-              }}
-            >
-              {t ? '整轮结算' : '逐次请求'}
-            </button>
-          ))}
-        {point && (
-          <span>
-            {data.length} {unit}
-          </span>
-        )}
-        {timeline.limited && <small>部分记录</small>}
-        {highlight.map((h) => (
-          <button key={h.label} onClick={() => select(h.i)}>
-            {h.label} {h.format(h.n)}
+    <div className="ri-line ri-trace-actions">
+      {turns &&
+        requests &&
+        [false, true].map((t) => (
+          <button
+            key={String(t)}
+            aria-pressed={byTurn === t}
+            onClick={() => {
+              switchUnit(t);
+              select(undefined);
+            }}
+          >
+            {t ? '整轮结算' : '逐次请求'}
           </button>
         ))}
-      </div>
+      {point && (
+        <span>
+          {data.length} {unit}
+        </span>
+      )}
+      {timeline.limited && <small>部分记录</small>}
+      {highlight.map((h) => (
+        <button key={h.label} onClick={() => select(h.i)}>
+          {h.label} {h.format(h.n)}
+        </button>
+      ))}
+    </div>
   );
-  const crossDay = point && date(data[0].at).slice(0,10)!==date(data[end].at).slice(0,10);
+  const crossDay = point && date(data[0].at).slice(0, 10) !== date(data[end].at).slice(0, 10);
   return (
     <section aria-label="agent 轨迹" className="ri-timeline">
-      {toolbar ? createPortal(controls,toolbar) : controls}
+      {toolbar ? createPortal(controls, toolbar) : controls}
       {!point && !marks.length && <p role="status">暂无轨迹</p>}
       {point && (
         <>
           <div className="ri-line ri-sample" aria-live="polite">
-            <span>
-              {date(point.at).slice(5,23)}
-            </span>
+            <span>{date(point.at).slice(5, 23)}</span>
             {point.model && <span>{point.model}</span>}
             {byTurn && point.requests != null && <span>{point.requests} 次请求</span>}
             {lines.map(
@@ -240,9 +253,18 @@ export function AgentTimeline({ timeline, timezone, toolbar, onZoom }: { timelin
                   />
                 ))}
                 <span className="ri-guide" style={{ left: `${(100 * index) / end}%` }} />
-                {drag!=null && drag!==index && <span className="ri-drag" style={{left:`${100*Math.min(drag,index)/end}%`,width:`${100*Math.abs(drag-index)/end}%`}}/>}
+                {drag != null && drag !== index && (
+                  <span
+                    className="ri-drag"
+                    style={{
+                      left: `${(100 * Math.min(drag, index)) / end}%`,
+                      width: `${(100 * Math.abs(drag - index)) / end}%`,
+                    }}
+                  />
+                )}
                 <span className="ri-trace-values ri-trace-title">
-                  <span>缓存率</span>{costMax>0 && <span> | 费用</span>}
+                  <span>缓存率</span>
+                  {costMax > 0 && <span> | 费用</span>}
                 </span>
                 <span className="ri-trace-values">
                   <span>100%</span>
@@ -252,7 +274,7 @@ export function AgentTimeline({ timeline, timezone, toolbar, onZoom }: { timelin
               <div className="ri-ticks">
                 {Array.from({ length: Math.min(5, data.length) }, (_, i) => (
                   <span key={i}>
-                    {date(data[Math.round(i*end/Math.min(4,end))].at).slice(crossDay ? 5 : 11,19)}
+                    {date(data[Math.round((i * end) / Math.min(4, end))].at).slice(crossDay ? 5 : 11, 19)}
                   </span>
                 ))}
               </div>
@@ -260,48 +282,99 @@ export function AgentTimeline({ timeline, timezone, toolbar, onZoom }: { timelin
           )}
         </>
       )}
-      {!!marks.length && (
+      {(point || !!marks.length) && (
         <div className="ri-scroll">
-          <TableFrame
-            pagination={false}
-            tableClassName=""
-            label="轨迹事件"
-            header={
-              <>
-                <th>事件</th>
-                <th>时间</th>
-                <th>前后总输入</th>
-                <th>前后缓存率</th>
-              </>
-            }
-          >
-            {marks.reverse().map((e, i) => {
-              const a = data[e.index - 1],
-                b = data[e.index];
-              return (
-                <tr key={i} className={focus === e.index ? 'ri-mark-selected' : ''}>
-                  <td>
-                    {b ? (
-                      <button onClick={() => select(e.index)} title={e.label}>
-                        {e.label}
-                      </button>
-                    ) : (
-                      e.label
-                    )}
-                  </td>
-                  <td>{time(e.at)}</td>
-                  <td>
-                    {a?.input != null && b?.input != null ? `${tokens(a.input)} → ${tokens(b.input)}` : '—'}
-                  </td>
-                  <td>
-                    {a && b && rate(a) != null && rate(b) != null
-                      ? `${usagePercent(rate(a))} → ${usagePercent(rate(b))}`
-                      : '—'}
+          <div className="ri-line ri-dim">
+            <button aria-pressed={!details} onClick={() => showDetails(false)}>
+              事件 · {marks.length}
+            </button>
+            {!!data.length && (
+              <button aria-pressed={details} onClick={() => showDetails(true)}>
+                {byTurn ? '结算明细' : '请求明细'} · {data.length}
+              </button>
+            )}
+          </div>
+          {details && data.length ? (
+            <TableFrame
+              label={byTurn ? '轨迹结算明细' : '轨迹请求明细'}
+              tableClassName=""
+              resetPageKey={unit}
+              header={
+                <>
+                  <th>时间</th>
+                  <th>模型</th>
+                  <th>总输入</th>
+                  <th>缓存输入</th>
+                  <th>缓存率</th>
+                  <th>费用</th>
+                </>
+              }
+            >
+              {data
+                .slice()
+                .reverse()
+                .map((item, i) => (
+                  <tr key={i} className={index === end - i ? 'ri-mark-selected' : ''}>
+                    <td>
+                      <button onClick={() => select(end - i)}>{date(item.at).slice(5, 23)}</button>
+                    </td>
+                    <td>{item.model ?? '—'}</td>
+                    <td>{item.input == null ? '—' : tokens(item.input)}</td>
+                    <td>{item.read == null ? '—' : tokens(item.read)}</td>
+                    <td>{rate(item) == null ? '—' : usagePercent(rate(item))}</td>
+                    <td>{item.cost == null ? '—' : numeric(item.cost)}</td>
+                  </tr>
+                ))}
+            </TableFrame>
+          ) : (
+            <TableFrame
+              pagination={false}
+              tableClassName=""
+              label="轨迹事件"
+              header={
+                <>
+                  <th>事件</th>
+                  <th>时间</th>
+                  <th>前后总输入</th>
+                  <th>前后缓存率</th>
+                </>
+              }
+            >
+              {!marks.length && (
+                <tr>
+                  <td colSpan={4}>
+                    {timeline.limited ? '已返回的轨迹中没有记录到事件' : '所选时间内没有记录到事件'}
                   </td>
                 </tr>
-              );
-            })}
-          </TableFrame>
+              )}
+              {marks.reverse().map((e, i) => {
+                const a = data[e.index - 1],
+                  b = data[e.index];
+                return (
+                  <tr key={i} className={focus === e.index ? 'ri-mark-selected' : ''}>
+                    <td>
+                      {b ? (
+                        <button onClick={() => select(e.index)} title={e.label}>
+                          {e.label}
+                        </button>
+                      ) : (
+                        e.label
+                      )}
+                    </td>
+                    <td>{time(e.at)}</td>
+                    <td>
+                      {a?.input != null && b?.input != null ? `${tokens(a.input)} → ${tokens(b.input)}` : '—'}
+                    </td>
+                    <td>
+                      {a && b && rate(a) != null && rate(b) != null
+                        ? `${usagePercent(rate(a))} → ${usagePercent(rate(b))}`
+                        : '—'}
+                    </td>
+                  </tr>
+                );
+              })}
+            </TableFrame>
+          )}
         </div>
       )}
     </section>

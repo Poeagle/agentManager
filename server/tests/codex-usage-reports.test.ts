@@ -508,3 +508,53 @@ it('identifies a generation timeout and terminates the stalled worker before ret
   await stopUsageReports();create.mockRestore();vi.useRealTimers();vi.unstubAllEnvs();fixture.cleanup();
  }
 });
+
+
+it('publishes the period Codex and Grok denominators to analysis without including ordinary API keys', async () => {
+  const fixture = createTestDatabase();
+  const env = await import('../src/services/agents/codex/environments.js');
+  const reports = await import('../src/services/agents/codex/usage-reports.js');
+  const status = await import('../src/services/agents/codex/account-status.js');
+  const base = { name: 'test', enabled: true, allowed_user_ids: null };
+  const accounts: import('../src/services/agents/codex/environments.js').CodexEnvironment[] = [
+    { ...base, id:'account:one',kind:'account' },
+    { ...base, id:'provider:grok',kind:'provider',provider:'grok' },
+    { ...base, id:'provider:api',kind:'provider',provider:'api' },
+  ];
+  const inventory = vi.spyOn(env,'allCodexEnvironments').mockReturnValue(accounts);
+  const grok = vi.spyOn(status,'isGrokSubscription').mockImplementation(e=>e.provider==='grok');
+  const balances = vi.spyOn(await import('../src/services/agents/codex/engine-balance.js'),'cachedEngineBalance')
+    .mockReturnValue({auth_mode:'account',status:'unsupported'});
+  const date='2027-01-02', checked_at='2027-01-03T09:00:00Z';
+  const worker=vi.spyOn(workers,'createCodexWorker').mockImplementation(()=>{
+    const child=Object.assign(new EventEmitter(),{terminate:async()=>0});
+    queueMicrotask(()=>{
+      for(const account of accounts){
+        const key=reports.usageTargetForEnvironments([account],false).key;
+        const day={initialized:true,checked_at,timezone:'UTC',quota_basis:'period',quota_range:{identity_changes:0},
+          quota_hours:[{hour:date+'T01:00:00Z',quota:2},{hour:date+'T02:00:00Z',quota:100,legacy:true},
+          {hour:'2027-01-03T02:00:00Z',quota:1}],
+          rows:[{date,hour:date+'T01:00:00Z',estimated_usd:10},{date,hour:date+'T02:00:00Z',estimated_usd:5},
+            {date:'2027-01-03',hour:'2027-01-03T02:00:00Z',estimated_usd:15}]};
+        child.emit('message',{key,bytes:1000,day,hour:day,generatedAt:checked_at});
+      }
+      child.emit('exit',0);
+    });
+    return child as unknown as Worker;
+  });
+  try{
+    await refreshUsageReports();
+    const q=reports.insightQuotaSnapshot(Date.parse(date),Date.parse(checked_at));
+    expect([...q.accounts.keys()]).toEqual(['account:one','provider:grok']);
+    const hour=reports.insightQuotaSnapshot(Date.parse(date+'T01:00:00Z'),Date.parse(date+'T02:00:00Z'));
+    expect(hour.accounts.get('account:one')).toMatchObject({amount:10,points:2});
+    for(const account of q.accounts.values()){
+      expect(account.through).toBe(Date.parse(checked_at));
+      expect(account).toMatchObject({amount:30,points:3});
+    }
+  }finally{
+    await stopUsageReports();
+    for(const spy of [inventory,grok,balances,worker])spy.mockRestore();
+    fixture.cleanup();
+  }
+});

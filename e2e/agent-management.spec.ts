@@ -255,7 +255,7 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
       const base={requests:1,input:150,read:140,output:20,total:170,hit:93.33,cost:.000138,priced:1,timed:1,unknown:0,p95:200};
       const points=(dense?Array.from({length:3748},(_,i)=>i*20):[0,10000,70000]).map(t=>({...base,at:at+t,until:at+t+1})).filter(p=>p.at>=Number(params.get('from'))&&p.at<Number(params.get('until')));
       const project=(i:number)=>({...base,id:'p'+i,name:'项目'+i});
-      await route.fulfill({json:{summary:{...base,requests:points.length},groups:[project(0),project(1)],points:points.map((p,i)=>({...p,groups:[project(i)]})),options:{session:['session-A'],project:['p0','p1']},keys:[{id:keyId,name:'研发组',upstream:'模拟'}],comparison:[],rows:points.map(p=>({...p,id:String(p.at),key:keyId,session:'session-A'})),count:points.length,page:1,interval:params.get('interval')==='day'?'day':'request',timezone:'Asia/Shanghai'}});
+      await route.fulfill({json:{summary:{...base,requests:points.length},groups:[project(0),project(1)],points:points.map((p,i)=>({...p,groups:[project(i)]})),options:{session:['session-A','session-B'],project:['p0','p1']},keys:[{id:keyId,name:'研发组',upstream:'模拟'}],comparison:[],rows:points.slice(0,30).map(p=>({...p,id:String(p.at),key:keyId,session:'session-A'})),count:points.length,page:1,interval:params.get('interval')==='day'?'day':'request',timezone:'Asia/Shanghai'}});
     });
     await analysis.getByRole('button',{name:'刷新',exact:true}).click();
     const plotArea=analysis.getByRole('slider');

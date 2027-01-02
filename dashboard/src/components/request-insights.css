@@ -744,8 +744,10 @@ button.ri-inline {
 .ri-toolbar small,.ri-lock,.ri-picker>button span{color:var(--text-secondary)}
 .ri-toolbar strong,.ri-toolbar small,.ri-lock b,.ri-picker b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:24vw}
 .ri-toolbar :is(select,button),.ri-body .ri-picker>button,.ri-body .ri-pages button,.ri-pages button {border:0;background:var(--bg-secondary);border-radius:6px;padding:5px 8px;cursor:pointer}
-.ri-filters {padding:0 0 4px;border-bottom:1px solid var(--border);margin-bottom:4px;position:relative;z-index:6;flex-wrap:wrap}
-.ri-picker {min-width:96px;flex:1;position:relative}
+.ri-filters {justify-content:flex-start;gap:4px 6px;padding:0 0 4px;border-bottom:1px solid var(--border);margin-bottom:4px;position:relative;z-index:6;flex-wrap:wrap}
+.ri-picker {flex:none;max-width:100%;position:relative}
+.ri-single {display:flex;align-items:center;gap:6px;min-width:0;max-width:100%;font-size:12px;white-space:nowrap;padding:5px 6px;color:var(--text-secondary)}
+.ri-single b {max-width:min(280px,55vw);overflow:hidden;text-overflow:ellipsis;font-weight:500;color:var(--text-primary)}
 .ri-body .ri-picker>button {width:100%;font-size:12px;white-space:nowrap}
 .ri-picker b{margin-left:auto;font-weight:500}
 .ri-picker em{font-style:normal;padding:1px 4px;border-radius:4px;background:var(--ri-tint)}
@@ -762,7 +764,7 @@ button.ri-inline {
 @media(max-width:720px){
  .ri-field{height:clamp(100px,22dvh,185px)}
  .ri-scale{gap:4px;font-size:10px;letter-spacing:-.3px}
- .ri-picker{position:static;min-width:29%}
+ .ri-picker{position:static}
  .ri-menu{left:0!important;right:auto!important;width:100%}
  .ri-controls,.ri-toolbar{gap:2px}
  .ri-toolbar :is(select,button){padding:5px 4px}

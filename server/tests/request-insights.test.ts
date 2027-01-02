@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest';
-import { parseInsights, summarizeInsights, type Fact } from '../src/services/request-insights.js';
+import { assignInsightQuota, parseInsights, summarizeInsights, type Fact } from '../src/services/request-insights.js';
 const query = parseInsights({ from: '1000', until: '61000', interval: 'request' })!;
 function row(at: number, t: number): Fact {
   return {
@@ -276,4 +276,24 @@ it('limits candidates by the other filters without blocking additional selection
   expect(r.options.project).toEqual(['p0', 'p1']);
   expect(r.keys.map((k) => k.id)).toEqual(['k0', 'k1']);
   expect(r.summary.requests).toBe(2);
+});
+
+it('uses the full account period before filters and distinguishes partial, missing and inapplicable weekly quota', () => {
+  const facts = [
+    { ...row(1000, 20), account: 'a', model: 'one' },
+    { ...row(2000, 20), account: 'a', model: 'two' },
+    { ...row(3000, 20), account: 'a', model: 'two' },
+    { ...row(4000, 20), account: 'api', model: 'other' },
+  ];
+  assignInsightQuota(facts, { revision: 1, priceVersion: 'fixture', accounts: new Map([['a', { through: 2500, amount:1.2, points:5 }]]) });
+  const report = summarizeInsights({ ...query, group: 'model' }, [], facts);
+  expect(report.summary).toMatchObject({ weeklyQuota: 1, weeklyQuotaPartial: true });
+  expect(report.points.map(p => p.weeklyQuota)).toEqual([0.5, 0.5, null, undefined]);
+  expect(report.groups.find(g => g.id === 'two')).toMatchObject({ weeklyQuota: 0.5, weeklyQuotaPartial: true });
+  const filtered = summarizeInsights({ ...query, model: 'one', interval: 'minute' }, [], facts);
+  expect(filtered.summary.weeklyQuota).toBe(0.5);
+  expect(filtered.rows[0].weeklyQuota).toBe(0.5);
+  expect(filtered.summary.weeklyQuotaPartial).toBeUndefined();
+  const multi=summarizeInsights(query,[],[facts[0],{...facts[1],account:'b'}]);
+  expect(multi.summary).toMatchObject({weeklyQuota:null,weeklyQuotaMixed:true});
 });

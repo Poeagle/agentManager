@@ -19,12 +19,13 @@ type Props = {
   onModel: (id: string) => void;
   total: number;
 };
-function childValue({ usage }: DailyUsageGroup, k: Series) {
+function childValue({ usage, estimated_quota_percent }: DailyUsageGroup, k: Series) {
   const t = usage.tokens;
   if (k === 'cost') {
     const [cost] = compactUsageCosts(usage.costs?.length ? usage.costs : usage.cost ? [usage.cost] : []);
     return cost?.amount == null ? '—' : (cost.complete ? '' : '≈') + numeric(cost.amount);
   }
+  if (k === 'weeklyQuota') return estimated_quota_percent == null ? '—' : usagePercent(estimated_quota_percent, 2);
   if (k === 'hit') return usagePercent(recordedCachePercent(t), 2);
   const n = {
     input: totalInputTokens(t),
@@ -35,6 +36,7 @@ function childValue({ usage }: DailyUsageGroup, k: Series) {
     requests: usage.requests,
     tools: usage.tool_calls,
     write: null,
+
   }[k];
   return n == null
     ? '—'

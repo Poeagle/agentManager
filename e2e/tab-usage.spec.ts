@@ -70,6 +70,9 @@ test('shows lifetime usage with children after tab changes and reload',async({pa
   await expect(insights).not.toContainText('agent 用量分析');
   await expect(insights).not.toContainText('数据覆盖');
   await expect(insights.locator('header').getByRole('group',{name:'分析主题'})).toBeVisible();
+  await expect(insights.getByRole('button',{name:/^(项目|项目筛选|引擎筛选)$/})).toHaveCount(0);
+  await expect(insights.locator('.ri-single').filter({hasText:'引擎'})).toBeVisible();
+  await expect(insights.getByRole('button',{name:'原生会话筛选'})).toBeVisible();
   const filters=await insights.getByRole('group',{name:'用量筛选'}).boundingBox();
   expect((await insights.locator('.ri-dual').boundingBox())!.y-filters!.y-filters!.height).toBeLessThan(12);
   await expect(insights.getByRole('table',{name:'用量分布'})).not.toContainText(nativeParent.slice(0,8));

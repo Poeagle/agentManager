@@ -62,7 +62,7 @@ it.each([
     props: { scope: 'tab' as const, agent: 't', lifetime: true },
     field: 'agent',
     id: 't',
-    hidden: ['agent', 'Key', '上游'],
+    hidden: ['agent', '项目', 'Key', '上游'],
   },
 ])(
   'locks the $field in both pickers and grouping through reset and model drilldown',
@@ -72,9 +72,10 @@ it.each([
       expect(screen.queryByRole('button', { name: label + '筛选' })).toBeNull();
       expect(dims.queryByRole('button', { name: label })).toBeNull();
     }
-    fireEvent.click(screen.getByRole('button', { name: '项目筛选' }));
-    fireEvent.click(screen.getByLabelText('x'));
-    await waitFor(() => expect(requests.at(-1)?.get('project')).toBe('x'));
+    const tab = field === 'agent';
+    fireEvent.click(screen.getByRole('button', { name: tab ? '模型筛选' : '项目筛选' }));
+    fireEvent.click(screen.getByLabelText(tab ? 'A' : 'x'));
+    await waitFor(() => expect(requests.at(-1)?.get(tab ? 'model' : 'project')).toBe(tab ? 'A' : 'x'));
     fireEvent.click(screen.getByRole('button', { name: '重置' }));
     fireEvent.click(await screen.findByRole('button', { name: '模型', exact: true }));
     fireEvent.click(await screen.findByRole('button', { name: 'A' }));
@@ -115,4 +116,51 @@ it('drills into an agent within the current account rather than opening its full
     requests.every((q) => q.get('account') === 'locked' && q.get('from') === requests[0].get('from')),
   ).toBe(true);
   expect(requests.at(-1)?.has('group')).toBe(false);
+});
+
+it.each([
+  { scope: 'tab' as const, agent: 't' },
+  { scope: 'mine' as const },
+  { scope: 'platform' as const, account: 'a' },
+  { scope: 'upstream' as const, initialKey: 'k' },
+])('shows single values directly and keeps $scope stable until explicit refresh', async (props) => {
+  const client = new QueryClient();
+  render(
+    <QueryClientProvider client={client}>
+      <RequestInsights {...props} onClose={() => {}} />
+    </QueryClientProvider>,
+  );
+  const filters = within(await screen.findByRole('group', { name: '用量筛选' }));
+  const dimensions = within(screen.getByRole('group', { name: '分组维度' }));
+  if (props.scope === 'tab') {
+    expect(filters.queryByText('项目')).toBeNull();
+    expect(dimensions.queryByRole('button', { name: '项目' })).toBeNull();
+  }
+  expect(filters.queryByRole('button', { name: '引擎筛选' })).toBeNull();
+  expect(filters.getByText('e')).toBeVisible();
+  expect(filters.getByRole('button', { name: '模型筛选' })).toBeVisible();
+  client.setQueryData(['tab-usage', 't'], { requests: 10 });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  expect(requests).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+  await waitFor(() => expect(requests.length).toBe(2));
+});
+
+it('shows estimated weekly points only for subscription usage and marks incomplete totals', async () => {
+  vi.mocked(fetchJSON).mockResolvedValueOnce({
+    summary: { ...metric, weeklyQuota: 0.35, weeklyQuotaPartial: true },
+    interval: 'hour',
+    timezone: 'UTC',
+    options: {},
+    keys: [],
+    groups: [],
+    rows: [],
+    page: 1,
+    points: [{ ...metric, at: 1000, until: 2000, weeklyQuota: 0.001 }],
+  });
+  await open({ scope: 'platform' });
+  const grid = screen.getByRole('table', { name: '用量分布' });
+  expect(grid).toHaveTextContent('预估周额度');
+  expect(grid).toHaveTextContent('≈0.35%');
+  expect(grid).toHaveTextContent('<0.01%');
 });

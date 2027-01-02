@@ -31,7 +31,7 @@ import {startSdkPrewarm,stopSdkPrewarm} from './services/agents/sdk-prewarm.js';
 import {stopSdkPool} from './services/agents/codex/sdk-runtime.js';
 import {closeDb,initDb,getDb} from './db/index.js';
 import {startHistoryReads} from './services/prompt-context.js';
-import {startUsageQueries} from './services/usage-queries.js';
+import {startUsageQueries,warmInsights} from './services/usage-queries.js';
 import {startWalCheckpointWorker} from './db/wal-checkpoint.js';
 import {initProjects} from './routes/projects.js';
 import {installPlatformApiRegistry} from './services/platform-ai/api-registry.js';
@@ -239,9 +239,10 @@ async function start() {
   // and receipt reconciliation wait for the account index.
   const usageReady = startAccountUsage(async (_,first) => {
     await refreshReports(first);
+    warmInsights();
   }, collectSessionStatisticsInventory);
   void usageReady.then(ready => {
-    if (ready && !shuttingDown) void refreshReports();
+    if (ready && !shuttingDown) {warmInsights();void refreshReports();}
   });
   startModelPricing(async signal => {
     // A retained provider receipt needs the restored account ledger.

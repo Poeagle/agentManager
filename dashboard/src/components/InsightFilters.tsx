@@ -1,35 +1,8 @@
 import { ChevronDown } from 'lucide-react';
 import { useState, useRef, useEffect } from 'react';
-import type { Group, InsightReport } from '../../../server/src/shared/request-insights';
-import { labels } from './insight-metrics';
+import type { Group } from '../../../server/src/shared/request-insights';
+import { caption, labels, type FilterOptions } from './insight-metrics';
 export type Filters = Partial<Record<Group, string[]>>;
-const statuses: Record<string, string> = {
-  success: '成功',
-  failed: '失败',
-  interrupted: '中断',
-  unknown: '未记录状态',
-};
-export function caption(report: InsightReport | undefined, k: Group, id: string) {
-  if (k === 'status' && Object.hasOwn(statuses, id)) return statuses[id];
-  if (k === 'key') return report?.keys.find((key) => key.id === id)?.name ?? id;
-  if (k === 'upstream') return id;
-  const map = report?.names?.[k];
-  if (map && Object.hasOwn(map, id) && map[id]) return map[id];
-  if (k === 'turn' || k === 'session') return report ? '无匹配记录' : '…';
-  return id;
-}
-export const fields: Group[] = [
-  'upstream',
-  'key',
-  'model',
-  'project',
-  'agent',
-  'account',
-  'engine',
-  'session',
-  'user',
-  'origin',
-];
 export function InsightFilters({
   report,
   filters,
@@ -37,10 +10,11 @@ export function InsightFilters({
   dimensions,
 }: {
   dimensions: Group[];
-  report: InsightReport;
+  report: FilterOptions;
   filters: Filters;
   apply: (f: Filters) => void;
 }) {
+  const [alignRight, setAlignRight] = useState(false);
   const [field, show] = useState<Group>();
   const [search, find] = useState('');
   const [error, warn] = useState('');
@@ -93,11 +67,21 @@ export function InsightFilters({
         }
       }}
     >
-      {visible.map((k, i) => {
+      {visible.map((k) => {
         const selected = filters[k] ?? [],
           active = field === k;
+        const choices = options(k);
+        if (choices.length === 1 && !selected.length) {
+          const value = caption(report, k, choices[0]);
+          return (
+            <span className="ri-single" key={k} title={labels[k] + ' · ' + value}>
+              {labels[k]}
+              <b>{value}</b>
+            </span>
+          );
+        }
         const ids = active
-          ? [...new Set([...options(k), ...selected])].filter((id) =>
+          ? [...new Set([...choices, ...selected])].filter((id) =>
               (id + ' ' + caption(report, k, id)).toLowerCase().includes(search.trim().toLowerCase()),
             )
           : [];
@@ -107,7 +91,9 @@ export function InsightFilters({
               aria-label={labels[k] + '筛选'}
               aria-expanded={active}
               data-chosen={!!selected.length}
-              onClick={() => {
+              onClick={(e) => {
+                const box = e.currentTarget.getBoundingClientRect();
+                setAlignRight(box.left + box.width / 2 > window.innerWidth / 2);
                 show(active ? undefined : k);
                 find('');
                 warn('');
@@ -119,7 +105,7 @@ export function InsightFilters({
               <ChevronDown size={13} />
             </button>
             {active && (
-              <div className="ri-menu" style={i >= visible.length / 2 ? { right: 0 } : { left: 0 }}>
+              <div className="ri-menu" style={alignRight ? { right: 0 } : { left: 0 }}>
                 <input
                   type="search"
                   aria-label="搜索筛选项"
@@ -153,15 +139,17 @@ export function InsightFilters({
           </div>
         );
       })}
-      <button
-        disabled={!Object.keys(filters).length}
-        onClick={() => {
-          show(undefined);
-          apply({});
-        }}
-      >
-        重置
-      </button>
+      {visible.some((k) => options(k).length > 1 || filters[k]?.length) && (
+        <button
+          disabled={!Object.keys(filters).length}
+          onClick={() => {
+            show(undefined);
+            apply({});
+          }}
+        >
+          重置
+        </button>
+      )}
     </div>
   );
 }

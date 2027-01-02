@@ -1,7 +1,12 @@
-import type { InsightMetrics } from '../../../server/src/shared/request-insights';
+import type {
+  Group,
+  InsightMetrics,
+  InsightPoint,
+  InsightReport,
+} from '../../../server/src/shared/request-insights';
 import { formatUsageTokens, numeric, usagePercent } from './usage-report-data';
 const labels = {
-  origin:'来源',
+  origin: '来源',
   key: 'Key',
   upstream: '上游',
   account: 'Engine 账号',
@@ -20,7 +25,7 @@ const labels = {
 const units = {
   auto: '自动',
   request: '逐请求',
-  turn:'逐轮',
+  turn: '逐轮',
   minute: '分钟',
   hour: '小时',
   day: '日',
@@ -37,6 +42,7 @@ const metrics = {
   total: '总 Token',
   hit: '缓存率',
   cost: '预估费用',
+  weeklyQuota: '预估周额度',
   inputCost: '未缓存输入费用',
   cacheCost: '缓存费用',
   outputCost: '输出费用',
@@ -72,6 +78,7 @@ export const series = {
   hit: '#8047ca',
   requests: '#4287bf',
   cost: '#d96113',
+  weeklyQuota: '#a65486',
   total: '#227f91',
   tools: '#a46c32',
 };
@@ -79,6 +86,7 @@ export type Series = keyof typeof series;
 export const defaultLines: Series[] = ['read', 'fresh', 'hit', 'requests', 'cost'];
 const rate = (k: Metric) => k.endsWith('Rate') || k === 'hit';
 function value(row: InsightMetrics, k: Metric) {
+  if (k === 'weeklyQuota' && row.weeklyQuotaMixed) return '分账号查看';
   const v = row[k];
   if (
     v == null ||
@@ -86,6 +94,8 @@ function value(row: InsightMetrics, k: Metric) {
   )
     return '—';
   if (k === 'requests' || k === 'tools') return v.toLocaleString('en-US');
+  if (k === 'weeklyQuota')
+    return (row.weeklyQuotaPartial ? '≈' : '') + (v > 0 && v < 0.01 ? '<0.01%' : usagePercent(v, 2));
   if (rate(k))
     return usagePercent(v, 2)
       .replace(/\.00%$/, '%')
@@ -123,3 +133,54 @@ function midnight(day: string, zone: string) {
 type Bounds = { from: number; until: number };
 
 export { units, metrics, labels, value, clock, midnight, type Bounds, type Metric };
+
+export type FilterOptions = Pick<InsightReport, 'options' | 'keys' | 'names'>;
+const statuses: Record<string, string> = {
+  success: '成功',
+  failed: '失败',
+  interrupted: '中断',
+  unknown: '未记录状态',
+};
+export function caption(report: FilterOptions | undefined, k: Group, id: string) {
+  if (k === 'status' && Object.hasOwn(statuses, id)) return statuses[id];
+  if (k === 'key') return report?.keys.find((key) => key.id === id)?.name ?? id;
+  if (k === 'upstream') return id;
+  const map = report?.names?.[k];
+  if (map && Object.hasOwn(map, id) && map[id]) return map[id];
+  if (k === 'turn' || k === 'session') return report ? '无匹配记录' : '…';
+  return id;
+}
+export const fields: Group[] = [
+  'upstream',
+  'key',
+  'model',
+  'project',
+  'agent',
+  'account',
+  'engine',
+  'session',
+  'user',
+  'origin',
+];
+export function pointLabel(
+  report: InsightReport,
+  stamp: (n: number) => string,
+  p: InsightPoint,
+  full = false,
+) {
+  const from = stamp(p.at),
+    until = stamp(p.until);
+  const sameDay = stamp(report.points[0].at).slice(0, 10) === stamp(report.points.at(-1)!.at).slice(0, 10);
+  switch (report.interval) {
+    case 'month':
+      return from.slice(0, 7);
+    case 'week':
+    case 'day':
+      return from.slice(0, 10);
+    case 'turn':
+    case 'request':
+      return from.slice(sameDay ? 11 : 5, full ? 23 : 19);
+    default:
+      return from.slice(sameDay ? 11 : 5, 16) + (full ? ' – ' + until.slice(11, 16) : '');
+  }
+}

@@ -39,6 +39,10 @@ export type UnitCost = Pick<
   'cost' | 'inputCost' | 'cacheCost' | 'outputCost' | 'costPerRequest' | 'perMillion' | 'priced'
 > & { unit: string };
 export interface InsightMetrics {
+  /** Estimated percentage points of weekly subscription allowance. Null if all eligible receipts lack evidence. */
+  weeklyQuota?: number | null;
+  weeklyQuotaPartial?: true;
+  weeklyQuotaMixed?: true;
   /** Optional original subtotals for accounting clients. Analysis uses cost across all receipts. */
   costByUnit?: UnitCost[];
   requests: number;

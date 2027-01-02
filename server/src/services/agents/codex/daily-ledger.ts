@@ -1,5 +1,7 @@
+import {tokenColumns} from '../../../db/statistics-storage.js';
+import {usageDay} from './usage-time.js';
 import type {Fact} from '../../request-insights.js';
-import {usageRequestKey} from './usage-storage.js';
+import {projectionTokens,usageRequestKey} from './usage-storage.js';
 import {receiptUsdEstimate} from './usage-credits.js';
 import {directoryUser} from './usage-directory-user.js';
 import {receiptDigest} from '../gateway-receipts.js';
@@ -200,6 +202,32 @@ function gatewayReceipts(db:Database.Database,projects=false) {
 
 export const dailyLedger = {
   externalReceipts,
+  warmReceipts(db: Database.Database,start:number,end:number,limit:number) {
+    if(!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='usage_partitions'").get())return;
+    for(const _row of externalRows(db,{start,end,limit},true)) { /* populate immutable archive blocks */ }
+  },
+  // Only sources relying on ledger recovery depend on these revisions.
+  recoveryVersions(db:Database.Database) {
+    const versions=new Map<string,Map<string,string>>();
+    if(db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_day_versions'").get()){
+      for(const [id,day,revision] of db.prepare('SELECT account,day,revision FROM codex_usage_day_versions').raw().iterate() as Iterable<[string,string,string]>){
+        if(!versions.has(id))versions.set(id,new Map());
+        versions.get(id)!.set(day,revision);
+      }
+    }
+    const conflicts=new Map<string,string>();
+    if(db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_conflicts'").get()){
+      for(const [id,stamp] of db.prepare('SELECT account,json_array(count(*),max(detected_at)) FROM codex_usage_conflicts GROUP BY account').raw().iterate() as Iterable<[string,string]>)
+        conflicts.set(id,stamp);
+    }
+    return (id:string,days:Set<string>)=>{
+      const revisions=versions.get(id);
+      return JSON.stringify([conflicts.get(id),revisions?.get('*'),...Array.from(days,d=>revisions?.get(d))]);
+    };
+  },
+  usageDay,
+  routeAccount: (key:string)=>key==='native'?'native':'provider:'+key,
+  requestKey: usageRequestKey,
   engineGroups,
   gatewayReceipts,
   agent: 'codex',
@@ -214,20 +242,95 @@ export const dailyLedger = {
   reports: () => import('./usage-reports.js'),
 };
 
+type LedgerRecord = {
+  account:string;event_key:string;at:string;cwd:string;model:string|null;tier:string|null;tokens:string;
+};
+function unpackRow(r:LedgerRecord) {
+  const t=JSON.parse(r.tokens);
+  return {account:r.account,event_key:r.event_key,at:Date.parse(r.at),cwd:r.cwd,model:r.model,tier:r.tier,t,
+    session:typeof t._session==='string'?t._session:undefined,turn:typeof t._turn==='string'?t._turn:undefined};
+}
+type LedgerRow=ReturnType<typeof unpackRow>;
+const archives=new WeakMap<Database.Database,Map<string,LedgerRow[]>>();
+// Completed account partitions are content-addressed. A correction replaces
+// the file; mutable rows and conflict decisions are always read in this transaction.
+function* externalRows(db:Database.Database,params:{start:number;end:number;limit:number},warm=false){
+  const archived=!!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='usage_partitions'").get();
+  const conflict=!!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_conflicts'").get();
+  const allowed="(account='native' OR account LIKE 'account:%') AND provider IS NOT 'native'";
+  const days="day BETWEEN date(@start/1000,'unixepoch','-1 day') AND date(@end/1000,'unixepoch','+1 day')";
+  const live=archived ? "(SELECT account,CASE typeof(event_id) WHEN 'blob' THEN lower(hex(event_id)) ELSE event_id END event_key,day,at,cwd,model,tier,provider,"+projectionTokens+" tokens FROM codex_usage_live)" : 'codex_usage_dedup_events';
+  const rows = db.prepare(`SELECT account,event_key,at,cwd,model,tier,tokens FROM ${live} e
+    WHERE ${allowed} AND ${days} AND julianday(at)>=julianday(@start/1000.0,'unixepoch') AND julianday(at)<julianday(@end/1000.0,'unixepoch')
+    ${conflict ? 'AND NOT EXISTS(SELECT 1 FROM codex_usage_conflicts c WHERE c.account=e.account AND c.event_id=unhex(e.event_key))' : ''}
+    ORDER BY at DESC LIMIT @limit`);
+  let seen=0;
+  if(!warm)for (const r of rows.iterate(params) as Iterable<LedgerRecord>) {
+    const row=unpackRow(r);
+    if (Number.isFinite(row.at)) {yield row;if(++seen>=params.limit)return;}
+  }
+  if(!archived)return;
+  const conflicts=new Map<string,Set<string>>();
+  if(!warm&&conflict)for(const [account,key] of db.prepare('SELECT account,lower(hex(event_id)) FROM codex_usage_conflicts').raw().iterate() as Iterable<[string,string]>){
+    if(!conflicts.has(account))conflicts.set(account,new Set());
+    conflicts.get(account)!.add(key);
+  }
+  let cache=archives.get(db);
+  if(!cache)archives.set(db,cache=new Map());
+  const select=db.prepare(`SELECT @account account,CASE typeof(event_id) WHEN 'blob' THEN lower(hex(event_id)) ELSE event_id END event_key,
+    at,cwd,model,tier,${projectionTokens} tokens FROM usage_partition_rows(@account,@file)
+    WHERE day IS NOT NULL AND provider IS NOT 'native' AND at IS NOT NULL ORDER BY at DESC`);
+  for(const part of db.prepare(`SELECT account,file FROM usage_partitions WHERE (account='native' OR account LIKE 'account:%')
+    AND ${days} ORDER BY day DESC`).iterate(params) as Iterable<{account:string;file:string}>){
+    const key=part.account+'/'+part.file;
+    let block=cache.get(key);
+    if(warm&&block)continue;
+    if(!block){
+      block=[];
+      for(const r of select.iterate(part) as Iterable<LedgerRecord>){
+        const row=unpackRow(r);
+        if(Number.isFinite(row.at))block.push(row);
+      }
+    }
+    cache.delete(key);
+    cache.set(key,block);
+    let count=0;
+    for(const b of cache.values())count+=b.length;
+    while(cache.size>1024||count>350000){
+      const first=cache.keys().next().value!;
+      count-=cache.get(first)!.length;
+      cache.delete(first);
+    }
+    if(warm)continue;
+    const rejected=conflicts.get(part.account);
+    for(const row of block){
+      if(row.at<params.start||row.at>=params.end||rejected?.has(row.event_key))continue;
+      yield row;
+      if(++seen>=params.limit)return;
+    }
+  }
+}
+
 // Only the global administrator report can consume directory evidence. Never use
 // a directory-derived username for permission checks, or expose the raw path.
 function* externalReceipts(
   db: Database.Database,
   params: { start: number; end: number; limit: number },
-  indexed: Iterable<[string, Fact]>,
+  indexed: Iterable<[string, Fact, string?]>,
+  markIncomplete: () => void,
 ): Generator<Fact> {
   if (!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_dedup_events'").get()) return;
-  const ids = new Map<string, Fact>();
-  const identity = (account: string | undefined, session: string | undefined, key: string) =>
-    JSON.stringify([account, session, key]);
-  for (const [id, f] of indexed) {
-    const k = usageRequestKey(id);
-    if (k && f.session) ids.set(identity(f.account, f.session, k), f);
+  const ids = new Map<string,Map<string,Map<string,Fact>>>();
+  function sessionIndex(account:string,session:string){
+    let sessions=ids.get(account);
+    if(!sessions)ids.set(account,sessions=new Map());
+    let calls=sessions.get(session);
+    if(!calls)sessions.set(session,calls=new Map());
+    return calls;
+  }
+  for (const [id, f, key] of indexed) {
+    const k = key ?? usageRequestKey(id);
+    if (k && f.session && f.account) sessionIndex(f.account,f.session).set(k, f);
   }
   const projects = (
     db.prepare('SELECT id,path FROM projects ORDER BY length(path) DESC').all() as {
@@ -241,43 +344,44 @@ function* externalReceipts(
       r.id,
     ]),
   );
-  const conflicts = db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_conflicts'").get();
-  const rows = db
-    .prepare(
-      `SELECT account,event_key,at,cwd,model,tier,tokens FROM codex_usage_dedup_events e
- WHERE (account='native' OR account LIKE 'account:%') AND provider IS NOT 'native'
- AND day BETWEEN date(@start/1000,'unixepoch','-1 day') AND date(@end/1000,'unixepoch','+1 day')
- AND julianday(at)>=julianday(@start/1000.0,'unixepoch') AND julianday(at)<julianday(@end/1000.0,'unixepoch')
- ${conflicts ? 'AND NOT EXISTS(SELECT 1 FROM codex_usage_conflicts c WHERE c.account=e.account AND c.event_id=unhex(e.event_key))' : ''}
- ORDER BY at DESC LIMIT @limit`,
-    )
-    .iterate(params) as Iterable<{
-    account: string;
-    event_key: string;
-    at: string;
-    cwd: string;
-    model: string;
-    tier: string;
-    tokens: string;
-  }>;
+  // Repeated requests usually share the same directory. Resolve it once per
+  // query so ownership changes are visible without caching names or grants.
+  const directories=new Map<string,{user?:string;project?:string}>();
+  function directory(cwd:string) {
+    let entry=directories.get(cwd);
+    if(!entry){
+      const user=directoryUser(cwd),path=cwd.replace(/\/+$/, '');
+      const project=projects.find(p=>path===p.path||path.startsWith(p.path+'/'))?.id??path.split('/').pop();
+      entry={user:user?(users.get(user)??user):undefined,project:project||undefined};
+      directories.set(cwd,entry);
+    }
+    return entry;
+  }
+  const rows = externalRows(db,params);
   for (const row of rows) {
-    const t = JSON.parse(row.tokens),
-      at = Date.parse(row.at);
-    if (!Number.isSafeInteger(at)) continue;
-    const session = typeof t._session === 'string' ? t._session : undefined,
-      turn = typeof t._turn === 'string' ? t._turn : undefined;
-    const existing =
-      ids.get(identity(row.account, session, t._request_key ?? row.event_key)) ??
-      ids.get(identity(row.account, session, row.event_key));
-    if (existing) {
-      // Do not enrich an indexed request with a conflicting projection.
-      if (existing.at === at && existing.tokens.total_tokens === t.total_tokens) existing.turn ??= turn;
+    const { at,t,session,turn } = row;
+    const calls = session && ids.get(row.account)?.get(session);
+    const existing = calls && (calls.get(t._request_key ?? row.event_key) ?? calls.get(row.event_key));
+    if (existing && existing.account === row.account && existing.session === session) {
+      // One identity contributes once. A conflict cannot prove a turn, sender
+      // or quota share even when the total token count happens to agree.
+      if(existing.at!==at || (existing.turn && turn && existing.turn!==turn) ||
+          tokenColumns.some(k=>(existing.tokens[k]??null)!==(t[k]??null))) {
+        existing.origin='未确认';
+        existing.quotaConflict=true;
+        markIncomplete();
+        continue;
+      }
+      existing.turn ??= turn;
+      if(existing.unbound && !existing.user && !existing.agent && !existing.project) {
+        const attribution=directory(row.cwd);
+        existing.origin='平台外';
+        existing.user=attribution.user;
+        existing.project=attribution.project;
+      }
       continue;
     }
-    const user = directoryUser(row.cwd),
-      path = row.cwd.replace(/\/+$/, '');
-    const project =
-      projects.find((p) => path === p.path || path.startsWith(p.path + '/'))?.id ?? path.split('/').pop();
+    const {user,project}=directory(row.cwd);
     const tokens = {
       input_tokens: t.input_tokens ?? null,
       cached_input_tokens: t.cached_input_tokens ?? null,
@@ -298,8 +402,8 @@ function* externalReceipts(
       at,
       key: '',
       tokens,
-      user: user ? (users.get(user) ?? user) : undefined,
-      project: project || undefined,
+      user,
+      project,
       cost: cost ? { unit: 'USD', amount: cost.amount, breakdown: cost.breakdown } : undefined,
     };
   }

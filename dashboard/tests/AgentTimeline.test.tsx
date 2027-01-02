@@ -28,3 +28,14 @@ it('separates calls from settlements, includes session transitions and raw costs
   expect(screen.queryByRole('slider')).toBeNull();
   expect(view.container.querySelector('.ri-sample')).toHaveTextContent('8 次请求');
 });
+
+it('keeps the event table visible without inventing events and lets users inspect actual requests',()=>{
+ const call={segment:1,input:900,read:800,fresh:100,at:1000};
+ const view=render(<AgentTimeline timezone="UTC" timeline={{limited:false,events:[],calls:[call,{...call,at:2000}]}}/>);
+ expect(screen.getByRole('table',{name:'轨迹事件'})).toHaveTextContent('所选时间内没有记录到事件');
+ fireEvent.click(screen.getByRole('button',{name:/请求明细/}));
+ expect(screen.getByRole('table',{name:'轨迹请求明细'})).toHaveTextContent('900');
+ fireEvent.click(screen.getByRole('button',{name:/事件 · 0/}));
+ view.rerender(<AgentTimeline timezone="UTC" timeline={{limited:false,events:[{kind:'retry',at:2000}],calls:[call,{...call,at:2000}]}}/>);
+ expect(screen.getByRole('table',{name:'轨迹事件'})).toHaveTextContent('重试');
+});

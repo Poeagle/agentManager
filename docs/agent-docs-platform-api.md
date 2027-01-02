@@ -1,5 +1,7 @@
 # `agent-docs` 全平台能力设计
 
+7.124.0 `upstream.insights` 在汇总、趋势、分组和明细中返回可选的 `weeklyQuota`（Codex 或 Grok 订阅的预估周额度消耗，单位为百分点）。按所选时段覆盖的完整小时汇总账号周额度增量和预估美元费用，再按费用占比分配，筛选不改变分母。多个订阅账号的百分比不相加，`weeklyQuotaMixed=true` 时按账号分组查看。无适用账号时省略，全部缺少依据时为 null，仅部分可估时返回已知小计并标记 `weeklyQuotaPartial=true`。平台内外按账号、原生会话和请求标识去重，时间、轮次或五项 Token 冲突时保留一笔并标记未确认。个人和平台范围的明细上限提高至 35 万条，触顶时检查 `partial`。
+
 7.123.0 `upstream.insights` 的 `options` 候选受其他已选条件约束，允许同维度追加选择。`limited` 表示全时段取样（首尾和分段极值，最多 5000 点），不是最近一段。精确逐笔查询使用 `rows` 翻页；`truncated` 仍表示原始读取不全。
 
 7.122.0 `upstream.insights` 合计与分组不再排除缺少轮次或逐笔依据的记录。`omittedRequests` 仅表示未在图中定位的请求数，`unplaced` 为完全不能定位的记录小计。指定 `group` 时 `points[].groups` 给出同一批请求的分组明细，`points[].moreGroups` 表示截断。[示例](../server/src/data/agent-skills/agent-docs/references/providers.md#上游请求趋势)。

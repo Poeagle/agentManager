@@ -18,10 +18,12 @@ import {
   type RequestTiming,
   type ReceiptCost,
 } from './agents/gateway-receipts.js';
-import { usageTimezone, usageReceipts } from './agents/index.js';
+import { dailyLedger, usageTimezone, usageReceipts } from './agents/index.js';
 
 import { insightAgents, scopedReceipts, type InsightAccess } from './scoped-insights.js';
 import { agentTimeline } from './agent-timeline.js';
+import { quotaShare } from '../shared/account-metrics.js';
+import { insightLimit } from './insight-cache.js';
 const day = 86400000;
 const cap = 50000;
 export function parseInsights(input: Record<string, unknown>, now = Date.now()): InsightQuery | null {
@@ -100,6 +102,9 @@ export function parseInsights(input: Record<string, unknown>, now = Date.now()):
 }
 export type Fact = Partial<Record<Facet, string>> & {
   id: string;
+  weeklyQuota?: number | null;
+  unbound?: boolean;
+  quotaConflict?: boolean;
   at: number;
   key: string;
   requests: number;
@@ -125,20 +130,74 @@ function aggregate(rows: Fact[], span: number, whole = false): InsightMetrics {
     timed = 0,
     retries = 0,
     retryKnown = 0;
+  let input: number | null = null,
+    read: number | null = null,
+    write: number | null = null,
+    output: number | null = null,
+    reasoning: number | null = null,
+    total: number | null = null,
+    tools: number | null = null,
+    fresh: number | null = null,
+    cost: number | null = null,
+    inputCost: number | null = null,
+    cacheCost: number | null = null,
+    outputCost: number | null = null,
+    cached = 0,
+    counted = 0,
+    knownInput = 0,
+    knownRead = 0;
+  let quotaAccount: string | undefined,
+    quotaMixed = false;
+  let weeklyQuota: number | null | undefined,
+    missingQuota = false;
+  let unit: string | undefined,
+    mixed = false;
   let duration = 0,
     generated = 0,
     elapsed = 0;
   const times: number[] = [],
-    edges: number[] = [],
-    units = new Map<string, Fact[]>();
+    edges: number[] = [];
   for (const row of rows) {
-    const { cost, requests: n } = row;
-    requests += n;
-    if (cost?.amount != null) {
-      priced += n;
-      if (!units.has(cost.unit)) units.set(cost.unit, []);
-      units.get(cost.unit)!.push(row);
+    const { cost: price, requests: n, tokens: t } = row;
+    const w = row.timing?.write ?? t.cache_write_tokens;
+    if (t.input_tokens != null) input = (input ?? 0) + t.input_tokens;
+    if (t.cached_input_tokens != null) read = (read ?? 0) + t.cached_input_tokens;
+    if (w != null) write = (write ?? 0) + w;
+    if (t.output_tokens != null) output = (output ?? 0) + t.output_tokens;
+    if (t.reasoning_output_tokens != null) reasoning = (reasoning ?? 0) + t.reasoning_output_tokens;
+    if (t.total_tokens != null) {
+      counted += n;
+      total = (total ?? 0) + t.total_tokens;
     }
+    if (t.input_tokens != null && t.cached_input_tokens != null) {
+      cached += n;
+      knownInput += t.input_tokens;
+      knownRead += t.cached_input_tokens;
+      fresh = (fresh ?? 0) + Math.max(0, t.input_tokens - t.cached_input_tokens - (w ?? 0));
+    }
+    const calls = row.tools ?? (whole ? row.turnTools : undefined);
+    if (calls != null) tools = (tools ?? 0) + calls;
+    const b = price?.breakdown;
+    if (b?.input != null) inputCost = (inputCost ?? 0) + b.input;
+    if (b?.cache != null) cacheCost = (cacheCost ?? 0) + b.cache;
+    if (b?.output != null) outputCost = (outputCost ?? 0) + b.output;
+    if (row.weeklyQuota !== undefined) {
+      const id = row.account ?? row.key;
+      quotaAccount ??= id;
+      if (id !== quotaAccount) quotaMixed = true;
+    }
+    if (row.weeklyQuota === null) {
+      missingQuota = true;
+      weeklyQuota ??= null;
+    } else if (row.weeklyQuota != null) weeklyQuota = (weeklyQuota ?? 0) + row.weeklyQuota;
+    requests += n;
+    if (price?.amount != null) {
+      cost = (cost ?? 0) + price.amount;
+      priced += n;
+      unit ??= price.unit;
+      if (unit !== price.unit) mixed = true;
+    }
+    if (!row.timing && !row.observed) continue;
     for (const { tokens: t, timing: m, at } of row.observed ?? [row]) {
       if (!m) continue;
       if (m.status === 'success') success++;
@@ -169,38 +228,27 @@ function aggregate(rows: Fact[], span: number, whole = false): InsightMetrics {
     active += edge < 0 ? -1 : 1;
     peak = Math.max(peak, active);
   }
-  const sum = (read: (r: Fact) => number | undefined | null) => {
-    let value: number | null = null;
-    for (const r of rows) {
-      const x = read(r);
-      if (x != null) value = (value ?? 0) + x;
-    }
-    return value;
-  };
   times.sort((a, b) => a - b);
   const percentile = (p: number) => times[Math.ceil(p * times.length) - 1] ?? null;
-  const input = sum((r) => r.tokens.input_tokens),
-    read = sum((r) => r.tokens.cached_input_tokens),
-    total = sum((r) => r.tokens.total_tokens);
-  const mixed = units.size > 1,
-    cost = sum((r) => r.cost?.amount);
-  const part = (k: 'input' | 'cache' | 'output') => sum((r) => r.cost?.breakdown?.[k]);
+  // Most ranges use a single unit. Allocate currency groups only on mixed totals.
+  const units = new Map<string, Fact[]>();
+  if (mixed)
+    for (const row of rows) {
+      if (row.cost?.amount == null) continue;
+      const key = row.cost.unit;
+      if (!units.has(key)) units.set(key, []);
+      units.get(key)!.push(row);
+    }
   const known = success + failed + interrupted;
-  const fresh = sum(({ tokens: t, timing }) => {
-    const write = timing?.write ?? t.cache_write_tokens ?? 0;
-    return t.input_tokens == null || t.cached_input_tokens == null
-      ? null
-      : Math.max(0, t.input_tokens - t.cached_input_tokens - write);
-  });
   return {
     requests,
-    cached: rows.reduce(
-      (n, r) => n + (r.tokens.cached_input_tokens != null && r.tokens.input_tokens != null ? r.requests : 0),
-      0,
-    ),
-    counted: rows.reduce((n, r) => n + (r.tokens.total_tokens != null ? r.requests : 0), 0),
-    tools: sum((r) => r.tools ?? (whole ? r.turnTools : undefined)),
-    unit: mixed ? undefined : units.keys().next().value,
+    cached,
+    counted,
+    tools,
+    weeklyQuota: quotaMixed ? null : weeklyQuota,
+    weeklyQuotaMixed: quotaMixed || undefined,
+    weeklyQuotaPartial: !quotaMixed && missingQuota && weeklyQuota != null ? true : undefined,
+    unit: mixed ? undefined : unit,
     // A unit bucket contains only its own priced receipts. Its denominators must
     // never include another currency's requests or an unpriced receipt.
     ...(mixed && {
@@ -216,23 +264,16 @@ function aggregate(rows: Fact[], span: number, whole = false): InsightMetrics {
     fresh,
     input,
     read,
-    write: sum((r) => r.timing?.write ?? r.tokens.cache_write_tokens),
-    output: sum((r) => r.tokens.output_tokens),
-    reasoning: sum((r) => r.tokens.reasoning_output_tokens),
-    hit: ratio(
-      sum((r) => (r.tokens.input_tokens == null ? null : r.tokens.cached_input_tokens)),
-      sum((r) => (r.tokens.cached_input_tokens == null ? null : r.tokens.input_tokens)),
-      100,
-    ),
+    write,
+    output,
+    reasoning,
+    hit: ratio(knownRead, knownInput, 100),
     cost,
-    inputCost: part('input'),
-    cacheCost: part('cache'),
-    outputCost: part('output'),
+    inputCost,
+    cacheCost,
+    outputCost,
     costPerRequest: priced === requests ? ratio(cost, requests) : null,
-    perMillion:
-      priced === requests && rows.every((r) => r.tokens.total_tokens != null)
-        ? ratio(cost, total, 1e6)
-        : null,
+    perMillion: priced === requests && counted === requests ? ratio(cost, total, 1e6) : null,
     priced,
     mixed,
     success,
@@ -362,16 +403,37 @@ const plotted = [
   'cost',
   'total',
   'tools',
+  'weeklyQuota',
 ] as const;
+// Sampling only needs the plotted counters, not percentiles, currencies or concurrency.
+function envelope(rows: Fact[]) {
+  if (rows.length !== 1) return aggregate(rows, 0);
+  const f = rows[0],
+    t = f.tokens,
+    input = t.input_tokens,
+    read = t.cached_input_tokens,
+    write = f.timing?.write ?? t.cache_write_tokens;
+  return {
+    input,
+    read,
+    write,
+    fresh: input == null || read == null ? null : Math.max(0, input - read - (write ?? 0)),
+    output: t.output_tokens,
+    hit: ratio(read, input, 100),
+    requests: f.requests,
+    cost: f.cost?.amount,
+    weeklyQuota: f.weeklyQuota,
+    total: t.total_tokens,
+    tools: f.tools,
+  };
+}
 function sampleBuckets<T>(buckets: T[], records: (bucket: T) => Fact[]): T[] {
   if (buckets.length <= maxPoints) return buckets;
   const keep = new Set([0, buckets.length - 1]);
   const windows = Math.floor((maxPoints - 2) / (2 * plotted.length + 1));
   const step = Math.ceil((buckets.length - 2) / windows);
   for (let i = 1; i < buckets.length - 1; i += step) {
-    const block = buckets
-      .slice(i, Math.min(i + step, buckets.length - 1))
-      .map((b) => aggregate(records(b), 0));
+    const block = buckets.slice(i, Math.min(i + step, buckets.length - 1)).map((b) => envelope(records(b)));
     keep.add(i);
     for (const k of plotted) {
       let low = Infinity,
@@ -415,6 +477,7 @@ export function summarizeInsights(
     const ids = query.multi?.[field] ?? (query[field] ? [query[field]!] : []);
     return ids.length ? [{ field, values: new Set(ids) }] : [];
   });
+  const facetSets = [...sets];
   const all = facts
     .filter((f) => {
       if (f.at < query.from || f.at >= query.until) return false;
@@ -432,12 +495,17 @@ export function summarizeInsights(
         mismatch = field;
       }
       if (!mismatch || mismatch === 'key' || mismatch === 'upstream') candidateKeys.add(f.key);
-      if (!mismatch || mismatch === 'session' || mismatch === 'turn') available.push(f);
-      for (const k of facets) if ((!mismatch || mismatch === k) && f[k]) sets.get(k)!.add(f[k]!);
+      if (mismatch === 'session' || mismatch === 'turn') available.push(f);
+      if (mismatch) {
+        if (mismatch !== 'key' && mismatch !== 'upstream' && f[mismatch])
+          sets.get(mismatch)!.add(f[mismatch]!);
+      } else {
+        for (const [k, set] of facetSets) if (f[k]) set.add(f[k]!);
+      }
       return !mismatch;
     })
     .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
-  const matching = all.filter((r) => !r.detailOnly);
+  const matching = all.some((r) => r.detailOnly) ? all.filter((r) => !r.detailOnly) : all;
   const options = Object.fromEntries(
     [...sets].map(([k, s]) => [k, [...s].sort().slice(0, 1000)]),
   ) as InsightReport['options'];
@@ -486,22 +554,34 @@ export function summarizeInsights(
       if (!distribution.has(id)) distribution.set(id, []);
       distribution.get(id)!.push(row);
     }
-    if (!byKey.has(row.key)) byKey.set(row.key, []);
-    byKey.get(row.key)!.push(row);
-  }
-  for (const row of selected) {
-    const at = bucket(row.at, interval, query.scope !== 'upstream')[0];
-    // Ordinal requests can share the same millisecond. Calendar buckets still aggregate.
-    let index = interval === 'request' || interval === 'turn' ? groups.size : at;
-    if (interval === 'turn' && !row.settled) {
-      const key = JSON.stringify([row.engine, row.account, row.agent, row.session, row.turn]);
-      index = turns.get(key) ?? index;
-      turns.set(key, index);
+    if (row.key) {
+      if (!byKey.has(row.key)) byKey.set(row.key, []);
+      byKey.get(row.key)!.push(row);
     }
-    if (!groups.has(index)) groups.set(index, []);
-    groups.get(index)!.push(row);
   }
-  const visibleBuckets = sampleBuckets([...groups], ([, rows]) => rows);
+  const ordinal = interval === 'request';
+  if (!ordinal)
+    for (const row of selected) {
+      const at =
+        interval === 'minute'
+          ? Math.floor(row.at / 60000) * 60000
+          : interval === 'hour' && query.scope !== 'upstream'
+            ? Math.floor(row.at / 3600000) * 3600000
+            : bucket(row.at, interval, query.scope !== 'upstream')[0];
+      // Ordinal requests can share the same millisecond. Calendar buckets still aggregate.
+      let index = interval === 'turn' ? groups.size : at;
+      if (interval === 'turn' && !row.settled) {
+        const key = JSON.stringify([row.engine, row.account, row.agent, row.session, row.turn]);
+        index = turns.get(key) ?? index;
+        turns.set(key, index);
+      }
+      if (!groups.has(index)) groups.set(index, []);
+      groups.get(index)!.push(row);
+    }
+  // Keep ordinal requests in the sorted array. Only materialize the sampled rows.
+  const visibleBuckets = ordinal
+    ? sampleBuckets(selected, (row) => [row]).map((row, i): [number, Fact[]] => [i, [row]])
+    : sampleBuckets([...groups], ([, rows]) => rows);
   const points: InsightReport['points'] = visibleBuckets.map(([index, rows]) => {
     const start = interval === 'request' || interval === 'turn' ? rows[0].at : index;
     const at = Math.max(start, query.from),
@@ -566,15 +646,15 @@ export function summarizeInsights(
               ...aggregate([f], 0),
             };
           });
+  function groupName(id: string) {
+    const map = dimension && dimension !== 'key' && dimension !== 'upstream' ? names[dimension] : undefined;
+    const name =
+      dimension === 'key' ? keyInfo.get(id)?.name : map && Object.hasOwn(map, id) ? map[id] : undefined;
+    return id ? (name ?? id) : '未归属';
+  }
   function rank(entries: Map<string, Fact[]>, period: number, limit: number) {
     return [...entries]
-      .map(([id, records]) => {
-        const map =
-          dimension && dimension !== 'key' && dimension !== 'upstream' ? names[dimension] : undefined;
-        const name =
-          dimension === 'key' ? keyInfo.get(id)?.name : map && Object.hasOwn(map, id) ? map[id] : undefined;
-        return { id, name: id ? (name ?? id) : '未归属', ...aggregate(records, period, true) };
-      })
+      .map(([id, records]) => ({ id, name: groupName(id), ...aggregate(records, period, true) }))
       .sort((a, b) => (b.cost ?? 0) - (a.cost ?? 0) || b.requests - a.requests)
       .slice(0, limit);
   }
@@ -586,13 +666,19 @@ export function summarizeInsights(
   if (dimension && points.length) {
     const limit = Math.min(500, Math.floor(5000 / points.length));
     for (const [i, [, records]] of visibleBuckets.entries()) {
+      const point = points[i];
+      if (records.length === 1 && !records[0].turnTools) {
+        const id = groupId(records[0]);
+        const { at: _at, until: _until, events: _events, ...metrics } = point;
+        point.groups = [{ id, name: groupName(id), ...metrics }];
+        continue;
+      }
       const slice = new Map<string, Fact[]>();
       for (const f of records) {
         const id = groupId(f);
         if (!slice.has(id)) slice.set(id, []);
         slice.get(id)!.push(f);
       }
-      const point = points[i];
       point.groups = rank(
         slice,
         interval === 'request' || interval === 'turn' ? 0 : point.until - point.at,
@@ -628,14 +714,31 @@ export function summarizeInsights(
       partial ||
       omittedRequests > 0 ||
       selected.some((f) => (!f.settled && f.requests !== 1) || f.tokens.total_tokens == null),
-    limited: groups.size > points.length,
+    limited: (ordinal ? selected.length : groups.size) > points.length,
   };
 }
 
+export function assignInsightQuota(facts: Fact[], quota: InsightAccess['quota'], upstream = false) {
+  if (!quota?.accounts.size) return;
+  for (const f of facts) {
+    const id = upstream ? dailyLedger.routeAccount(f.key) : f.account;
+    const account = id && quota.accounts.get(id);
+    if (!account) continue;
+    f.weeklyQuota =
+      !f.quotaConflict && f.at <= account.through && f.cost?.unit === 'USD'
+        ? quotaShare(f.cost.amount, account.amount, account.points)
+        : null;
+  }
+}
 export function readInsights(query: InsightQuery, access?: InsightAccess) {
   if (query.scope !== 'upstream') {
     if (!access) throw new Error('Missing usage scope');
-    const { keys, facts, names, partial, accessibleAgents } = scopedReceipts(query, access, cap);
+    const { keys, facts, names, partial, accessibleAgents } = scopedReceipts(
+      query,
+      access,
+      query.scope === 'tab' ? cap : insightLimit,
+    );
+    assignInsightQuota(facts, access.quota);
     const report = summarizeInsights(query, keys, facts, partial, names);
     report.accessibleAgents = accessibleAgents;
     if (query.timeline && query.scope === 'tab' && access.context)
@@ -733,6 +836,7 @@ export function readInsights(query: InsightQuery, access?: InsightAccess) {
       });
     }
   }
+  assignInsightQuota(facts, access?.quota, true);
   const { agents, accessibleAgents } = insightAgents(facts, access?.viewer);
   return { ...summarizeInsights(query, keys, facts, partial, { agent: agents }), accessibleAgents };
 }

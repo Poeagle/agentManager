@@ -212,6 +212,8 @@ test('daily use groups in a centered dialog and updates from another project', a
   }
   await expect(statistics).toContainText('3 rounds | 0 calls');
   await expect(statistics).toContainText('1.56');
+  await expect(nativeEngine).toContainText('4.47M');
+  await page.getByRole('dialog',{name:'我的用量分析'}).getByRole('button',{name:'刷新',exact:true}).click();
   await expect(nativeEngine).toContainText('4.51M');
   await expect(nativeEngine.getByRole('cell',{name:'1.56',exact:true})).toBeVisible();
   await engines.getByRole('button',{name:`展开 ${nativeName}`,exact:true}).click();

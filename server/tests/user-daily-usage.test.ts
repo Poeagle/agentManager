@@ -962,7 +962,13 @@ it('recovers incomplete input evidence only for the bound user on matching accou
  alter.run(owner,'failed',mine);
  expect((await read(owner)).usage.requests).toBe(2);
  alter.run(owner,'requested',mine);
+ const insights=await import('../src/services/request-insights.js');
+ const mineQuery=insights.parseInsights({scope:'mine',from:now-1,until:now+1})!;
+ const mineCount=()=>insights.readInsights(mineQuery,{viewer:owner}).summary.requests;
+ expect(mineCount()).toBe(3);
  db.prepare("UPDATE codex_usage_records SET total_tokens=65 WHERE event_id=unhex(?)").run(usageRequestKey('mine'));
+ db.prepare("INSERT OR REPLACE INTO codex_usage_day_versions VALUES('native','*','corrected')").run();
+ expect(mineCount()).toBe(2);
  expect((await read(owner)).usage.requests).toBe(2);
  const before=await read(other);
  splitStatistics(db,4);
@@ -1882,4 +1888,60 @@ it.each(['codex','claude'])('scopes %s request analysis to the daily sender, inc
  expect(report.options.model).toEqual(['model-0']);
  expect(JSON.stringify(report)).not.toContain('native-1');
  expect(readInsights({...q!,scope:'platform'},{viewer:other}).summary.requests).toBe(2);
+});
+
+it('reuses unchanged request projections across filters, then refreshes corrected facts and ownership',async()=>{
+ const {readInsights,parseInsights}=await import('../src/services/request-insights.js');
+ const now=Date.now(),db=getDb();
+ tab('a','native-a',owner);
+ const key=source('codex','native-a');
+ receipt(key,new Date(now).toISOString(),'r',{model:'first'});
+ const q=parseInsights({scope:'platform',from:now-60000,until:now+1,group:'user',interval:'request'})!;
+ const read=()=>readInsights(q,{viewer:other});
+ expect(read().summary.requests).toBe(1);
+ const plan=vi.spyOn(db,'prepare');
+ try{
+   expect(readInsights({...q,group:'project',model:'first',interval:'minute'},{viewer:other}).summary.total).toBe(60);
+   expect(plan.mock.calls.some(([sql])=>String(sql).includes('statistics_request_details'))).toBe(false);
+ }finally{plan.mockRestore();}
+ db.prepare('UPDATE statistics_receipts SET input_tokens=90,total_tokens=100 WHERE source=?').run(key);
+ expect(read().summary.total).toBe(100);
+ db.prepare('UPDATE sessions SET created_by_user_id=? WHERE id=?').run(other,'a');
+ expect(read().groups[0].id).toBe(other);
+ expect(readInsights({...q,scope:'mine',group:'model'},{viewer:owner}).summary.requests).toBe(0);
+ db.prepare('DELETE FROM statistics_receipts WHERE source=?').run(key);
+ expect(read().summary.requests).toBe(0);
+});
+
+
+it('joins account requests to unbound native files once and never grants access by directory',async()=>{
+  initAccountUsage();
+  const db=getDb(), now=Date.now(), at=new Date(now).toISOString();
+  const {usageRequestKey}=await import('../src/services/agents/codex/usage-storage.js');
+  const {parseInsights,readInsights}=await import('../src/services/request-insights.js');
+  const q=parseInsights({scope:'platform',from:now-100,until:now+1,interval:'request'})!;
+  const external=source('codex','standalone');
+  tab('chat','bound',owner);
+  const bound=source('codex','bound');
+  const add=(id:string,native:string,sourceKey:string|null,cache=25)=>{
+    if(sourceKey)receipt(sourceKey,at,id);
+    const tokens={_session:native,_turn:'turn-'+id,input_tokens:50,cached_input_tokens:cache,output_tokens:10,reasoning_output_tokens:2,total_tokens:60};
+    db.prepare('INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,tokens,at) VALUES(?,?,?,?,?,?)')
+      .run('native',usageRequestKey(id),at.slice(0,10),join(fixture.dir,'one'),JSON.stringify(tokens),at);
+  };
+  add('platform','bound',bound);
+  add('outside','standalone',external);
+  add('ledger-only','standalone',null);
+  add('conflicting','standalone',external,9);
+  const read=()=>readInsights(q,{viewer:other});
+  for(const report of [read(),read()]){
+    expect(report.summary.requests).toBe(4);
+    expect(report.rows.filter(r=>r.origin==='平台外')).toHaveLength(2);
+    expect(report.rows.find(r=>r.turn==='turn-outside')).toMatchObject({project:'one',origin:'平台外'});
+    expect(report.rows.find(r=>r.turn==='turn-platform')).toMatchObject({origin:'平台内'});
+    expect(report.rows.find(r=>r.origin==='未确认')?.turn).toBeUndefined();
+    expect(report.partial).toBe(true);
+  }
+  expect(readInsights({...q,scope:'mine'},{viewer:owner}).summary.requests).toBe(1);
+  expect(readInsights({...q,origin:'平台外'},{viewer:other}).summary.requests).toBe(2);
 });

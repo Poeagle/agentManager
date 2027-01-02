@@ -326,6 +326,8 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   await dims.getByRole('button',{name:'引擎',exact:true}).click();
   await expect(globalAnalysis.locator('.ri-sum')).toContainText('12');
   const filters=globalAnalysis.getByRole('group',{name:'用量筛选'});
+  await expect(filters.locator('.ri-single').filter({hasText:'agent'})).toContainText('UI');
+  await expect(filters.getByRole('button',{name:'agent筛选'})).toHaveCount(0);
   await filters.getByRole('button',{name:'模型筛选'}).click();
   await filters.getByLabel('Atlas').check();
   const multi=page.waitForRequest(req=>new URL(req.url()).searchParams.get('multi')===JSON.stringify({model:['Atlas','Nova']}));
@@ -335,9 +337,15 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   await filters.getByRole('button',{name:'重置'}).click();
   await expect(globalAnalysis.getByRole('slider')).toBeVisible();
   await dims.getByRole('button',{name:'agent',exact:true}).click();
-  await globalAnalysis.getByRole('button',{name:'UI 全周期'}).click();
-  await expect(page.getByRole('dialog',{name:'agent 用量分析'}).getByRole('button',{name:"全周期",exact:true})).toBeVisible();
-  await page.getByRole('button',{name:'关闭agent 用量分析'}).click();
+  const drill = page.waitForRequest(req => {
+    const q=new URL(req.url()).searchParams;
+    return q.get('scope')==='platform' && q.get('agent')==='tab' && !q.has('group');
+  });
+  await grid.getByRole('button',{name:'UI',exact:true}).click();
+  await drill;
+  await expect(filters.getByRole('button',{name:'agent筛选'})).toContainText('UI');
+  await expect(dims.getByRole('button',{name:'agent',exact:true})).toHaveCount(0);
+  await filters.getByRole('button',{name:'重置'}).click();
   await manage.click();
   await expect(dialog.getByRole('tab',{name:'内部转发'})).toHaveCount(1);
   await page.unroute(endpoint);

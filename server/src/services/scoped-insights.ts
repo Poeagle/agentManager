@@ -10,9 +10,8 @@ import { getDb } from '../db/index.js';
 import { statisticsSchemas } from '../db/statistics-database.js';
 import { sessionPresenter } from './session-labels.js';
 import { readableSessionLevels, userProjectIds } from '../auth.js';
-import { ownedToday, sidebarAgents, visibleEngines } from './user-daily-usage.js';
-import { projectBindings } from './daily-usage-bindings.js';
-import { dailyActor, dailyAttribution } from './daily-usage-facts.js';
+import { sidebarAgents, visibleEngines } from './user-daily-usage.js';
+import { nativeBlocks, nativeFact } from './insight-cache.js';
 import { reportSource } from './session-statistics.js';
 import { lifetimeSourcesSql } from './session-tab-usage.js';
 import { tabUsageSourcesSql } from './session-usage-report.js';
@@ -20,8 +19,10 @@ import { receiptDigest, unindexedGatewayReceipt } from './agents/gateway-receipt
 import { apiUsageHistory } from './agents/api-usage-history.js';
 import { keyInventory, upstreamRows } from './agents/api-keys.js';
 
+import type { InsightQuota } from './usage-queries.js';
+
 // Access is constructed from the authenticated request, never from a query field.
-export type InsightAccess = { viewer: string; context?: AgentContext };
+export type InsightAccess = { viewer: string; quota?: InsightQuota; context?: AgentContext };
 type Native = {
   source: string;
   id: string;
@@ -79,7 +80,7 @@ function keyWindows() {
 // Receipt attribution alone does not grant access to a tab or its saved label.
 export function insightAgents(facts: Fact[], viewer?: string) {
   const agents: Record<string, string> = Object.create(null);
-  const ids = [...new Set(facts.flatMap((f) => (f.agent ? [f.agent] : [])))];
+  const ids = [...new Set(facts.map((f) => f.agent).filter(Boolean))];
   if (!viewer || !ids.length) return { agents, accessibleAgents: [] };
   const sessions = getDb()
     .prepare(
@@ -113,17 +114,17 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
     groups = dailyLedger.engineGroups(engines);
   const mapping = new Map<string, string>();
   for (const { id, agent, aliases } of engines)
-    for (const env of [id, ...(aliases ?? [])])
-      mapping.set(JSON.stringify([agent, env]), groups.get(id) ?? id);
+    for (const env of [id, ...(aliases ?? [])]) mapping.set(agent + '\0' + env, groups.get(id) ?? id);
   const account = (engine: string, env: string) =>
-    mapping.get(JSON.stringify([engine, env])) ?? (global ? env : undefined);
+    mapping.get(engine + '\0' + env) ?? (global ? env : undefined);
   const allowedProjects = new Set(userProjectIds(viewer));
   const permitted = (id: string | null | undefined) =>
     id && (global || allowedProjects.has(id) || id === 'virtual:superAgent') ? id : undefined;
   const channels = new Map(sidebarAgents(viewer).map((a) => [a.id, a.name]));
   const params = { owner: viewer, start: q.from, end: q.until, limit: cap + 1 };
   const schemas = statisticsSchemas(db);
-  let native: Iterable<Native>;
+  let native: Iterable<Native> = [];
+  const indexed: [string, Fact, string?][] = [];
   let incomplete = false;
   if (tab) {
     const current = context && reportSource(context);
@@ -341,50 +342,49 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
       }
     }
   } else {
-    // Reuse the sender evidence used by the daily totals, before building any facets.
-    const lookups = schemas.map(
-      (s) =>
-        `(SELECT fact FROM ${s}.statistics_request_details d WHERE d.source=a.source AND d.request_id=a.id)`,
-    );
-    native = db
-      .prepare(
-        `${ownedToday(db)}, ${projectBindings('b.binding_owner', true)}, attributed AS MATERIALIZED (
-    SELECT r.source,r.request_id id,r.at_ms at,r.tool_calls tools,b.agent engine,b.environment,b.receipt_native_id session,
-      b.original_tab agent,coalesce(p.project,CASE WHEN b.channel IS NOT NULL THEN 'virtual:superAgent' ELSE b.project END) project,
-      ${dailyActor('b')} user
-    FROM day_receipts r JOIN project_bindings b ON b.receipt_source=r.source ${dailyAttribution}
-    ${global ? '' : `JOIN owned o ON o.source=r.source WHERE ${dailyActor('b')}=@owner`}
-    ORDER BY at DESC LIMIT @limit)
-    SELECT a.*,${lookups.length === 1 ? lookups[0] : `coalesce(${lookups})`} fact FROM attributed a`,
-      )
-      .iterate(params) as Iterable<Native>;
+    const projection = nativeBlocks(db, q.from, q.until, cap);
+    incomplete ||= projection.partial;
+    for (const block of projection.blocks) {
+      for (const item of block.rows) {
+        const f = item.fact;
+        if (f.at < q.from || f.at >= q.until || (!global && f.user !== viewer)) continue;
+        append(item);
+      }
+    }
   }
-  const indexed: [string, Fact][] = [];
-  for (const r of native) {
-    const f = JSON.parse(r.fact);
-    const writes = Array.isArray(f.cache_write_tokens)
-      ? f.cache_write_tokens.reduce((a: number, b: number) => a + b, 0)
-      : null;
-    facts.push({
-      id: receiptDigest(r.source, r.id).slice(0, 24),
-      source: q.timeline ? r.source : undefined,
-      at: r.at,
+  function append({ fact, request, match, api }: ReturnType<typeof nativeFact>, source?: string) {
+    const env = fact.account!;
+    const index = global && fact.engine === dailyLedger.agent;
+    const row: Fact = {
+      id: fact.id,
+      at: fact.at,
       requests: 1,
-      tools: r.tools,
-      engine: r.engine,
-      account: global && r.engine === dailyLedger.agent ? r.environment : account(r.engine, r.environment),
-      session: r.session,
-      agent: r.agent ?? undefined,
-      project: permitted(r.project),
-      user: global ? (r.user ?? undefined) : undefined,
-      turn: f.turn_id ?? undefined,
-      model: f.dimensions?.model ?? undefined,
-      effort: f.dimensions?.effort ?? undefined,
-      tokens: { ...f.tokens, cache_write_tokens: writes },
-      cost: f.cost ?? undefined,
-      key: f.cost?.basis === 'api' ? (inventory?.resolve(r.environment, r.at) ?? '') : '',
-    });
-    if (global && r.engine === dailyLedger.agent) indexed.push([r.id, facts.at(-1)!]);
+      tools: fact.tools,
+      engine: fact.engine,
+      session: fact.session,
+      agent: fact.agent,
+      turn: fact.turn,
+      model: fact.model,
+      effort: fact.effort,
+      tokens: fact.tokens,
+      cost: fact.cost,
+      weeklyQuota: undefined,
+      unbound: fact.unbound,
+      origin: undefined,
+      context: undefined,
+      cacheState: undefined,
+      status: undefined,
+      source: q.timeline ? source : undefined,
+      account: index ? env : account(fact.engine!, env),
+      project: permitted(fact.project),
+      user: global ? fact.user : undefined,
+      key: api ? (inventory?.resolve(env, fact.at) ?? '') : '',
+    };
+    facts.push(row);
+    if (index) indexed.push([request, row, match]);
+  }
+  for (const r of native) {
+    append(nativeFact(r), r.source);
     if (facts.length > cap) break;
   }
   if (!tab && db.prepare("SELECT 1 FROM sqlite_master WHERE name='subscription_receipts'").get()) {
@@ -416,13 +416,20 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
   }
   if (global) {
     for (const f of facts) f.origin = f.agent || f.user ? '平台内' : '未确认';
-    for (const f of dailyLedger.externalReceipts(db, params, indexed)) {
+    for (const f of dailyLedger.externalReceipts(db, params, indexed, () => {
+      incomplete = true;
+    })) {
       f.account = account(dailyLedger.agent, f.account!);
       facts.push(f);
     }
   }
   // Match ledger identities before resolving shared display accounts.
-  for (const [, f] of indexed) f.account = account(dailyLedger.agent, f.account!);
+  const aliases = new Map<string, string>();
+  for (const [, f] of indexed) {
+    const id = f.account!;
+    if (!aliases.has(id)) aliases.set(id, account(dailyLedger.agent, id)!);
+    f.account = aliases.get(id);
+  }
   // Use the same reference denomination as the daily label, before summing.
   for (const row of facts) {
     const c = row.cost;

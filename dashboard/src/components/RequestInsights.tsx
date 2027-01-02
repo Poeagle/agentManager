@@ -1,7 +1,7 @@
 import { TableFrame, TableSpanningCell } from './table/DataTable';
 import { useEffect, useMemo, useRef, useState, Fragment, type ReactNode } from 'react';
 import { skipToken, useQuery } from '@tanstack/react-query';
-import { fetchJSON, type AuthStatus } from '../lib/api';
+import { ApiError, fetchJSON, type AuthStatus } from '../lib/api';
 import {
   intervals,
   facets,
@@ -30,13 +30,15 @@ import {
   midnight,
   type Bounds,
   type Metric,
+  type FilterOptions,
+  fields,
+  caption,
+  pointLabel,
 } from './insight-metrics';
-import { InsightFilters, fields, caption, type Filters } from './InsightFilters';
-import { useDailyUsageScope } from '../lib/use-daily-user-usage';
-import { useQueryClient } from '@tanstack/react-query';
+import { InsightFilters, type Filters } from './InsightFilters';
 import { TodayRows } from './TodayRows';
 import { AgentTimeline } from './AgentTimeline';
-import { Plot, pointLabel } from './InsightPlot';
+import { Plot } from './InsightPlot';
 import { estimatedServerNow, displayTimeZone } from '../lib/display-clock';
 import { hasPermission } from '../lib/permissions';
 import type { MyPermissions } from '../lib/api';
@@ -131,10 +133,15 @@ function AnalysisGrid({
   const grid = useRef<HTMLDivElement>(null);
   const byTime = group === 'time';
   const sample = !byTime && index != null ? report.points[index] : undefined;
-  const focused = sample?.groups ? sample : undefined;
+  const focused = !byTime && sample?.groups ? sample : undefined;
   const stamp = useMemo(() => clock(report.timezone), [report.timezone]);
   const columns = useMemo(
-    () => (Object.keys(series) as Series[]).filter((k) => k !== 'write' || !!report.summary.write),
+    () =>
+      (Object.keys(series) as Series[]).filter((k) =>
+        k === 'weeklyQuota'
+          ? report.summary.weeklyQuota !== undefined
+          : k !== 'write' || !!report.summary.write,
+      ),
     [report],
   );
   const active = useMemo(
@@ -149,7 +156,7 @@ function AnalysisGrid({
         ? report.points.map((p, i) => ({
             ...p,
             id: `${p.at}:${i}`,
-            name: pointLabel(report, stamp, p, true),
+            name: '',
             i,
           }))
         : (focused?.groups ?? report.groups ?? []).map((g) => ({ ...g, i: null }));
@@ -159,7 +166,7 @@ function AnalysisGrid({
       if (v == null || w == null) return Number(w != null) - Number(v != null);
       return (v - w) * (asc ? 1 : -1);
     });
-  }, [report, focused, group, k, asc, stamp]);
+  }, [report, focused, group, k, asc]);
   // Time rows are single line. Keep a small overscan around the viewport, including
   // when the plot jumps straight to a row not mounted in the current window.
   const windowed = byTime && rows.length > 160;
@@ -244,7 +251,13 @@ function AnalysisGrid({
               {daily && group === 'account' && <th>余额</th>}
               {columns.map((m) => (
                 <th key={m} aria-sort={m === k ? (asc ? 'ascending' : 'descending') : undefined}>
-                  <label title={metrics[m]}>
+                  <label
+                    title={
+                      m === 'weeklyQuota'
+                        ? '按账号所选时段覆盖的整小时总费用占比分摊周额度，多个账号分别查看。≈ 仅含可估部分，— 代表无有效样本或不适用'
+                        : metrics[m]
+                    }
+                  >
                     <input
                       type="checkbox"
                       checked={lines.includes(m)}
@@ -297,7 +310,7 @@ function AnalysisGrid({
               >
                 <td>
                   {group === 'time' ? (
-                    g.name
+                    pointLabel(report, stamp, report.points[g.i!], true)
                   ) : !g.id ? (
                     ['turn', 'session', 'model'].includes(group) ? (
                       '未记录' + labels[group]
@@ -354,6 +367,7 @@ function AnalysisGrid({
 function RequestRows({ table }: { table: InsightReport }) {
   const [expanded, open] = useState('');
   const columns: Metric[] = ['requests', 'input', 'read', 'fresh', 'output', 'hit', 'total', 'cost', 'tools'];
+  if (table.summary.weeklyQuota !== undefined) columns.splice(columns.indexOf('cost') + 1, 0, 'weeklyQuota');
   const stamp = clock(table.timezone);
   return (
     <div className="ri-scroll">
@@ -463,7 +477,7 @@ export function RequestInsights({
   if (initialKey) locked.key = [initialKey];
   if (model) locked.model = [model];
   const dimensions = fields.filter((k) => {
-    if (locked[k]) return false;
+    if (locked[k] || (scope === 'tab' && (k === 'project' || k === 'origin'))) return false;
     if ((scope === 'mine' || scope === 'tab') && ['key', 'upstream', 'user'].includes(k)) return false;
     if ((accountIds || initialKey) && ['key', 'upstream', 'account'].includes(k)) return false;
     return true;
@@ -481,23 +495,7 @@ export function RequestInsights({
     [compare, toggle] = useState(false);
   const [custom, compareRange] = useState<{ from: string; to: string }>();
   const [now, tick] = useState(() => Math.floor(estimatedServerNow()));
-  const client = useQueryClient();
-  const user = client.getQueryData<AuthStatus>(['auth-status'])?.user;
-  const { queryKey } = useDailyUsageScope(user?.id ?? '');
-  useEffect(() => {
-    if (!personal && !agent) return;
-    return client.getQueryCache().subscribe((event) => {
-      if (
-        event.type === 'updated' &&
-        event.action.type === 'success' &&
-        (agent
-          ? event.query.queryKey[0] === 'tab-usage' && event.query.queryKey[1] === agent
-          : event.query.queryKey.length === queryKey.length &&
-            queryKey.every((part, i) => event.query.queryKey[i] === part))
-      )
-        tick(Math.floor(estimatedServerNow()));
-    });
-  }, [client, personal, queryKey, agent]);
+  // The dialog owns its time window. Live badge updates must not reset a selection.
   const [period, setPeriod] = useState(() => {
     const today = clock(displayTimeZone)(now).slice(0, 10);
     if (lifetime) return { from: '', to: '', rolling: false };
@@ -536,8 +534,9 @@ export function RequestInsights({
   }
   const main = useReport(params);
   const report = main.data;
-  const filterOptions = useRef<InsightReport | undefined>(undefined);
-  if (report && !trajectory) filterOptions.current = report;
+  // Keep only the open picker's alternatives while a new filter is pending.
+  const [pendingOptions, keepOptions] = useState<FilterOptions>();
+  const filterOptions = report ?? (main.isFetching ? pendingOptions : undefined);
   const displayed = main.data?.dimension ?? 'time';
   const timezone = report?.timezone ?? zone,
     stamp = clock(timezone);
@@ -594,6 +593,7 @@ export function RequestInsights({
     return !(f.key?.length === 1 && k === 'upstream');
   }
   function apply(f: Filters) {
+    if (report) keepOptions({ keys: report.keys, options: report.options, names: report.names });
     if (group !== 'time' && !canGroup(group, f)) setGroup('time');
     reset();
     setZoom(undefined);
@@ -764,13 +764,8 @@ export function RequestInsights({
       }
     >
       <div className="ri-body" aria-busy={main.isFetching}>
-        {!trajectory && filterOptions.current && (
-          <InsightFilters
-            dimensions={dimensions}
-            report={filterOptions.current}
-            filters={filters}
-            apply={apply}
-          />
+        {!trajectory && filterOptions && (
+          <InsightFilters dimensions={dimensions} report={filterOptions} filters={filters} apply={apply} />
         )}
         {!trajectory && compare && (
           <div className="ri-line">
@@ -811,7 +806,12 @@ export function RequestInsights({
         )}
         {main.isError ? (
           <p role="alert">
-            用量分析加载失败，请检查权限或重试。<button onClick={() => void main.refetch()}>重试</button>
+            {main.error instanceof ApiError && main.error.status === 403
+              ? '无权查看此范围的用量。'
+              : main.error instanceof ApiError && main.error.status === 503
+                ? '用量查询繁忙或超时，请缩小时间范围或重试。'
+                : '用量分析加载失败，请重试。'}
+            <button onClick={() => void main.refetch()}>重试</button>
           </p>
         ) : !report ? (
           <p role="status">正在读取用量…</p>

@@ -11,11 +11,12 @@ import { sessionReadBinding } from './session-identity.js';
 type Tab = Parameters<typeof readTabUsage>[0];
 import {readInsights} from './request-insights.js';
 import type {InsightQuery,InsightReport} from '../shared/request-insights.js';
-type Query = {kind:'insights';params:InsightQuery;viewer:string;tab?:Tab} | {kind:'daily';owner:string;timezone:string;options:DailyOptions;quota:DailyQuotaSnapshot}
+export type InsightQuota=ReturnType<Awaited<ReturnType<typeof dailyLedger.reports>>['insightQuotaSnapshot']>;
+type Query = {kind:'warm';now:number} | {kind:'insights';params:InsightQuery;viewer:string;tab?:Tab;quota?:InsightQuota} | {kind:'daily';owner:string;timezone:string;options:DailyOptions;quota:DailyQuotaSnapshot}
   | {kind:'list';tabs:Tab[]}
   | {kind:'report';tab:Tab;params:TabUsageReportQuery}
   | {kind:'tab';tab:Tab};
-type Result = {kind:'insights';data:InsightReport} | {kind:'list';data:ReturnType<typeof readSessionListUsage>} | {kind:'report';data:UsageReportPage|null}
+type Result = {kind:'warm'} | {kind:'insights';data:InsightReport} | {kind:'list';data:ReturnType<typeof readSessionListUsage>} | {kind:'report';data:UsageReportPage|null}
   | {kind:'daily';data:DailySnapshot;access:string|null} | {kind:'tab';data:ReturnType<typeof readTabUsage>};
 export type UsageRequest = {id:number;query:Query};
 export type UsageReply = {id:number;result?:Result};
@@ -25,13 +26,25 @@ const createReader=(lane:'daily'|'list'|'tab')=>createServiceReader<Query,Result
 
 // An account reconciliation must never queue a small agent read behind it.
 type Reader=ReturnType<typeof createReader>;
-let readers:{daily:Reader;tab:Reader;list:Reader}|undefined;
+type Readers={daily:Reader;tab:Reader;list:Reader;analysis?:Reader};
+let readers:Readers|undefined;
+function analysisReader(current:Readers){
+  return current.analysis??=createServiceReader<Query,Result>('usage-query-worker',1536,{lane:'analysis'});
+}
+
+// The existing publication event drives refresh, including when an earlier
+// interval has been corrected. Heavy reads cannot block daily badge queries.
+export function warmInsights(){
+  if(!readers)return;
+  void Promise.resolve().then(()=>readers && analysisReader(readers).run('warm',{kind:'warm',now:Date.now()}))
+    .catch(()=>console.warn('Usage analysis warm-up unavailable'));
+}
 export function startUsageQueries() {
   if(readers)throw new Error('Usage readers already running');
-  const current=readers={daily:createReader('daily'),tab:createReader('tab'),list:createReader('list')};
+  const current:Readers=readers={daily:createReader('daily'),tab:createReader('tab'),list:createReader('list')};
   return async()=>{
     if(readers===current)readers=undefined;
-    await Promise.all([current.daily.stop(),current.tab.stop(),current.list.stop()]);
+    await Promise.all([current.daily.stop(),current.tab.stop(),current.list.stop(),current.analysis?.stop()]);
   };
 }
 
@@ -85,9 +98,10 @@ export async function querySessionListUsage(sessions:readonly Tab[]){
 
 export async function queryInsights(params:InsightQuery,viewer:string,session?:Tab){
   const tab=session&&tabBinding(session);
-  if(!readers)return readInsights(params,{viewer,context:tab&&agentContext(tab)});
-  const query={kind:'insights' as const,params,viewer,tab};
-  const result=await readers.daily.run(JSON.stringify(query),query);
+  const quota=params.timeline?undefined:(await dailyLedger.reports()).insightQuotaSnapshot(params.from,params.until);
+  if(!readers)return readInsights(params,{viewer,context:tab&&agentContext(tab),quota});
+  const query={kind:'insights' as const,params,viewer,tab,quota};
+  const result=await analysisReader(readers).run(JSON.stringify(query),query);
   if(result.kind!=='insights')throw unavailable();
   return result.data;
 }
