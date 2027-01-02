@@ -594,6 +594,7 @@ test('manual keys stay separate from active connections and forwarding history o
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:1360,height:790});
   await page.getByRole('button',{name:'Usage',exact:true}).click();
+  await page.getByRole('dialog',{name:'全局分析'}).getByRole('button',{name:'账号管理'}).click();
   await page.getByRole('tab',{name:'内部转发'}).click();
   const history=page.getByRole('table',{name:'内部转发用量'});
   await expect(history.locator('tbody tr')).toHaveCount(3);

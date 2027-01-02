@@ -31,7 +31,7 @@ import {
   type Bounds,
   type Metric,
 } from './insight-metrics';
-import { InsightFilters, caption, type Filters } from './InsightFilters';
+import { InsightFilters, fields, caption, type Filters } from './InsightFilters';
 import { useDailyUsageScope } from '../lib/use-daily-user-usage';
 import { useQueryClient } from '@tanstack/react-query';
 import { TodayRows } from './TodayRows';
@@ -68,6 +68,8 @@ type Props = {
   scope?: Scope;
   agent?: string;
   account?: string;
+  accounts?: string[];
+  onManage?: () => void;
   name?: string;
   onClose: () => void;
 };
@@ -158,12 +160,35 @@ function AnalysisGrid({
       return (v - w) * (asc ? 1 : -1);
     });
   }, [report, focused, group, k, asc, stamp]);
+  // Time rows are single line. Keep a small overscan around the viewport, including
+  // when the plot jumps straight to a row not mounted in the current window.
+  const windowed = byTime && rows.length > 160;
+  const [start, setStart] = useState(0);
+  const rowHeight = 33;
+  const end = windowed ? Math.min(start + 120, rows.length) : rows.length;
+  const positions = useMemo(()=>windowed ? new Map(rows.map((r,n)=>[r.i,n])) : null,[windowed,rows]);
+  function windowAt(scroll: number) {
+    setStart(Math.max(0,Math.min(rows.length-120, Math.floor(scroll/rowHeight)-24)));
+  }
+  function spacer(n:number){
+    return n>0 && <tr aria-hidden="true"><td colSpan={columns.length+1} style={{height:n*rowHeight,padding:0,border:0}}/></tr>;
+  }
   function locate(i: number | null) {
     if (i === index) return;
     hover(i);
     if (i == null || !byTime || !grid.current) return;
-    const box = grid.current,
-      row = box.querySelector<HTMLElement>(`[data-index="${i}"]`);
+    const box = grid.current;
+    const position = positions?.get(i);
+    if (position != null) {
+      const height = box.clientHeight - box.querySelector('thead')!.offsetHeight;
+      const top = position * rowHeight + (box.querySelector<HTMLElement>('.ri-unplaced')?.offsetHeight ?? 0);
+      if (top < box.scrollTop || top + rowHeight > box.scrollTop + height) {
+        box.scrollTop = top - (height-rowHeight)/2;
+        windowAt(box.scrollTop);
+      }
+      return;
+    }
+    const row = box.querySelector<HTMLElement>(`[data-index="${i}"]`);
     if (!row) return;
     const top = row.getBoundingClientRect().top - box.getBoundingClientRect().top;
     const head = box.querySelector('thead')!.offsetHeight;
@@ -185,7 +210,7 @@ function AnalysisGrid({
     <>
       <Plot report={report} lines={active} index={index} hover={locate} onSelect={onSelect} onZoom={onZoom} />
       {children}
-      <div className="ri-scroll ri-grid" ref={grid} onPointerLeave={() => hover(null)}>
+      <div className="ri-scroll ri-grid" ref={grid} onScroll={windowed ? e=>windowAt(e.currentTarget.scrollTop):undefined} onPointerLeave={() => hover(null)}>
         <TableFrame
           pagination={false}
           tableClassName=""
@@ -244,12 +269,14 @@ function AnalysisGrid({
               ))}
             </tr>
           )}
+          {windowed && spacer(start)}
           {daily ? (
             <TodayRows group={group} rows={rows} columns={columns} onModel={onModel} total={total.requests} />
           ) : (
-            rows.map((g) => (
+            rows.slice(windowed ? start : 0, end).map((g) => (
               <tr
                 key={g.id}
+                style={windowed?{height:rowHeight}:undefined}
                 data-index={g.i ?? undefined}
                 className={index !== null && g.i === index ? 'ri-linked' : undefined}
                 onPointerEnter={() => hover(g.i)}
@@ -304,6 +331,7 @@ function AnalysisGrid({
               </tr>
             ))
           )}
+          {windowed && spacer(rows.length-end)}
         </TableFrame>
         {!byTime && (focused ?? report).moreGroups && <small>只列前 {rows.length} 组，可进一步筛选。</small>}
       </div>
@@ -400,6 +428,8 @@ export function RequestInsights({
   lifetime = false,
   agent,
   account,
+  accounts,
+  onManage,
   initialKey,
   model,
   fixed,
@@ -408,10 +438,24 @@ export function RequestInsights({
 }: Props) {
   const [inspect, openAgent] = useState<string>();
   const [inspectModel, setModel] = useState<string>();
-  const personal = scope === 'mine' && !account && !model;
-  const free = !agent && !account && !initialKey && !model && scope !== 'mine';
+  const accountIds = account ? [account] : accounts;
+  const daily = scope === 'mine' && !accountIds && !onManage;
+  const personal = daily && !model;
+  const free = !agent && !accountIds && !initialKey && !model && scope !== 'mine';
   const focus = useRef<HTMLDivElement>(null);
-  const locked = { agent, account, key: initialKey, model };
+  // Entry constraints are not editable filters. The URL, pickers and grouping
+  // bar all derive from the same scope, including nested model reports.
+  const locked: Filters = {};
+  if (agent) locked.agent=[agent];
+  if (accountIds) locked.account=accountIds;
+  if (initialKey) locked.key=[initialKey];
+  if (model) locked.model=[model];
+  const dimensions = fields.filter(k=>{
+    if (locked[k]) return false;
+    if ((scope==='mine'||scope==='tab') && ['key','upstream','user'].includes(k)) return false;
+    if ((accountIds || initialKey) && ['key','upstream','account'].includes(k)) return false;
+    return true;
+  });
   const [filters, setFilters] = useState<Filters>(fixed?.filters ?? {});
   const [chosen, setLines] = useState<Series[]>();
   const [traceTools, setTraceTools] = useState<HTMLDivElement | null>(null);
@@ -445,16 +489,17 @@ export function RequestInsights({
   const [period, setPeriod] = useState(() => {
     const today = clock(displayTimeZone)(now).slice(0, 10);
     if (lifetime) return { from: '', to: '', rolling: false };
-    return agent || account || initialKey || scope === 'mine'
+    return agent || accountIds || initialKey || scope === 'mine'
       ? { from: today, to: today, rolling: false }
       : { from: '', to: '', rolling: true };
   });
   const [zone, setZone] = useState<string>(displayTimeZone);
+  const today = clock(displayTimeZone)(now).slice(0, 10);
   const bounds = (from: string, to: string, rolling = false) => ({
     from: rolling ? now - 86400000 : from ? midnight(from, zone) : 0,
     until: to ? Math.min(now + 1, midnight(shiftDate(to, 1), zone)) : now + 1,
   });
-  const range = zoom ?? fixed?.range ?? bounds(period.from, period.to, period.rolling);
+  const range = zoom ?? fixed?.range ?? (daily ? bounds(today,today) : bounds(period.from, period.to, period.rolling));
   const params = new URLSearchParams({
     scope,
     ...(group === 'time' ? {} : { group }),
@@ -470,12 +515,12 @@ export function RequestInsights({
     params.delete('group');
   } else {
     const multi: Filters = {};
-    for (const [k, ids] of Object.entries(filters)) {
+    for (const [k, ids] of Object.entries({...filters,...locked})) {
       if (ids?.length === 1) params.set(k, ids[0]);
       else if (ids?.length) multi[k as Group] = ids;
     }
     if (Object.keys(multi).length) params.set('multi', JSON.stringify(multi));
-    for (const [k, id] of Object.entries(locked)) if (id) params.set(k, id);
+
   }
   const main = useReport(params);
   const report = main.data;
@@ -532,7 +577,12 @@ export function RequestInsights({
       window.removeEventListener('keydown', restore, true);
     };
   }, [zoom]);
+  function canGroup(k:Group,f:Filters) {
+    if (!dimensions.includes(k) || f[k]?.length===1) return false;
+    return !(f.key?.length===1 && k==='upstream');
+  }
   function apply(f: Filters) {
+    if (group!=='time' && !canGroup(group,f)) setGroup('time');
     reset();
     setZoom(undefined);
 
@@ -559,8 +609,7 @@ export function RequestInsights({
   ];
   const options = dims.filter(
     (k) =>
-      k === group ||
-      (!(k in locked && locked[k as keyof typeof locked]) &&
+      canGroup(k, filters) && (k === group ||
         ((personal && ['model', 'project', 'account'].includes(k)) ||
           (k === 'key' || k === 'upstream' ? !!report?.keys.length : !!report?.options[k]?.length))),
   );
@@ -570,14 +619,14 @@ export function RequestInsights({
     fixed?.title ??
     (agent
       ? (tabName ?? 'agent')
-      : account
-        ? (name ?? account)
+      : accountIds
+        ? (name ?? accountIds.join('、'))
         : initialKey
           ? caption(report, 'key', initialKey)
           : personal
-            ? '我的用量'
-            : '用量分析');
-  const today = clock(timezone)(now).slice(0, 10);
+            ? '我的用量 · 今天'
+            : title);
+
   const periodLabel = !period.from ? '全周期' : period.from === today ? '今天' : period.from;
   return (
     <Dialog
@@ -619,7 +668,7 @@ export function RequestInsights({
               {report.truncated
                 ? '仅统计部分记录'
                 : report.limited
-                  ? '仅显示最近 2,000 个时间点'
+                  ? '全时段抽样 · 拖选查看细节'
                   : report.interval === 'request'
                     ? '每行 1 次模型请求'
                     : report.interval === 'turn'
@@ -649,7 +698,8 @@ export function RequestInsights({
           {trajectory && <div className="ri-trace-tools" ref={setTraceTools} />}
           <span className="ri-fill" />
           <div className="ri-controls">
-            {!fixed && (
+            {onManage && <button onClick={onManage}>账号管理</button>}
+            {!fixed && !daily && (
               <UsageRangePicker
                 {...period}
                 allowRolling
@@ -702,7 +752,7 @@ export function RequestInsights({
     >
       <div className="ri-body" aria-busy={main.isFetching}>
         {!trajectory && filterOptions.current && (
-          <InsightFilters locked={locked} report={filterOptions.current} filters={filters} apply={apply} />
+          <InsightFilters dimensions={dimensions} report={filterOptions.current} filters={filters} apply={apply} />
         )}
         {!trajectory && compare && (
           <div className="ri-line">
@@ -845,6 +895,7 @@ export function RequestInsights({
         <RequestInsights
           scope={scope}
           account={account}
+          accounts={accounts}
           initialKey={initialKey}
           agent={agent}
           model={inspectModel}
@@ -882,8 +933,10 @@ export function AnalysisButton({
     !auth.isError &&
     !access.isError &&
     hasPermission(access.data, 'settings');
-  if ((!props.scope || props.scope === 'platform') && !admin && !props.account) return null;
-  const scope = props.account && !admin ? 'mine' : props.scope;
+  if (props.accounts && !props.accounts.length) return null;
+  const scopedAccount = props.account || props.accounts;
+  if ((!props.scope || props.scope === 'platform') && !admin && !scopedAccount) return null;
+  const scope = scopedAccount && !admin ? 'mine' : props.scope;
   return (
     <>
       <button
@@ -904,7 +957,7 @@ export function AnalysisButton({
         <RequestInsights
           {...props}
           scope={scope}
-          key={JSON.stringify([props.agent, props.account, auth.data?.user?.id, scope])}
+          key={JSON.stringify([props.agent, scopedAccount, props.initialKey, auth.data?.user?.id, scope])}
           onClose={() => open(false)}
         />
       )}

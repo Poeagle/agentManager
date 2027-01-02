@@ -18,7 +18,7 @@ export function caption(report: InsightReport | undefined, k: Group, id: string)
   if (k === 'turn' || k === 'session') return report ? '无匹配记录' : '…';
   return id;
 }
-const fields: Group[] = [
+export const fields: Group[] = [
   'upstream',
   'key',
   'model',
@@ -34,9 +34,9 @@ export function InsightFilters({
   report,
   filters,
   apply,
-  locked,
+  dimensions,
 }: {
-  locked: Partial<Record<Group,string|undefined>>;
+  dimensions: Group[];
   report: InsightReport;
   filters: Filters;
   apply: (f: Filters) => void;
@@ -77,7 +77,7 @@ export function InsightFilters({
     warn('');
     apply(next);
   }
-  const visible = fields.filter((k) => !locked[k] && !(locked.key && k==='upstream') && (filters[k]?.length || options(k).length));
+  const visible = dimensions.filter(k=>filters[k]?.length || options(k).length);
   if (!visible.length) return null;
   return (
     <div

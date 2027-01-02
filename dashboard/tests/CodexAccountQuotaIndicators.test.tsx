@@ -13,7 +13,7 @@ vi.mock('../src/lib/api', async original => {
   const actual = await original<typeof import('../src/lib/api')>();
   return {
     ...actual,
-    fetchJSON: vi.fn(async (path: string) => path.endsWith('/reset-credits')
+    fetchJSON: vi.fn(async (path: string) => path.includes('/upstreams/insights?') ? {summary:{requests:0}, keys:[],options:{},timezone:'Asia/Shanghai'} : path.endsWith('/reset-credits')
       ? {account: {email: 'fixture@example.invalid', plan: 'pro'}, resets: null}
       : {usage: {rows: [], timezone: 'UTC'}}),
     api: {...actual.api, codexEnvironments: {list: vi.fn(), quota: vi.fn(), grokAllowance: vi.fn()},
@@ -42,7 +42,10 @@ const mount = (isAdmin = true, settingsOnly = false) => render(
     <AgentProviderStatuses isAdmin={isAdmin} canReadAgents={!settingsOnly} canReadSettings={settingsOnly} />
   </QueryClientProvider>,
 );
-const openUsage = async () => fireEvent.click(await screen.findByRole('button', {name: 'Usage', exact: true}));
+async function openUsage() {
+  fireEvent.click(await screen.findByRole('button', {name: 'Usage', exact: true}));
+  fireEvent.click(await screen.findByRole('button', {name: '账号管理'}));
+}
 
 it.each([false, true])('hides empty or inaccessible Provider entries and follows list changes (phone=%s)', async phone => {
   vi.mocked(api.codexEnvironments.quota).mockResolvedValue(quota(75));
@@ -67,6 +70,7 @@ it.each([false, true])('hides empty or inaccessible Provider entries and follows
   expect(fetchJSON).not.toHaveBeenCalled();
   expect(api.codexEnvironments.quota).not.toHaveBeenCalled();
   fireEvent.click(entry);
+  fireEvent.click(await screen.findByRole('button', {name: '账号管理'}));
   expect(await screen.findByRole('tab', {name:'team'})).toBeVisible();
   act(() => {
     client.setQueryData(['claude-environments'], claude([]));
@@ -107,6 +111,7 @@ it('compares account quotas in one table and refreshes only the selected Provide
   expect(api.codexEnvironments.quota).not.toHaveBeenCalled();
   entry.focus();
   fireEvent.click(entry);
+  fireEvent.click(await screen.findByRole('button', {name: '账号管理'}));
 
   const dialog = screen.getByRole('dialog', {name: 'Usage'});
   expect(within(dialog).queryByRole('heading',{name:'Usage'})).toBeNull();
@@ -117,10 +122,10 @@ it('compares account quotas in one table and refreshes only the selected Provide
   expect(await table.findByText(reading('40%'))).toBeVisible();
   expect(vi.mocked(api.codexEnvironments.quota).mock.calls.flat().sort()).toEqual(['a', 'b']);
   const reports=()=>vi.mocked(fetchJSON).mock.calls.map(([path])=>path).filter(path=>path.includes('/insights'));
-  expect(reports()).toEqual([expect.stringContaining('/a/insights')]);
+  expect(reports()).toEqual([expect.stringContaining('/upstreams/insights?scope=mine'),expect.stringContaining('/a/insights?view=periods&limit=1')]);
   fireEvent.click(second);
   expect(second).toHaveAttribute('aria-pressed','true');
-  await waitFor(()=>expect(reports().at(-1)).toContain('/b/insights'));
+  await waitFor(()=>expect(reports().at(-1)).toContain('/b/insights?view=periods&limit=1'));
   const panel = within(dialog).getByRole('tabpanel', {name: 'codex'});
   expect(await within(panel).findByRole('region', {name: '账号额度与用量'})).toBeVisible();
   await waitFor(() => expect(within(panel).getByRole('button', {name: '刷新缓存'})).toBeEnabled());
@@ -129,6 +134,8 @@ it('compares account quotas in one table and refreshes only the selected Provide
   fireEvent.click(within(panel).getByRole('button', {name: '刷新缓存'}));
   await waitFor(() => expect(api.codexEnvironments.quota).toHaveBeenCalledExactlyOnceWith('b'));
   fireEvent.keyDown(second, {key: 'Escape'});
+  const original = screen.getByRole('dialog',{name:'我的用量分析'});
+  fireEvent.keyDown(original,{key:'Escape'});
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(entry).toHaveFocus();
 });
@@ -148,6 +155,7 @@ it.each([false,true])('hides Usage and skips requests for members even with perm
   rendered.rerender(view(true));
   await openUsage();
   expect(screen.getByRole('dialog',{name:'Usage'})).toBeVisible();
+  expect(vi.mocked(fetchJSON).mock.calls.some(([path])=>path.includes('/upstreams/insights?scope=platform'))).toBe(true);
   rendered.rerender(view(false));
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(screen.queryByRole('button',{name:'Usage'})).toBeNull();
@@ -229,7 +237,7 @@ it('shows the Claude OAuth status in Usage for users with settings access', asyn
   vi.mocked(api.agentManagement.get).mockResolvedValueOnce(claudeAuth('oauth_token'))
     .mockResolvedValueOnce(claudeAuth('api_key'));
   mount(true, true);
-  fireEvent.click(await screen.findByRole('button', {name: 'Usage', exact: true}));
+  await openUsage();
   expect(await screen.findByText(/Claude Code 原生账号已登录/)).toBeVisible();
   expect(api.agentManagement.get).toHaveBeenCalledExactlyOnceWith('claude');
   expect(api.agentQuota.read).not.toHaveBeenCalled();
@@ -243,26 +251,23 @@ it('opens the shared Provider dialog for Claude and loads only the selected usag
   vi.mocked(api.claudeEnvironments.list).mockResolvedValue({current:'anthropic', environments:[
     provider('anthropic',{kind:'native',can_control:true}),provider('claude-provider:team',{kind:'provider',can_control:true})]});
   render(<QueryClientProvider client={client}><AgentProviderStatuses isAdmin canReadAgents/></QueryClientProvider>);
-  fireEvent.click(await screen.findByRole('button',{name:'Usage'}));
+  await openUsage();
   const dialog=within(screen.getByRole('dialog',{name:'Usage'}));
   const first=await dialog.findByRole('tab',{name:'anthropic'});
   expect(first).toHaveAttribute('aria-selected','true');
-  expect(await dialog.findByLabelText('统计维度')).toBeVisible();
-  expect(vi.mocked(fetchJSON).mock.calls.map(([path])=>path).filter(path=>path.includes('/insights')))
-    .toEqual(['/claude/environments/anthropic/insights?dimension=day&limit=100']);
+  expect(dialog.queryByLabelText('统计维度')).toBeNull();
   fireEvent.keyDown(first,{key:'ArrowRight'});
   expect(dialog.getByRole('tabpanel',{name:'claude-provider:team'})).toBeVisible();
-  fireEvent.change(dialog.getByLabelText('统计维度'),{target:{value:'hour'}});
-  await waitFor(()=>expect(vi.mocked(fetchJSON).mock.calls.map(([path])=>path))
-    .toContain('/claude/environments/claude-provider%3Ateam/insights?dimension=hour&limit=100'));
-  expect(vi.mocked(fetchJSON).mock.calls.every(([path])=>path.startsWith('/claude/'))).toBe(true);
+  fireEvent.click(dialog.getByRole('button',{name:'分析'}));
+  await waitFor(()=>expect(vi.mocked(fetchJSON).mock.calls.some(([path])=>path.includes('/upstreams/insights?scope=mine') && new URL(path,'http://fixture').searchParams.get('account')==='claude-provider:team')).toBe(true));
+  expect(vi.mocked(fetchJSON).mock.calls.filter(([path])=>path.includes('/claude/') && path.includes('/insights')).every(([path])=>path.endsWith('dimension=day&limit=1'))).toBe(true);
 });
 
 it('shows only authorized Claude environments without reading native account settings',async()=>{
   vi.mocked(api.claudeEnvironments.list).mockResolvedValue({current:'anthropic',environments:[
     provider('Team',{kind:'provider',can_control:true}),provider('Private',{kind:'provider',can_control:false})]});
   render(<QueryClientProvider client={client}><AgentProviderStatuses isAdmin canReadAgents/></QueryClientProvider>);
-  fireEvent.click(await screen.findByRole('button',{name:'Usage'}));
+  await openUsage();
   expect(await screen.findByRole('tab',{name:'Team'})).toBeVisible();
   expect(screen.queryByText('Private')).toBeNull();
   expect(api.agentManagement.get).not.toHaveBeenCalled();
@@ -326,7 +331,7 @@ it('refreshes the session wallet from the Claude dialog and hides it on permissi
   const header = render(claudeHeader('team'));
   expect(await screen.findByText(reading('(余额 15.00)'))).toBeVisible();
   render(<QueryClientProvider client={client}><AgentProviderStatuses isAdmin canReadAgents /></QueryClientProvider>);
-  fireEvent.click(await screen.findByRole('button',{name:'Usage'}));
+  await openUsage();
   const refresh = await screen.findByRole('button',{name:'刷新 Claude 状态'});
   await waitFor(() => expect(refresh).toBeEnabled());
   vi.mocked(fetchJSON).mockResolvedValueOnce({status:'available',amount:12});

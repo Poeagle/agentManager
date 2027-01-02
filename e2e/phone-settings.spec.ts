@@ -45,7 +45,7 @@ for (const shell of [false, true]) {
       await page.route('**/api/agent-management/codex/providers/sample-*', route=>
         route.fulfill({json:{provider:providers.find(item=>route.request().url().endsWith(item.id))}}));
       await page.route('**/api/codex/environments/*sample-*/insights*', route=>route.fulfill({json:{usage:{
-        initialized:true,partial:false,timezone:'UTC', rows:[{date:'2026-11-30',cwd:'/mobile',tokens:{total_tokens:1234},models:[{model:'fixture',tokens:{total_tokens:1234}}]}],
+        initialized:true,partial:false,timezone:'UTC',rows:[],
       }}}));
       await page.route('**/api/codex/environments/*sample-*/balance', route=>{
         const index = Number(route.request().url().split('/').at(-2)?.slice(-1));
@@ -167,21 +167,20 @@ for (const shell of [false, true]) {
           await expect(entry).toHaveCount(1);
           await expect(content.getByRole('button',{name:/^(Codex|Claude) 用量$/})).toHaveCount(0);
           await entry.tap();
+          const global = page.getByRole('dialog',{name:'全局分析'});
+          await expect(global.getByRole('combobox',{name:'统计粒度'})).toBeVisible();
+          expect(await global.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+          await global.getByRole('button',{name:'账号管理'}).tap();
           const usage = page.getByRole('dialog',{name:'Usage',exact:true});
           await expect(usage).toBeVisible();
           await expect(usage.getByText('2.37',{exact:true}).first()).toBeVisible();
-          const summary = usage.getByRole('table',{name:'用量统计'});
-          await expect(summary.getByText('2026-11-30')).toBeVisible();
-          await expect(summary.getByRole('columnheader')).toHaveCount(2);
-          expect(await summary.evaluate(el=>el.scrollWidth-el.parentElement!.clientWidth)).toBeLessThanOrEqual(1);
+          await expect(usage.getByLabel('统计维度')).toHaveCount(0);
+          await expect(usage.getByText('每日项目用量')).toHaveCount(0);
           await page.screenshot({path:info.outputPath('phone-usage.png')});
-          await usage.getByRole('button',{name:'完整明细'}).tap();
-          await expect(usage.getByRole('button',{name:'精简列'})).toBeVisible();
-          await usage.getByRole('button',{name:'筛选',exact:true}).tap();
-          await expect(usage.getByLabel('搜索项目或目录')).toBeVisible();
           await usage.getByRole('tab',{name:/Test Claude/}).tap();
           await expect(usage.getByText('3.25',{exact:true})).toBeInViewport({ratio:1});
           await usage.getByRole('button',{name:'关闭Usage'}).tap();
+          await global.getByRole('button',{name:'关闭全局分析'}).tap();
           await expect(content.getByRole('tab',{name:'其他接入'})).toHaveCount(0);
           const more=content.getByRole('button',{name:'筛选和更多配置'});
           await more.tap();

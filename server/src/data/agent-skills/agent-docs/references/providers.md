@@ -238,6 +238,8 @@ JSON
 ## 上游请求趋势
 
 用 `upstream.insights` 分析用量，先选 scope，再选 group：
+
+- 复核账号页：有设置读取权限的管理员查 `{"scope":"platform","account":"<Engine 账号 ID>","interval":"request","limit":30}`，核对相同起止时间。Key 页用 `scope=upstream` 和 `key`，本人今日用 `mine` 和北京时间零点起的范围。`options` 按其他条件联动，同维度可追加选项。`limited=true` 表示全时段抽样（最多 5000 点，保留首尾及分段峰谷），逐笔查 `rows` 翻页或缩小起止重查。`truncated=true` 才表示原始读取不全。
 - 按平台标签名查全周期：用 `{"scope":"mine","group":"agent"}` 或已授权的 agent 列表确认 ID，`names.agent` 优先使用平台标签名，`accessibleAgents` 为本报表中有读取权限的标签 ID，最终以 tab 接口授权为准。用 `{"scope":"tab","agent":"<ID>","from":0,"group":"model"}` 查该标签至今的所有已保留用量，含新开前的记录。`group=session` 是细分原生会话，不是平台标签；不得按同名合并。检查 `truncated`。
 - 按逐请求、逐轮或分钟查：`interval=request` 每行一笔，`interval=turn` 每行一轮（`count` 是轮数，`requests` 是轮内请求数），`minute` 按原始时间分桶。逐笔/分钟不拆整轮结算，逐轮不猜无轮次的请求。`summary` 和 `groups` 包含范围内全部匹配记录；`omittedRequests` 只表示未落到图上的请求数。`unplaced` 是完全无法定位的记录小计，已在合计内，不要重复相加。部分日志只有整轮费用，逐笔未知不按零元或均分处理。`settled=true` 含整轮结算，不能当作逐笔回执。
 - 查看某小时各项目：`{"scope":"mine","interval":"hour","group":"project"}`，按 `points[].at` 定位，读同快照的 `points[].groups`。同毫秒的请求不能只用时间戳关联。每点最多 500 组，整张图预算 5,000 组，`points[].moreGroups` 为真时缩小时间范围或筛选。按相同 `from`、`until` 和筛选切换粒度核对合计。

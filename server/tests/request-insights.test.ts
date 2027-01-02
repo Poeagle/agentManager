@@ -109,7 +109,9 @@ it('counts model requests independently of receipts and labels alternate turn fi
   expect(result.groups.find((g) => g.id === 'A')?.requests).toBe(372);
   expect(result.points.map((p) => p.requests)).toEqual([372, 2]);
   const filtered = summarizeInsights({ ...query, interval:'turn', timezone: 'UTC', model: 'A', group: 'turn' }, [], [b, a]);
-  expect(filtered.names.turn?.['opaque-b']).toContain('00:00:03');
+  expect(filtered.names.turn?.['opaque-b']).toBeUndefined();
+  const alternate = summarizeInsights({...query,interval:'turn',timezone:'UTC',turn:'opaque-a'},[],[b,a]);
+  expect(alternate.names.turn?.['opaque-b']).toContain('00:00:03');
   expect(filtered.groups).toHaveLength(1);
 });
 
@@ -186,4 +188,36 @@ it('links each plotted bucket to its exact project distribution, including simul
   expect(minutes.points.map(p=>p.groups?.map(g=>[g.id,g.input]))).toEqual([[['alpha',100],['beta',200]],[['beta',300]]]);
   const calls=summarizeInsights({...q,interval:'request'},[],data);
   expect(calls.points.map(p=>p.groups?.[0].input)).toEqual([100,200,300]);
+});
+
+it('keeps both boundaries, peaks and exact detail pages across dense time ranges', () => {
+  const data = Array.from({length:12000},(_,i)=>({...row(1000+i,i===3000?900000:100),turn:'t'+i,project:'p'}));
+  for(const interval of ['request','turn'] as const){
+    const q = {...query,interval,group:'project' as const};
+    const exact = summarizeInsights(q,[],data.slice(0,3748));
+    expect(exact.points).toHaveLength(3748);
+    expect(exact.limited).toBe(false);
+    const dense = summarizeInsights({...q,limit:1,page:12000},[],data);
+    expect(dense.points[0].at).toBe(1000);
+    expect(dense.points.at(-1)?.at).toBe(12999);
+    expect(dense.points.find(p=>p.at===4000)?.groups?.[0].input).toBe(900000);
+    expect(dense.limited).toBe(true);
+    expect(dense.points.length).toBeLessThanOrEqual(5000);
+    expect(dense.summary.requests).toBe(12000);
+    expect(dense.rows[0].at).toBe(1000);
+    const zoom = summarizeInsights({...q,from:3900,until:4100},[],data);
+    expect(zoom.limited).toBe(false);
+    expect(zoom.points).toHaveLength(200);
+  }
+});
+
+it('limits candidates by the other filters without blocking additional selections in the same dimension',()=>{
+  const facts = ['a','b','c','d'].map((model,i)=>({...row(1000+i,10),model,account:i===3?'other':'only',project:'p'+i,key:'k'+i}));
+  const keys = facts.map(f=>({id:f.key,name:f.key,upstream:'u'}));
+  const q={...query,scope:'platform' as const,account:'only',multi:{model:['a','b']}};
+  const r=summarizeInsights(q,keys,facts);
+  expect(r.options.model).toEqual(['a','b','c']);
+  expect(r.options.project).toEqual(['p0','p1']);
+  expect(r.keys.map(k=>k.id)).toEqual(['k0','k1']);
+  expect(r.summary.requests).toBe(2);
 });

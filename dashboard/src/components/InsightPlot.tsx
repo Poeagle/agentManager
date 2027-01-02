@@ -282,6 +282,7 @@ export function Plot({
                     idle={
                       interval !== 'turn' &&
                       interval !== 'request' &&
+                      !report.limited &&
                       !report.partial &&
                       !report.settled &&
                       !report.truncated

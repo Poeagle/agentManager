@@ -65,8 +65,7 @@ function AccountOverview({members, selected, onSelect}: {
   </TableFrame>;
 }
 
-export function ProviderDialog({providers, errors, onClose,analysis}: {
-  analysis?:ReactNode;
+export function ProviderDialog({providers, errors, onClose}: {
   providers: ProviderPage[];
   errors?: Pick<UseQueryResult, 'isFetching' | 'refetch'>[];
   onClose: () => void;
@@ -106,7 +105,7 @@ export function ProviderDialog({providers, errors, onClose,analysis}: {
   </ProviderTabs>;
 
   return <Dialog title="Usage" hideTitle appearance="manager" size="report" width={1450}
-    className="ci-provider-dialog" onClose={onClose} actions={<>{tabs}{analysis}</>}>
+    className="ci-provider-dialog" onClose={onClose} actions={tabs}>
     {activeTab && (selected.overview || activeTab.members.length > 1) &&
       <AccountOverview key={activeTab.id} members={activeTab.members} selected={selected} onSelect={setSelectedId}/>}
     {selected?.summary}

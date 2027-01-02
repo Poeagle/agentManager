@@ -430,7 +430,7 @@ button.ri-inline {
 }
 
 .manager-ui
-  :is(.daily-usage-table, .phone-ranking-table, .ri-scroll table)
+  :is(.daily-usage-table, .ri-scroll table)
   :is(td, th, span, button, bdi, strong, b) {
   font-weight: 400;
 }
