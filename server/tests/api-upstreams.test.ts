@@ -1175,6 +1175,7 @@ it('reads a real Key via admin insights, filters by native session and denies or
   expect(result.body).not.toMatch(/fixture-visible-only-on-write|\/private/);
 });
 it('limits personal insights to the authenticated actor without returning the administrator inventory',async()=>{
+ (await import('../src/services/agents/codex/account-usage.js')).initAccountUsage();
  (await import('../src/services/agents/codex/subscription-usage.js')).initSubscriptionUsage(getDb());
  const {recordApiReceipt}=await import('../src/services/agents/gateway-receipts.js');
  for(const actor of [user,admin])recordApiReceipt('provider:fixture',Date.now(),'/private',actor,actor===user?'mine':'hidden',{total_tokens:1},actor);
@@ -1204,4 +1205,44 @@ it('limits personal insights to the authenticated actor without returning the ad
  const multi=(f:object)=>get('scope=mine&multi='+encodeURIComponent(JSON.stringify(f)));
  expect((await multi({model:['mine','hidden']})).json().summary.requests).toBe(1);
  expect((await multi({user:[admin]})).statusCode).toBe(400);
+});
+
+it('keeps Codex tool images visible on the text-required Responses route, including resumed history', async () => {
+  const { codexEngineBaseUrl } = await import('../src/services/agents/codex/xai-responses.js');
+  const model = 'gpt-6.3-astra';
+  const baseUrl = 'https://xindu.xyz/v1';
+  const saved = await write({ action:'save_key', baseUrl, name:'images', apiKey:crypto.randomUUID(),
+    initialize:[], fields:{ protocol:R, models:[model] } });
+  expect(saved.statusCode).toBe(200);
+  const id = saved.json().keyId;
+  const fields = apiSourceById(id)!.fields;
+  const url = `/codex-providers/${id}/v1/responses`;
+  const image = { type:'input_image', image_url:'data:image/png;base64,iVBORw0KGgo=', detail:'original' };
+  const text = { type:'input_text', text:'already described' };
+  const multiple = [{type:'input_text',text:'  '}, image, image];
+  const input = [
+    { type:'function_call', name:'view_image', call_id:'a', arguments:'{}' },
+    { type:'function_call_output', call_id:'a', output:[image] },
+    { role:'user', content:[image] },
+    { type:'custom_tool_call_output', call_id:'b', output:[image, text] },
+    { type:'function_call_output', call_id:'c', output:'done' },
+    { type:'custom_tool_call_output', call_id:'d', output:multiple },
+  ];
+  const request = vi.spyOn(globalThis,'fetch').mockImplementation(async () => Response.json({id:'ok'}));
+  const send = (payload:object, authorization = 'Bearer '+deriveAgentSecret('codex-responses-bridge:'+id)) =>
+    app.inject({method:'POST', url, headers:{authorization}, payload});
+  expect((await send({model,input},'Bearer invalid')).statusCode).toBe(401);
+  expect((await send({model:'unlisted',input})).statusCode).toBe(403);
+  expect(request).not.toHaveBeenCalled();
+  expect((await send({model,input})).statusCode).toBe(200);
+  expect(request).toHaveBeenCalledOnce();
+  expect(String(request.mock.calls[0][0])).toBe(baseUrl+'/responses');
+  const sent = JSON.parse(String(request.mock.calls[0][1]?.body));
+  const label = {type:'input_text',text:'Image attached.'};
+  expect(sent.input).toEqual([input[0],{...input[1],output:[label,image]},...input.slice(2,5),
+    {...input[5],output:[label,...multiple]}]);
+  expect(codexEngineBaseUrl(id,fields,3210)).toContain('/api/codex-providers/');
+  for (const other of [baseUrl+'/tenant','https://xindu.xyz.example/v1'])
+    expect(codexEngineBaseUrl(id,{...fields,baseUrl:other},3210)).toBe(other);
+  expect(codexEngineBaseUrl(id,{...fields,models:['other']},3210)).toBe(baseUrl);
 });

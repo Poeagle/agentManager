@@ -33,6 +33,12 @@ import {isXaiResponsesHost,responsesBridgeUrl} from '../responses-endpoint.js';
 import { directEndpoint, openAiBaseUrl, protocolSelector } from '../model-routing.js';
 import type { StoredProvider } from '../management-store.js';
 
+// This Responses route rejects image-only tool results even though it accepts
+// the identical images alongside text. Match only the verified API roots.
+export function requiresToolImageText(base: string, model: unknown): boolean {
+  return model === 'gpt-6.3-astra' && openAiBaseUrl(base.replace(/\/+$/, '').replace(/\/responses$/, '')) === 'https://xindu.xyz/v1';
+}
+
 // A shared app-server has one URL for its entire model catalog. Mixed catalogs
 // need the per-model router, even when the current default accepts Responses.
 export function codexEngineUsesLocalBridge(fields: StoredProvider['fields']): boolean {
@@ -43,7 +49,8 @@ export function codexEngineUsesLocalBridge(fields: StoredProvider['fields']): bo
       !Array.isArray(fields.models) || !fields.models.length || fields.command || (Array.isArray(fields.launchArgs) && fields.launchArgs.length))) return true;
   const select = protocolSelector(fields, 'responses');
   return Array.isArray(fields.models) && fields.models.length
-    ? fields.models.some(model => select(model, fields.protocol ?? 'responses') !== 'responses')
+    ? fields.models.some(model => select(model, fields.protocol ?? 'responses') !== 'responses' ||
+      (!!shared && requiresToolImageText(base, model)))
     : !!fields.protocol && fields.protocol !== 'responses';
 }
 

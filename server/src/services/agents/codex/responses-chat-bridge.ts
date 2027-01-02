@@ -9,7 +9,7 @@ import { grokSubscriptionUpstream, refreshGrokCredential } from './grok-subscrip
 import { codeAssistRequest, codeAssistUrl, geminiSubscriptionUpstream, isGeminiCodeAssist, refreshGeminiCredential, unwrapCodeAssistPayload, unwrapCodeAssistStream } from './gemini-subscription.js';
 import { protocolSelector, messagesUrl, ensureMessagesCache } from '../model-routing.js';
 import { providerApiUrl, providerErrorDetail } from '../provider-probe.js';
-import { adaptXaiResponsesBody, createXaiRewriteState, restoreXaiResponsesPayload, rewriteXaiEvent } from './xai-responses.js';
+import { requiresToolImageText, adaptXaiResponsesBody, createXaiRewriteState, restoreXaiResponsesPayload, rewriteXaiEvent } from './xai-responses.js';
 import { forwardGeminiStream, geminiErrorDetail, geminiGenerateUrl, geminiHeaders, geminiResultToResponse, responsesRequestToGemini } from '../gemini-bridge.js';
 import { routeSecret } from '../api-keys.js';
 import { dropRejectedChatOptions, responseToMessages, responsesToMessages, messagesResult, toCodexStream } from '../protocol-bridge.js';
@@ -290,6 +290,20 @@ export async function forwardXaiStream(upstream: Response, reply: any, signal: A
   reply.raw.end();
 }
 
+// Normalize the outbound copy only. A resumed turn may contain several older
+// image results, and a valid mixed result must keep its original order.
+function addToolImageText(input: unknown) {
+  if (!Array.isArray(input)) return;
+  for (const item of input) {
+    if (item?.type !== 'function_call_output' && item?.type !== 'custom_tool_call_output') continue;
+    const parts: JsonObject[] = item.output;
+    if (Array.isArray(parts) && parts.some(part => part?.type === 'input_image') &&
+        !parts.some(part => part?.type === 'input_text' && typeof part.text === 'string' && part.text.trim())) {
+      parts.unshift({ type: 'input_text', text: 'Image attached.' });
+    }
+  }
+}
+
 export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
   app.post<{ Params: { providerId: string }; Body: JsonObject }>('/codex-providers/:providerId/v1/responses', { bodyLimit: modelBodyLimit, errorHandler: modelBodyError }, async (request, reply) => {
     if (!isLoopback(request.raw.socket.remoteAddress)) return reply.code(403).send({ error: { message: '本机 Provider 代理仅允许本机访问', type: 'invalid_request_error' } });
@@ -311,8 +325,10 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
     const cacheKey = request.body?.prompt_cache_key;
     const identity = modelSessionHeader(request.headers) ?? (typeof cacheKey === 'string' ? cacheKey.trim() : '');
     const scoped = identity ? keyDigest(JSON.stringify([providerId, request.body?.model, identity])) : undefined;
+    const toolImageText = selectedProtocol === 'responses' && requiresToolImageText(String(provider?.fields.baseUrl), request.body?.model);
+    if (toolImageText) addToolImageText(request.body.input);
     const trace = traceRoute(reply.raw,{agent:'responses',provider:'provider:'+providerId,model:request.body?.model,
-      reason:isXaiResponsesHost(String(provider?.fields.baseUrl)) ? 'tool-schema'
+      reason:toolImageText || isXaiResponsesHost(String(provider?.fields.baseUrl)) ? 'tool-schema'
         : provider && Array.isArray(provider.fields.models) && provider.fields.models.some(model =>
           protocolSelector(provider.fields,'responses')(model) !== 'responses') ? 'mixed-engine-catalog' : 'shared-engine-credential',
       session:identity,affinity:scoped,parent:request.headers['x-octo-model-request'],input:'responses',output:selectedProtocol ?? 'responses',payload:request.body ?? {}},
