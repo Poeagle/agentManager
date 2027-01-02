@@ -576,7 +576,9 @@ CONTEXT_GUIDANCE = (
     "Prompt caching reduces input costs by reusing unchanged prefixes. "
     "Modifying, deleting, or reordering any part of the context can invalidate the cache for everything that follows. "
     "The earlier the change, the greater the potential cost. "
-    "When managing your context, prefer preserving the longest possible unchanged prefix."
+    "When managing your context, prefer preserving the longest possible unchanged prefix. "
+    "When pruning, try to preserve the full input of an earlier model request as a prefix, "
+    "since even a small edit near its end can sharply reduce cache reuse."
 )
 
 
