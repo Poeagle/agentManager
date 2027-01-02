@@ -386,15 +386,15 @@
 .ranking-toolbar { display: flex; gap: 5px 12px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
 .ranking-toolbar .ranking-period button { padding-inline: 8px; }
 .ranking-switches { display: flex; gap: 8px; }
-.ranking-switches [data-dimension] button { padding-inline: 8px; }
+.ranking-switches [data-dimension] button { padding-inline: 5px; }
 .ranking-views { display: flex; }
-.ranking-views button { padding-inline: 6px; }
+.ranking-views button { padding-inline: 5px; }
 @media (min-width: 880px) and (max-width: 1150px) {
   .ranking-account { font-size: var(--text-ui-12); }
   .account-ranking > header:has(.ranking-switches) { padding-inline: 10px; column-gap: 6px; }
   .ranking-account, .ranking-account > div { column-gap: 5px; }
   .ranking-account h3 { font-size: var(--text-ui-14); }
-  .ranking-switches .ranking-period button { padding-inline: 4px; font-size: var(--text-ui-12); }
+  .ranking-switches .ranking-period button { padding-inline: 3px; font-size: var(--text-ui-12); }
 }
 .ranking-chart-toggle { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .ranking-toolbar .ranking-reset { display: flex; flex-wrap: wrap; max-width: 100%; }

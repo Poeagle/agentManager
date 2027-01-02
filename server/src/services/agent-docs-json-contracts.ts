@@ -45,7 +45,7 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
     input: {view:query('upstreams')},
     fields: ['agents','upstreams','apiEngines'],
   },
-  'GET /api/agent-management/upstreams/insights': {input:{from:query('number'),until:query('number'),interval:query(),key:query(),upstream:query(),model:query(),engine:query(),session:query(),project:query(),agent:query(),user:query(),effort:query(),turn:query(),status:query(),context:query(),cacheState:query(),page:query('number'),limit:query('number')},fields:['timezone','interval','summary','points','comparison','keys','options','rows','count','page','partial','limited']},
+  'GET /api/agent-management/upstreams/insights': {input:{scope:query(),group:query(),account:query(),from:query('number'),until:query('number'),interval:query(),key:query(),upstream:query(),model:query(),engine:query(),session:query(),project:query(),agent:query(),user:query(),effort:query(),turn:query(),status:query(),context:query(),cacheState:query(),page:query('number'),limit:query('number')},fields:['timezone','interval','summary','points','groups','names','moreGroups','truncated','settled','comparison','keys','options','rows','count','page','partial','limited']},
   'PUT /api/agent-management/upstreams': {
     input:{action:body('string',true),id:body(),name:body(),baseUrl:body(),upstreamId:body(),
       group:body(),account:body(),apiKey:body(),enabled:body('boolean'),initialize:body('string[]'),defaults:body('object'),fields:body('object')},

@@ -84,7 +84,7 @@ export function UsageStatisticsLabel({value,description,shared=false,quotaPercen
   onKeyDown={collapsible?event=>{if(event.key==='Escape')event.currentTarget.blur();}:undefined}>
   {coverage&&coverage!=='complete'&&<span className="session-chat-statistics-coverage usage-detail">{coverageLabel} · </span>}
   {shared&&<span className="usage-detail">Shared request · </span>}
-  {values[0]}<span className="usage-detail">{values.slice(1).map((value,index)=><Fragment key={index}>｜{value}</Fragment>)} · <span className="session-chat-tool-counts">
+  {values[0]}{!collapsible&&hit!==null&&<span className="daily-compact-hit"> · 缓存 {metricText(hitText,cacheHitColor(hit))}</span>}<span className="usage-detail"><span className="daily-extra-values">{values.slice(1).map((value,index)=><Fragment key={index}>｜{value}</Fragment>)}</span> · <span className="session-chat-tool-counts">
    {count(value?.requests)} {value?.requests===1?'round':'rounds'} | {count(value?.tool_calls)} {value?.tool_calls===1?'call':'calls'}
   </span></span>
  </span>;

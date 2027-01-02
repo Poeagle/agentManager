@@ -1,0 +1,273 @@
+import type { InsightQuery, InsightReport } from '../shared/request-insights.js';
+import { CREDITS_PER_USD } from './session-usage-report.js';
+import type { Fact } from './request-insights.js';
+import type { AgentContext } from './agents/types.js';
+import { agentForSession, dailyLedger } from './agents/index.js';
+import { getDb } from '../db/index.js';
+import { statisticsSchemas } from '../db/statistics-database.js';
+import { userProjectIds } from '../auth.js';
+import { ownedToday, sidebarAgents, visibleEngines } from './user-daily-usage.js';
+import { projectBindings } from './daily-usage-bindings.js';
+import { dailyActor, dailyAttribution } from './daily-usage-facts.js';
+import { reportSource } from './session-statistics.js';
+import { tabUsageSourcesSql } from './session-usage-report.js';
+import { receiptDigest, unindexedGatewayReceipt } from './agents/gateway-receipts.js';
+import { apiUsageHistory } from './agents/api-usage-history.js';
+import { keyInventory, upstreamRows } from './agents/api-keys.js';
+import { claudeEnvironment } from './agents/codex/api-usage-report.js';
+
+// Access is constructed from the authenticated request, never from a query field.
+export type InsightAccess = { viewer: string; context?: AgentContext };
+type Native = {
+  source: string;
+  id: string;
+  at: number;
+  tools: number;
+  fact: string;
+  engine: string;
+  environment: string;
+  session: string;
+  agent: string | null;
+  project: string | null;
+  user: string | null;
+};
+type Gateway = {
+  seq: number;
+  at: number;
+  actor: string | null;
+  account: string;
+  requests: number;
+  model: string;
+  estimate: string | null;
+  tokens: string;
+  telemetry: string | null;
+  project: string | null;
+};
+
+function keyWindows() {
+  const providers = upstreamRows(),
+    inventory = keyInventory();
+  const keys: InsightReport['keys'] = [];
+  const routes = new Map<string, Array<{ from: number; until: number; id: string }>>();
+  for (const members of inventory.all) {
+    const { route: id, url } = members.find((m) => m.record.enabled) ?? members[0];
+    const upstream = providers.find((p) => p.fields.baseUrl === url)?.name ?? new URL(url).host;
+    keys.push({ id, name: inventory.labels.get('provider:' + id) ?? upstream, upstream });
+    const ids = members.map((m) => m.route),
+      history = apiUsageHistory(ids);
+    for (const w of [
+      ...history.closed,
+      ...ids.map((route) => ({ route, from: history.starts.get(route) ?? 0, until: Infinity })),
+    ]) {
+      for (const env of [
+        'provider:' + w.route,
+        claudeEnvironment(w.route),
+        ...(w.route === 'native' ? ['native'] : []),
+      ]) {
+        if (!routes.has(env)) routes.set(env, []);
+        routes.get(env)!.push({ ...w, id });
+      }
+    }
+  }
+  return {
+    keys,
+    resolve: (env: string, at: number) => routes.get(env)?.find((w) => at >= w.from && at < w.until)?.id ?? '',
+  };
+}
+
+export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAccess, cap: number) {
+  const db = getDb(),
+    global = q.scope === 'platform',
+    tab = q.scope === 'tab';
+  const inventory = global ? keyWindows() : undefined;
+  const keys = inventory?.keys ?? [],
+    facts: Fact[] = [];
+  const names: InsightReport['names'] = {};
+  const engines = visibleEngines(viewer),
+    groups = dailyLedger.engineGroups(engines);
+  const mapping = new Map<string, string>();
+  for (const { id, agent, aliases } of engines)
+    for (const env of [id, ...(aliases ?? [])]) mapping.set(JSON.stringify([agent, env]), groups.get(id) ?? id);
+  const account = (engine: string, env: string) =>
+    mapping.get(JSON.stringify([engine, env])) ?? (global ? env : undefined);
+  const allowedProjects = new Set(userProjectIds(viewer));
+  const permitted = (id: string | null | undefined) =>
+    id && (global || allowedProjects.has(id) || id === 'virtual:superAgent') ? id : undefined;
+  const channels = new Map(sidebarAgents(viewer).map((a) => [a.id, a.name]));
+  const params = { owner: viewer, start: q.from, end: q.until, limit: cap + 1 };
+  const schemas = statisticsSchemas(db);
+  let native: Iterable<Native>;
+  if (tab) {
+    const current = context && reportSource(context);
+    if (!current || !context || context.session.id !== q.agent)
+      throw Object.assign(new Error('Usage unavailable'), { statusCode: 503 });
+    const scope = {
+      ...params,
+      owner: current.owner,
+      project: context.session.project_id ?? null,
+      tab: q.agent,
+      current: current.key,
+    };
+    native = db
+      .prepare(
+        `${tabUsageSourcesSql} ${schemas
+          .map(
+            (
+              s,
+            ) => `SELECT r.source,r.request_id id,r.at_ms at,r.tool_calls tools,r.fact,n.agent engine,n.environment,n.native_id session,@tab agent,@project project,NULL user
+    FROM tab_sources t CROSS JOIN ${s}.statistics_request_details r USING(source) JOIN ${s}.session_statistics_sources n USING(source)
+    WHERE r.at_ms>=@start AND r.at_ms<@end AND r.inherited IS NOT 1`,
+          )
+          .join(' UNION ALL ')} ORDER BY at DESC LIMIT @limit`,
+      )
+      .iterate(scope) as Iterable<Native>;
+    const adapter = agentForSession(context.session);
+    const turns = adapter.statistics.settledTurns?.(context);
+    if (turns === null) throw Object.assign(new Error('Settlements unavailable'), { statusCode: 503 });
+    // A settlement is not a request. Keep this source exclusive to the agent report.
+    const settled =
+      db.prepare(`SELECT source,j.key idx,j.value fact FROM retained_usage_turns h CROSS JOIN json_each(h.turns) j
+   WHERE h.tab=@tab AND h.project IS @project AND h.owner IS @owner AND h.source<>@current
+   UNION ALL SELECT @current,key,value FROM json_each(@turns) LIMIT @limit`);
+    for (const row of settled.iterate({ ...scope, turns: JSON.stringify(turns ?? []) }) as Iterable<{
+      source: string;
+      idx: number;
+      fact: string;
+    }>) {
+      const t = JSON.parse(row.fact),
+        at = Date.parse(t.item_at);
+      if (at >= q.from && at < q.until)
+        facts.push({
+          id: receiptDigest(row.source, row.idx).slice(0, 24),
+          at,
+          settled: true,
+          agent: q.agent,
+          session: row.source === current.key ? (context.nativeId ?? undefined) : undefined,
+          key: '',
+          requests: t.requests,
+          tools: t.tool_calls,
+          tokens: t.tokens ?? {},
+          cost: t.cost ?? undefined,
+        });
+    }
+  } else {
+    // Reuse the sender evidence used by the daily totals, before building any facets.
+    const lookups = schemas.map(
+      (s) => `(SELECT fact FROM ${s}.statistics_request_details d WHERE d.source=a.source AND d.request_id=a.id)`,
+    );
+    native = db
+      .prepare(
+        `${ownedToday(db)}, ${projectBindings('b.binding_owner', true)}, attributed AS MATERIALIZED (
+    SELECT r.source,r.request_id id,r.at_ms at,r.tool_calls tools,b.agent engine,b.environment,b.receipt_native_id session,
+      b.original_tab agent,coalesce(p.project,CASE WHEN b.channel IS NOT NULL THEN 'virtual:superAgent' ELSE b.project END) project,
+      ${dailyActor('b')} user
+    FROM day_receipts r JOIN project_bindings b ON b.receipt_source=r.source ${dailyAttribution}
+    ${global ? '' : `JOIN owned o ON o.source=r.source WHERE ${dailyActor('b')}=@owner`}
+    ORDER BY at DESC LIMIT @limit)
+    SELECT a.*,${lookups.length === 1 ? lookups[0] : `coalesce(${lookups})`} fact FROM attributed a`,
+      )
+      .iterate(params) as Iterable<Native>;
+  }
+  for (const r of native) {
+    const f = JSON.parse(r.fact);
+    const writes = Array.isArray(f.cache_write_tokens)
+      ? f.cache_write_tokens.reduce((a: number, b: number) => a + b, 0)
+      : null;
+    facts.push({
+      id: receiptDigest(r.source, r.id).slice(0, 24),
+      at: r.at,
+      requests: 1,
+      tools: r.tools,
+      engine: r.engine,
+      account: account(r.engine, r.environment),
+      session: r.session,
+      agent: r.agent ?? undefined,
+      project: permitted(r.project),
+      user: global ? (r.user ?? undefined) : undefined,
+      turn: f.turn_id ?? undefined,
+      model: f.dimensions?.model ?? undefined,
+      effort: f.dimensions?.effort ?? undefined,
+      tokens: { ...f.tokens, cache_write_tokens: writes },
+      cost: f.cost ?? undefined,
+      key: f.cost?.basis === 'api' ? (inventory?.resolve(r.environment, r.at) ?? '') : '',
+    });
+    if (facts.length > cap) break;
+  }
+  if (!tab && db.prepare("SELECT 1 FROM sqlite_master WHERE name='subscription_receipts'").get()) {
+    const rows = db.prepare(`SELECT seq,at,actor,account,requests,model,estimate,tokens,telemetry,
+    (SELECT CASE WHEN count(*)=1 THEN min(id) END FROM projects WHERE path=j.cwd AND j.cwd<>'') project
+    FROM subscription_receipts j WHERE ${global ? "identity IN ('api','attempt')" : "identity='api' AND actor=@owner"}
+    AND at>=@start AND at<@end AND ${unindexedGatewayReceipt} ORDER BY at DESC LIMIT @limit`);
+    for (const r of rows.iterate(params) as Iterable<Gateway>) {
+      const m: Fact['timing'] = r.telemetry ? JSON.parse(r.telemetry) : undefined;
+      facts.push({
+        id: 'g' + r.seq,
+        at: r.at,
+        requests: r.requests,
+        model: r.model,
+        engine: m?.engine,
+        account: account(dailyLedger.agent, r.account === 'provider:native' ? 'native' : r.account),
+        session: m?.native ?? undefined,
+        agent: m?.tab,
+        project: permitted(m?.project ?? r.project),
+        user: global ? (r.actor ?? undefined) : undefined,
+        turn: m?.turn,
+        effort: m?.effort,
+        tokens: JSON.parse(r.tokens),
+        cost: r.estimate ? JSON.parse(r.estimate) : undefined,
+        timing: m,
+        key: inventory?.resolve(r.account, r.at) ?? '',
+      });
+    }
+  }
+  // Use the same reference denomination as the daily label, before summing.
+  for (const row of facts) {
+    const c = row.cost;
+    if (c?.unit === 'credits' && c.amount != null) {
+      const b = c.breakdown;
+      row.cost = {
+        unit: 'USD',
+        amount: c.amount / CREDITS_PER_USD,
+        breakdown: b && {
+          input: b.input / CREDITS_PER_USD,
+          cache: b.cache / CREDITS_PER_USD,
+          output: b.output / CREDITS_PER_USD,
+          reasoning: b.reasoning == null ? null : b.reasoning / CREDITS_PER_USD,
+        },
+      };
+    }
+  }
+  const partial = facts.length > cap;
+  if (partial) {
+    facts.sort((a, b) => b.at - a.at);
+    facts.length = cap;
+  }
+  const ids = (field: 'agent' | 'project' | 'user') =>
+    JSON.stringify([...new Set(facts.map((f) => f[field]).filter(Boolean))]);
+  const labels = (sql: string, field: 'agent' | 'project' | 'user') =>
+    Object.fromEntries((db.prepare(sql).all(ids(field)) as { id: string; name: string }[]).map((r) => [r.id, r.name]));
+  names.project = {
+    ...labels('SELECT id,name FROM projects WHERE id IN (SELECT value FROM json_each(?))', 'project'),
+    'virtual:superAgent': 'superAgent',
+  };
+  names.agent = Object.fromEntries(
+    (
+      db
+        .prepare(
+          `SELECT id,substr(task,1,80) name FROM sessions WHERE id IN (SELECT value FROM json_each(@agents)) AND ${global ? '1' : 'project_id IN (SELECT value FROM json_each(@projects))'}`,
+        )
+        .all({ agents: ids('agent'), projects: JSON.stringify([...allowedProjects]) }) as { id: string; name: string }[]
+    ).map((r) => [r.id, r.name]),
+  );
+  if (global)
+    names.user = labels('SELECT id,username name FROM users WHERE id IN (SELECT value FROM json_each(?))', 'user');
+  const used = new Set(facts.map((f) => f.account));
+  names.account = Object.fromEntries(engines.filter((e) => used.has(e.id)).map((e) => [e.id, e.name]));
+  for (const f of facts) {
+    if (!global && f.agent && !tab && !Object.hasOwn(names.agent!, f.agent) && !channels.has(f.agent))
+      f.agent = undefined;
+    if (f.agent && channels.has(f.agent)) names.agent![f.agent] = channels.get(f.agent)!;
+    if (q.account && f.account === (groups.get(q.account) ?? q.account)) f.account = q.account;
+  }
+  return { keys, names, facts, partial };
+}

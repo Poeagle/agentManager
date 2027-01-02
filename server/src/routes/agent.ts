@@ -22,6 +22,7 @@ import {observeAgentConversation} from '../services/agents/host.js';
 import {readModelPreference,saveModelPreference,modelPreferenceSubmittedAt,inPlaceControlUpdate,mergeExecutionSettings} from '../services/agents/model-preferences.js';
 import { GenerationProbeError } from '../services/agents/provider-probe.js';
 import {parseInsights} from '../services/request-insights.js';
+import {dailyAccess} from '../services/user-daily-usage.js';
 import {queryInsights} from '../services/usage-queries.js';
 import {listUpstreams,detectUpstream,changeUpstreams} from '../services/agents/api-upstreams.js';
 import {agentForSession,agentDescriptors,getAgent,defaultProjectAgent} from '../services/agents/index.js';
@@ -102,7 +103,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.117.0',
+    version:'7.118.0',
     updatedAt:'2027-01-02',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -1316,13 +1317,25 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     return {agents:management,upstreams:listUpstreams(),apiEngines:agents.filter(a=>getAgent(a.id).management.initializeApiKey).map(a=>a.id)};
   });
   app.get<{Querystring:Record<string,unknown>}>('/agent-management/upstreams/insights',async(req,reply)=>{
-    if(!requirePermission(req,reply,'settings','read'))return;
-    if(!isAdmin(req.user!.id))return reply.code(403).send({error:'Administrator required'});
     const query=parseInsights(req.query);
     if(!query)return reply.code(400).send({error:'Invalid insights query'});
-    const data=await queryInsights(query);
-    if(!stillAuthorizedRead(req)||!isAdmin(req.user!.id))return reply.code(403).send({error:'Permission changed'});
-    return data;
+    const viewer=req.user!.id;
+    const restricted=query.scope==='mine'||query.scope==='tab';
+    const session=query.scope==='tab'&&query.agent?getSession(query.agent):undefined;
+    if(query.scope==='tab'&&(!session||!canAccessAgentSession(viewer,session)))return reply.code(404).send({error:'Session not found'});
+    if(restricted){
+      if(query.user||query.key||query.upstream||query.group==='user'||query.group==='upstream'||query.group==='key')return reply.code(403).send({error:'Private usage scope'});
+    }else{
+      if(!requirePermission(req,reply,'settings','read'))return;
+      if(!isAdmin(viewer))return reply.code(403).send({error:'Administrator required'});
+    }
+    const snapshot=()=>restricted?dailyAccess(viewer,{groupBy:'project'}):isAdmin(viewer);
+    const access=snapshot();
+    if(!access)return reply.code(403).send({error:'Permission denied'});
+    const data=await queryInsights(query,viewer,session??undefined);
+    if(!stillAuthorizedRead(req)||snapshot()!==access||session&&!canReturnSessionRead(req,session))return reply.code(403).send({error:'Permission changed'});
+    if(!restricted&&!requirePermission(req,reply,'settings','read'))return;
+    return reply.header('Cache-Control','private, no-store').send(data);
   });
   app.put('/agent-management/upstreams',async(req,reply)=>{
     if(!requirePermission(req,reply,'settings','write'))return;

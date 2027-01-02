@@ -1,3 +1,4 @@
+import { AnalysisButton } from './RequestInsights';
 import {lazy, Suspense, useState} from 'react';
 import {builtinAgentDescriptors, type AgentDescriptor} from '../lib/agents';
 import {ProviderDialog} from './ProviderDialog';
@@ -35,5 +36,5 @@ function UsageDialog({sources, onClose, canReadSettings}: {
     id: 'internal-forwarding', name: '内部转发',
     content: <Suspense fallback={<p role="status">正在加载…</p>}><InternalForwardingUsage/></Suspense>,
   });
-  return <ProviderDialog providers={providers} errors={sources.errors} onClose={onClose}/>;
+  return <ProviderDialog analysis={canReadSettings?<AnalysisButton scope="platform">全局分析</AnalysisButton>:null} providers={providers} errors={sources.errors} onClose={onClose}/>;
 }

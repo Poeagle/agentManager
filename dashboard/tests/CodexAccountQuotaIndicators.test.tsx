@@ -597,7 +597,7 @@ it('opens the phone project ranking from a zero balance and removes it on permis
   }]}});
   fireEvent.click(within(host).getByRole('button',{name:/查看今日项目排名/}));
   expect(await screen.findByText('文档')).toBeVisible();
-  expect(screen.getByRole('row',{name:/文档/})).toHaveTextContent('1.2500');
+  expect(screen.getByRole('row',{name:/文档/})).toHaveTextContent('1.25');
   vi.mocked(fetchJSON).mockImplementationOnce(async path=>{
     const date=new URL(path,'http://localhost').searchParams.get('from');
     const metrics={tokens:{total_tokens:230},api_cost:{amount:1.25,coverage:{covered:8,total:8}}};
@@ -646,7 +646,7 @@ it('opens the full cycle on the desktop, keeps today separate and drops the repo
   const row=screen.getByText('上个自然日').closest('tr')!;
   expect(row).toHaveTextContent('0.81%');
   expect(row).toHaveTextContent('12.35K (0.50)');
-  expect(row).toHaveTextContent('100 (0.10)');
+  expect(row).not.toHaveTextContent('100 (0.10)');
   expect(row).toHaveTextContent('22 (0.49)');
   expect(row).toHaveTextContent('12.37K (0.99)');
   expect(screen.getByText('已用')).toHaveTextContent('已用 46%');
@@ -801,7 +801,7 @@ it('colors account ranking numbers by magnitude, including costs, zero and expan
   const colors=(name:string)=>Array.from(entry(name).querySelectorAll<HTMLElement>(
     'td [data-metric-value]'),el=>el.style.color);
   const low=colors('小'),middle=colors('中'),high=colors('大');
-  expect(low).toHaveLength(13);
+  expect(low).toHaveLength(10);
   for(const [i,color] of low.entries()){
     expect(color).toContain('color-mix');
     expect(high[i]).toContain('color-mix');
@@ -1058,8 +1058,8 @@ it.each(['codex','claude','pi','deepseek','opencode','freehand'])('shows the sam
   const totals=within(dialog.getByRole('table',{name:'今日用量对比'}));
   expect(totals.getByText('https://example.test')).toBeVisible();
   expect(totals.getByText('0.04×')).toBeVisible();
-  expect(totals.getByRole('row',{name:/平台预估/})).toHaveTextContent('0.0348*');
-  expect(totals.getByRole('row',{name:/上游实扣/})).toHaveTextContent('8.5234');
+  expect(totals.getByRole('row',{name:/平台预估/})).toHaveTextContent('0.03*');
+  expect(totals.getByRole('row',{name:/上游实扣/})).toHaveTextContent('8.52');
   const gap=totals.getByRole('row',{name:/上游差额/});
   expect(gap).toHaveTextContent('+1.64K');
   expect(within(gap).getAllByText('—')).toHaveLength(3);
@@ -1067,14 +1067,14 @@ it.each(['codex','claude','pi','deepseek','opencode','freehand'])('shows the sam
   const projects=within(dialog.getByRole('table',{name:'当前账号今日项目排名'}));
   expect(projects.queryByRole('button')).toBeNull();
   expect(projects.getAllByRole('columnheader').map(cell=>cell.textContent)).toEqual([
-    '项目','已计价 / 次数','输入','缓存输入','非缓存输入','缓存率','推理','输出','总量',
+    '项目','已计价 / 次数','输入 | 缓存率','输出','总量',
   ]);
   const detail=projects.getByRole('row',{name:/Project/});
-  expect(detail).toHaveTextContent('49.8K');
-  expect(detail).toHaveTextContent('199.2K');
+  expect(detail).toHaveTextContent('249K');
+  expect(detail).not.toHaveTextContent('199.2K');
   expect(detail).toHaveTextContent('80.00%');
-  expect(detail).toHaveTextContent('0.0018');
-  expect(detail).toHaveTextContent('0.0348*');
+  expect(detail).toHaveTextContent('<0.01');
+  expect(detail).toHaveTextContent('0.03*');
   expect(detail).toHaveTextContent('8 / 12');
   expect(dialog.queryByText(/历史回执/)).toBeNull();
   expect(dialog.getByText(/4 次未计价/)).toBeVisible();
@@ -1124,7 +1124,7 @@ it.each([true,false])('separates retained history, empty today and wallet errors
     if(state==='normal'){
       expect(gap).toHaveTextContent('−2');
       expect(gap).toHaveTextContent('+50');
-      expect(gap).toHaveTextContent('−0.2500');
+      expect(gap).toHaveTextContent('−0.25');
     }else expect(gap).toBeNull();
     expect(!!dialog.queryByText('上游实扣')).toBe(state!=='failed');
     expect(dialog.queryByText('待确认')).toBeNull();

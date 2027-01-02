@@ -1,4 +1,5 @@
 import {
+  scopes,
   facets,
   intervals,
   type Facet,
@@ -19,11 +20,23 @@ import {
 import { windowReceipts } from './agents/codex/api-usage-report.js';
 import { usageTimezone } from './agents/codex/usage-time.js';
 
+import { scopedReceipts, type InsightAccess } from './scoped-insights.js';
 const day = 86400000;
 const cap = 50000;
 export function parseInsights(input: Record<string, unknown>, now = Date.now()): InsightQuery | null {
-  const { interval = 'auto', from = now - day, until = now + 1, page = 1, limit = 30, ...filters } = input;
+  const {
+    scope = 'upstream',
+    group,
+    interval = 'auto',
+    from = now - day,
+    until = now + 1,
+    page = 1,
+    limit = 30,
+    ...filters
+  } = input;
   if (
+    !scopes.some((s) => s === scope) ||
+    (group !== undefined && ![...facets, 'key', 'upstream'].some((g) => g === group)) ||
     !intervals.some((i) => i === interval) ||
     ![from, until, page, limit].every((v) => /^\d+$/.test(String(v)) && Number.isSafeInteger(Number(v))) ||
     +String(from) >= +String(until) ||
@@ -34,10 +47,12 @@ export function parseInsights(input: Record<string, unknown>, now = Date.now()):
   )
     return null;
   const query: InsightQuery = {
+    scope: scope as InsightQuery['scope'],
+    group: group as InsightQuery['group'],
     interval: interval as InsightQuery['interval'],
     from: Number(from),
     until: Number(until),
-    timezone: usageTimezone(),
+    timezone: scope === 'upstream' ? usageTimezone() : 'Asia/Shanghai',
     page: Number(page),
     limit: Number(limit),
   };
@@ -55,6 +70,8 @@ export type Fact = Partial<Record<Facet, string>> & {
   tokens: Record<string, number | null>;
   cost?: ReceiptCost;
   timing?: RequestTiming;
+  tools?: number;
+  settled?: boolean;
 };
 const ratio = (a: number | null, b: number | null, k = 1) => (a != null && b != null && b > 0 ? (k * a) / b : null);
 function aggregate(rows: Fact[], span: number): InsightMetrics {
@@ -131,6 +148,13 @@ function aggregate(rows: Fact[], span: number): InsightMetrics {
   });
   return {
     requests,
+    cached: rows.reduce(
+      (n, r) => n + (r.tokens.cached_input_tokens != null && r.tokens.input_tokens != null ? r.requests : 0),
+      0,
+    ),
+    counted: rows.reduce((n, r) => n + (r.tokens.total_tokens != null ? r.requests : 0), 0),
+    tools: sum((r) => r.tools),
+    unit: mixed ? undefined : [...units][0],
     total,
     fresh,
     input,
@@ -147,7 +171,8 @@ function aggregate(rows: Fact[], span: number): InsightMetrics {
     inputCost: part('input'),
     cacheCost: part('cache'),
     outputCost: part('output'),
-    perMillion: priced === requests ? ratio(cost, total, 1e6) : null,
+    perMillion:
+      priced === requests && rows.every((r) => r.tokens.total_tokens != null) ? ratio(cost, total, 1e6) : null,
     priced,
     mixed,
     success,
@@ -175,8 +200,19 @@ function aggregate(rows: Fact[], span: number): InsightMetrics {
   };
 }
 // Calendar boundaries use the platform reporting timezone (server local), not 24-hour arithmetic.
-function bucket(at: number, interval: InsightReport['interval']) {
+function bucket(at: number, interval: InsightReport['interval'], beijing: boolean) {
   if (interval === 'request') return [at, at + 1];
+  if (beijing && interval !== 'minute' && interval !== 'hour') {
+    const offset = 28800000,
+      d = new Date(at + offset);
+    d.setUTCHours(0, 0, 0, 0);
+    if (interval === 'month') d.setUTCDate(1);
+    if (interval === 'week') d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+    const start = d.getTime() - offset;
+    if (interval === 'month') d.setUTCMonth(d.getUTCMonth() + 1);
+    else d.setUTCDate(d.getUTCDate() + (interval === 'week' ? 7 : 1));
+    return [start, d.getTime() - offset];
+  }
   const d = new Date(at);
   if (interval === 'minute' || interval === 'hour') {
     const start = at - d.getMilliseconds() - 1000 * d.getSeconds() - (interval === 'hour' ? 60000 * d.getMinutes() : 0);
@@ -195,11 +231,18 @@ export function summarizeInsights(
   keys: InsightReport['keys'],
   facts: Fact[],
   partial = false,
+  names: InsightReport['names'] = {},
 ): InsightReport {
+  const keyInfo = new Map(keys.map((k) => [k.id, k]));
   const sets = new Map(facets.map((k) => [k, new Set<string>()]));
   const selected = facts
     .filter((f) => {
       if (f.at < query.from || f.at >= query.until) return false;
+      if (
+        query.scope !== 'upstream' &&
+        ((query.key && query.key !== f.key) || (query.upstream && query.upstream !== keyInfo.get(f.key)?.upstream))
+      )
+        return false;
       const input = f.tokens.input_tokens;
       if (input != null) f.context = input < 32000 ? '<32K' : input < 128000 ? '32K–128K' : '≥128K';
       if (f.tokens.cached_input_tokens != null) f.cacheState = f.tokens.cached_input_tokens ? '命中' : '未命中';
@@ -225,9 +268,16 @@ export function summarizeInsights(
               ? 'day'
               : 'month';
   const groups = new Map<number, Fact[]>(),
+    distribution = new Map<string, Fact[]>(),
     byKey = new Map<string, Fact[]>();
   for (const row of selected) {
-    const at = bucket(row.at, interval)[0];
+    const at = bucket(row.at, interval, query.scope !== 'upstream')[0];
+    const dimension = query.group;
+    if (dimension) {
+      const id = (dimension === 'upstream' ? keyInfo.get(row.key)?.upstream : row[dimension]) || '';
+      if (!distribution.has(id)) distribution.set(id, []);
+      distribution.get(id)!.push(row);
+    }
     if (!groups.has(at)) groups.set(at, []);
     groups.get(at)!.push(row);
     if (!byKey.has(row.key)) byKey.set(row.key, []);
@@ -235,7 +285,7 @@ export function summarizeInsights(
   }
   const points = [...groups].slice(-2000).map(([start, rows]) => {
     const at = Math.max(start, query.from),
-      until = Math.min(query.until, bucket(start, interval)[1]);
+      until = Math.min(query.until, bucket(start, interval, query.scope !== 'upstream')[1]);
     const events = [
       ...new Set(
         rows.flatMap((f) => [
@@ -271,6 +321,22 @@ export function summarizeInsights(
     timezone: query.timezone,
     interval,
     summary: aggregate(selected, span),
+    names,
+    truncated: partial,
+    settled: selected.some((f) => f.settled),
+    moreGroups: distribution.size > 500,
+    groups: [...distribution]
+      .map(([id, records]) => {
+        const name =
+          query.group === 'key'
+            ? keyInfo.get(id)?.name
+            : query.group && query.group !== 'upstream'
+              ? names[query.group]?.[id]
+              : id;
+        return { id, name: id ? (name ?? id) : '未归属', ...aggregate(records, span) };
+      })
+      .sort((a, b) => (b.cost ?? 0) - (a.cost ?? 0) || b.requests - a.requests)
+      .slice(0, 500),
     points,
     comparison,
     keys,
@@ -283,7 +349,12 @@ export function summarizeInsights(
   };
 }
 
-export function readInsights(query: InsightQuery) {
+export function readInsights(query: InsightQuery, access?: InsightAccess) {
+  if (query.scope !== 'upstream') {
+    if (!access) throw new Error('Missing usage scope');
+    const { keys, facts, names, partial } = scopedReceipts(query, access, cap);
+    return summarizeInsights(query, keys, facts, partial, names);
+  }
   const db = getDb(),
     inventory = keyInventory(),
     providers = upstreamRows();
@@ -363,6 +434,7 @@ export function readInsights(query: InsightQuery) {
           project: row.project,
           agent: row.agent,
           turn: row.turn,
+          tools: row.tools,
           tokens: { ...row.tokens, cache_write_tokens: row.write },
           cost: row.cost?.amount != null ? { ...row.cost, amount: row.cost.amount } : undefined,
         });

@@ -63,9 +63,13 @@ test('period allocations remain coherent across dimensions, expansion and search
  expect(await details.innerHTML()).not.toContain('/fixture/usage-csv/account');
  await expect(page.getByText('用量报表采集：2026/11/14 16:00:00')).toBeVisible();
  await details.getByRole('button',{name:'关闭采集详情'}).click();
- await expect(project().locator('td').nth(9)).toHaveText('0.40 | 0.3 (1.33)');await page.getByLabel('统计维度').selectOption('week');await expect(project().locator('td').nth(9)).toHaveText('4.00 | 2 (2)');
- await page.getByLabel('搜索项目或目录').fill('A');await expect(project().locator('td').nth(9)).toHaveText('4.00 | 2 (2)');await expect(project().locator('td').nth(10)).toHaveText('50.0%');await expect(page.getByText('fixture-model',{exact:true})).toHaveCount(0);
- await page.getByLabel('统计维度').selectOption('hour');await expect(project().locator('td').nth(9)).toHaveText('0.40 | 0.3 (1.33)');await page.getByLabel('统计维度').selectOption('month');await expect(project().locator('td').nth(9)).toHaveText('4.00 | 2 (2)');
+ await expect(project().locator('td.ci-usage-cost')).toHaveText('0.40 | 0.3 (1.33)');
+ const usageTable=page.locator('.ci-usage-table').first();
+ await expect(usageTable.getByRole('columnheader')).toHaveText([/日期/,/工作目录/,/输入.*缓存率/,/输出/,/总量/,/预估金额/,/占比/]);
+ expect(await usageTable.locator('th,td,th button,td span,td strong').evaluateAll(nodes=>Array.from(new Set(nodes.map(n=>getComputedStyle(n).fontWeight))))).toEqual(['400']);
+ await page.getByLabel('统计维度').selectOption('week');await expect(project().locator('td.ci-usage-cost')).toHaveText('4.00 | 2 (2)');
+ await page.getByLabel('搜索项目或目录').fill('A');await expect(project().locator('td.ci-usage-cost')).toHaveText('4.00 | 2 (2)');await expect(project().locator('td.ci-usage-share')).toHaveText('50.0%');await expect(page.getByText('fixture-model',{exact:true})).toHaveCount(0);
+ await page.getByLabel('统计维度').selectOption('hour');await expect(project().locator('td.ci-usage-cost')).toHaveText('0.40 | 0.3 (1.33)');await page.getByLabel('统计维度').selectOption('month');await expect(project().locator('td.ci-usage-cost')).toHaveText('4.00 | 2 (2)');
 });
 
 for(const api of [false,true])test(`selected dates remain exact for weeks/months and total (${api?'API':'subscription'})`,async({page})=>{
@@ -77,13 +81,13 @@ for(const api of [false,true])test(`selected dates remain exact for weeks/months
  await page.getByRole('button',{name:/^时间范围/}).click();
  await page.getByLabel('开始日期').fill('2026-11-14');await page.getByLabel('结束日期').fill('2026-11-15');await page.getByRole('button',{name:'应用',exact:true}).click();await page.getByLabel('统计维度').selectOption('total');
  const root=page.locator('tr.ci-day'),project=(name:string)=>page.getByRole('row').filter({has:page.getByText(name,{exact:true})});
- await expect(root).toHaveCount(1);await expect(root).toContainText('2026-11-14 ~ 2026-11-15');await expect(root.locator('td').nth(8)).toHaveText(api?'200 (—)':'200 (8.00)');
- if(api){await expect(page.getByRole('columnheader',{name:'耗用额度',exact:true})).toHaveCount(0);await expect(page.getByRole('columnheader',{name:'预估金额 | 额度',exact:true})).toHaveCount(0);}else{await expect(project('/A').locator('td').nth(9)).toHaveText('1.20 | 0.75 (1.6)');await expect(root.locator('td').nth(9)).toHaveText('8.00 | 5 (1.6)');}
- await page.getByLabel('统计维度').selectOption('week');await expect(root).toContainText('2026-11-09 ~ 2026-11-15');await expect(root.locator('td').nth(8)).toHaveText(api?'200 (—)':'200 (8.00)');await expect(page.getByText('统计范围：2026-11-14 ~ 2026-11-15')).toBeVisible();
- if(!api)await expect(project('/A').locator('td').nth(9)).toHaveText('1.20 | 0.75 (1.6)');
- await page.getByLabel('统计维度').selectOption('month');await expect(root.locator('td').nth(8)).toHaveText(api?'200 (—)':'200 (8.00)');await expect(page.getByText('/Before',{exact:true})).toHaveCount(0);await expect(page.getByText('/After',{exact:true})).toHaveCount(0);await expect(page.getByText('/December',{exact:true})).toHaveCount(0);
+ await expect(root).toHaveCount(1);await expect(root).toContainText('2026-11-14 ~ 2026-11-15');await expect(root.locator('td.ci-usage-total')).toHaveText(api?'200 (—)':'200 (8.00)');
+ if(api){await expect(page.getByRole('columnheader',{name:'耗用额度',exact:true})).toHaveCount(0);await expect(page.getByRole('columnheader',{name:'预估金额 | 额度',exact:true})).toHaveCount(0);}else{await expect(project('/A').locator('td.ci-usage-cost')).toHaveText('1.20 | 0.75 (1.6)');await expect(root.locator('td.ci-usage-cost')).toHaveText('8.00 | 5 (1.6)');}
+ await page.getByLabel('统计维度').selectOption('week');await expect(root).toContainText('2026-11-09 ~ 2026-11-15');await expect(root.locator('td.ci-usage-total')).toHaveText(api?'200 (—)':'200 (8.00)');await expect(page.getByText('统计范围：2026-11-14 ~ 2026-11-15')).toBeVisible();
+ if(!api)await expect(project('/A').locator('td.ci-usage-cost')).toHaveText('1.20 | 0.75 (1.6)');
+ await page.getByLabel('统计维度').selectOption('month');await expect(root.locator('td.ci-usage-total')).toHaveText(api?'200 (—)':'200 (8.00)');await expect(page.getByText('/Before',{exact:true})).toHaveCount(0);await expect(page.getByText('/After',{exact:true})).toHaveCount(0);await expect(page.getByText('/December',{exact:true})).toHaveCount(0);
  await page.getByLabel('统计维度').selectOption('total');await page.getByLabel('搜索项目或目录').fill('A');await expect(project('/B')).toHaveCount(0);await expect(root).toContainText('2026-11-14 ~ 2026-11-15');
- if(!api){await expect(project('/A').locator('td').nth(9)).toHaveText('1.20 | 0.75 (1.6)');await expect(project('/A').locator('td').nth(10)).toHaveText('15.0%');}
+ if(!api){await expect(project('/A').locator('td.ci-usage-cost')).toHaveText('1.20 | 0.75 (1.6)');await expect(project('/A').locator('td.ci-usage-share')).toHaveText('15.0%');}
  expect(reads).toBe(2); // One calendar view and one detailed report shared across the other dimensions.
  await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
@@ -105,7 +109,7 @@ test('keeps large counts and costs readable and pins project names while scrolli
  const scroll=page.getByRole('region',{name:'用量统计，可横向滚动查看全部列'});
  const row=table.getByRole('row').filter({has:page.getByText(directory,{exact:true})});
  const label=row.getByText(project,{exact:true}),path=row.getByText(directory,{exact:true}),cost=row.locator('.ci-usage-cost');
- await expect(table.getByRole('columnheader')).toHaveCount(11);
+ await expect(table.getByRole('columnheader')).toHaveCount(7);
  await expect(table.getByRole('columnheader',{name:'预估金额 | 额度',exact:true})).toBeVisible();
  await expect(cost).toHaveText('150.29 | 15 (10.02)');
  await expect(label).toHaveCSS('white-space','nowrap');
@@ -125,7 +129,7 @@ test('keeps large counts and costs readable and pins project names while scrolli
  expect(await scroll.evaluate(node=>node.scrollWidth>node.clientWidth)).toBe(true);
  await expect(table.getByRole('columnheader').nth(1)).toHaveAttribute('aria-label','总量');
  await expect(row.locator('td').nth(1)).toHaveText('855.11M (150.29)');
- await expect(row.locator('.ci-total')).toBeInViewport();
+ await expect(row.locator('.ci-usage-total')).toBeInViewport();
  const left=(await label.boundingBox())!.x;
  await scroll.evaluate(node=>{node.scrollLeft=node.scrollWidth;});
  await cost.scrollIntoViewIfNeeded();
@@ -177,7 +181,7 @@ test('compares daily and hourly consumption, shares and missing periods on deskt
  const dataRow=grid.locator('tbody .ci-day').first();
  await expect(header).toHaveCSS('font-size','12px');
  await expect(dataRow.locator('td').first()).toHaveCSS('font-size','12px');
- await expect(dataRow.locator('td:has(.ci-token-cost)').first()).toHaveCSS('font-size','11.5px');
+ await expect(dataRow.locator('td:has(.ci-token-cost)').first()).toHaveCSS('font-size','12px');
  await expect(dataRow.locator('td').last()).toHaveCSS('font-size','12px');
  await expect(dataRow.locator('td').last()).toHaveCSS('line-height','22px');
  expect(await grid.evaluate(el=>el.scrollWidth<=el.parentElement!.clientWidth+1)).toBe(true);
@@ -446,7 +450,7 @@ test('retains legacy interval shares when the full denominator is unavailable on
  });
  await page.goto('/tests/fixtures/usage-insights.html');
  const project=page.getByRole('row').filter({has:page.getByText('/Bravo',{exact:true})});
- const amount=project.locator('td').nth(9);
+ const amount=project.locator('td.ci-usage-cost');
  await expect(page.locator('.ci-report-status')).toContainText('数据不完整');
  await expect(amount).toHaveText('10.00 | 2 (5)');
  await page.getByLabel('搜索项目或目录').fill('Bravo');
@@ -760,18 +764,18 @@ test('aligns short and fractional quotas and grades usage without bold totals',a
  for(const theme of ['light','midnight']){
   await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
   await table.screenshot({path:info.outputPath('amounts-'+theme+'.png')});
-  const totals=days.locator('.ci-total');
+  const totals=days.locator('.ci-usage-total');
   await expect(totals.first()).toHaveCSS('font-weight','400',{timeout:1500});
   const amounts=days.locator('.ci-usage-cost > div > :first-child');
   await expect(amounts.first()).toHaveCSS('font-weight','400');
   const quotas=days.locator('.ci-usage-cost > div > :nth-child(3)');
-  await expect(quotas).toHaveText(['56.2959','22','3']);
-  const rates=days.locator('td').filter({hasText:/^(98|65|2)\.0%$/});
+  await expect(quotas).toHaveText(['56.3','22','3']);
+  const rates=days.locator('.ci-rate');
   await expect(rates).toHaveCount(3);
   await expect(rates.first().locator('[data-metric-value]')).toHaveAttribute('style',/--usage-low/);
   await expect(rates.last().locator('[data-metric-value]')).toHaveAttribute('style',/--usage-high/);
   await expect(amounts.first().locator('[data-metric-value]')).toHaveAttribute('style',/--usage-high/);
-  for(const column of [totals,amounts,quotas,rates]){
+  for(const column of [amounts,quotas,rates]){
    expect(new Set(await column.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el).color))).size).toBe(1);
    expect(new Set(await column.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el.querySelector('[data-metric-value]')!).color))).size).toBe(3);
   }

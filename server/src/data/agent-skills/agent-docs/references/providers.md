@@ -237,4 +237,8 @@ JSON
 
 ## 上游请求趋势
 
-管理员且有设置读权限时，用 `agent_config.list`（view=upstreams）取 Key id，按 `upstream.insights` 查询。示例：`freehand mcp call agent_manager platform_api '{"action":"call","resource":"upstream","operation":"insights","query":{"interval":"hour","limit":20}}'`。默认近 24 小时；from / until 是毫秒左闭右开；interval 为 auto、request、minute、hour、day、week、month。可选 key、upstream（名称）、model、engine、session（原生 ID）、agent、project、turn、user、effort、context、cacheState、status，取 options 值，page 从 1 起、limit 1–100。summary / points / comparison 是同口径统计，rows 为时间倒序；cost 为预估，未知为 null。partial 表示数据不完整，limited 时缩小范围。400 检查筛选，403 无权，503 稍后重试。
+用 `upstream.insights` 分析用量，先选 scope，再选 group：
+
+- `mine` 仅本人发送的用量；`tab` 必须带 `agent`（有访问权限的 agent ID，含保留会话，不含独立子 agent）。两者禁止按 user、upstream、key 过滤或分组。`platform` 是跨账号已记录请求（管理员且有设置读权限）。三者按北京时间。`account` 是 Engine 账号 ID，`engine` 是运行引擎。选 `group` 为任一筛选维度，读 `groups`（分页前按费用、请求排序，最多 500 组，moreGroups 表示截断），`names` 为可见名称。`truncated` 指回执读取有上限，`settled` 含按轮结算而非逐请求。summary 的 tools 为已知工具调用，counted、cached、priced、timed 分别是 Token、缓存、计价、计时覆盖请求数，unknown 为状态未知数，unit 为单一计价单位。
+- 示例：`freehand mcp call agent_manager platform_api '{"action":"call","resource":"upstream","operation":"insights","query":{"scope":"mine","group":"project"}}'`；按 agent 查模型时传 `{"scope":"tab","agent":"<agent ID>","group":"model"}`。404 检查 agent 访问权限。
+- 默认 `upstream` 使用上游历史 Key 绑定窗口。管理员且有设置读权限时，用 `agent_config.list`（view=upstreams）取 Key id，按 `upstream.insights` 查询。示例：`freehand mcp call agent_manager platform_api '{"action":"call","resource":"upstream","operation":"insights","query":{"interval":"hour","limit":20}}'`。默认近 24 小时；from / until 是毫秒左闭右开；interval 为 auto、request、minute、hour、day、week、month。可选 key、upstream（名称）、model、engine、session（原生 ID）、agent、project、turn、user、effort、context、cacheState、status，取 options 值，page 从 1 起、limit 1–100。summary / points / comparison 是同口径统计，rows 为时间倒序；cost 为预估，未知为 null。partial 表示数据不完整，limited 时缩小范围。400 检查筛选，403 无权，503 稍后重试。

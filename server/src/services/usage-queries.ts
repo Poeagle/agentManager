@@ -11,7 +11,7 @@ import { sessionReadBinding } from './session-identity.js';
 type Tab = Parameters<typeof readTabUsage>[0];
 import {readInsights} from './request-insights.js';
 import type {InsightQuery,InsightReport} from '../shared/request-insights.js';
-type Query = {kind:'insights';params:InsightQuery} | {kind:'daily';owner:string;timezone:string;options:DailyOptions;quota:DailyQuotaSnapshot}
+type Query = {kind:'insights';params:InsightQuery;viewer:string;tab?:Tab} | {kind:'daily';owner:string;timezone:string;options:DailyOptions;quota:DailyQuotaSnapshot}
   | {kind:'list';tabs:Tab[]}
   | {kind:'report';tab:Tab;params:TabUsageReportQuery}
   | {kind:'tab';tab:Tab};
@@ -83,9 +83,11 @@ export async function querySessionListUsage(sessions:readonly Tab[]){
   return result.data;
 }
 
-export async function queryInsights(params:InsightQuery){
-  if(!readers)return readInsights(params);
-  const result=await readers.daily.run(JSON.stringify(['insights',params]),{kind:'insights',params});
+export async function queryInsights(params:InsightQuery,viewer:string,session?:Tab){
+  const tab=session&&tabBinding(session);
+  if(!readers)return readInsights(params,{viewer,context:tab&&agentContext(tab)});
+  const query={kind:'insights' as const,params,viewer,tab};
+  const result=await readers.daily.run(JSON.stringify(query),query);
   if(result.kind!=='insights')throw unavailable();
   return result.data;
 }

@@ -65,7 +65,7 @@ export async function repairApiReceipts(signal:AbortSignal){
   return changed;
 }
 
-function claudeEnvironment(route:string){
+export function claudeEnvironment(route:string){
   return 'claude-provider:'+(route.startsWith('_claude_')?route.slice(8):'_codex_'+route);
 }
 
@@ -79,7 +79,7 @@ export function* windowReceipts(window:UsageWindow,agent:'codex'|'claude',onGap:
   const environment=codex?account:claudeEnvironment(route);
   const sources=providerSources(db,{agent,environments:JSON.stringify([environment])});
   if(!sources.length)return;
-  const rows=db.prepare(`SELECT r.request_id id,r.at_ms at,r.amount,r.details,${tokenColumns.map(k=>'r.'+k)},
+  const rows=db.prepare(`SELECT r.request_id id,r.at_ms at,r.amount,r.tool_calls tools,r.details,${tokenColumns.map(k=>'r.'+k)},
       t.shape->>'$.dimensions.model' model,t.shape->>'$.cost.unit' unit,
       ${codex?'l.cwd AS cwd, l.event_id IS NOT NULL':'NULL AS cwd, 1'} AS verified
     FROM session_statistics_sources s CROSS JOIN statistics_receipts r USING(source)
@@ -89,14 +89,14 @@ export function* windowReceipts(window:UsageWindow,agent:'codex'|'claude',onGap:
       AND t.shape->>'$.cost.basis'='api'`);
   for(const source of sources){
     for(const row of rows.iterate({source:source.source,from,until,account,route}) as Iterable<{
-      id:string;at:number;model:string|null;cwd:string|null;verified:number;details:Buffer;unit:string;amount:number|null
+      id:string;at:number;model:string|null;cwd:string|null;verified:number;tools:number;details:Buffer;unit:string;amount:number|null
     } & Record<string,unknown>>){
       if(!row.verified){onGap(row.at);continue;}
       const tokens=Object.fromEntries(tokenColumns.map(k=>[k,row[k] as number|null]));
       const cost= row.unit==='USD'||row.unit==='CNY' ? {unit:row.unit,amount:row.amount,
         basis:'api' as const,complete:row.amount!=null,breakdown:receiptCostBreakdown(row.details)}:null;
       const meta=source as typeof source & {native_id?:string;binding_tab?:string};
-      yield {...receiptDimensions(row.details),source:source.source,id:row.id,session:meta.native_id,agent:meta.binding_tab,project:source.project??undefined,at:row.at,cwd:row.cwd??source.cwd??'',model:row.model,tokens,cost};
+      yield {tools:row.tools,...receiptDimensions(row.details),source:source.source,id:row.id,session:meta.native_id,agent:meta.binding_tab,project:source.project??undefined,at:row.at,cwd:row.cwd??source.cwd??'',model:row.model,tokens,cost};
     }
   }
 }

@@ -1865,3 +1865,21 @@ it('counts confirmed API gateway receipts once in all five personal views and co
     await app.close();
   }
 },15000);
+
+it.each(['codex','claude'])('scopes %s request analysis to the daily sender, including tools, and excludes inherited records', async engine=>{
+ const {readInsights,parseInsights}=await import('../src/services/request-insights.js');
+ const now=Date.now();
+ for(const [i,id] of [owner,other].entries()){
+  tab('bound-'+i,'native-'+i,id,engine,'project-'+i);
+  const key=source(engine,'native-'+i);
+  receipt(key,new Date(now).toISOString(),'request-'+i,{model:'model-'+i});
+  receipt(key,new Date(now).toISOString(),'fork-'+i,{inherited:true});
+ }
+ const q=parseInsights({scope:'mine',from:now-1,until:now+1,group:'project'});
+ expect(q).toBeTruthy();
+ const report=readInsights(q!,{viewer:owner});
+ expect(report.summary).toMatchObject({requests:1,total:60,tools:2,timed:0,unknown:1});
+ expect(report.options.model).toEqual(['model-0']);
+ expect(JSON.stringify(report)).not.toContain('native-1');
+ expect(readInsights({...q!,scope:'platform'},{viewer:other}).summary.requests).toBe(2);
+});

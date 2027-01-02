@@ -1,3 +1,4 @@
+import { AnalysisButton } from './RequestInsights';
 import {costReadings,metricText} from './metric-text';
 import {metricColor} from '../lib/usage-color';
 import {useDailyAgentUsage} from '../lib/use-daily-user-usage';
@@ -34,12 +35,12 @@ function AgentToday({sessionId,userId,nativeId}:DailyScope & {sessionId:string})
   const requests=empty?0:usage?.requests;
   const estimate=empty?metricText('0.00',metricColor('amount',0)):costReadings(costs,!!usage?.complete);
   const partial=usage&&(!usage.complete||costs.some(cost=>!cost.complete||cost.amount==null));
-  return <span className="session-chat-estimated-cost conversation-tab-usage" aria-label="当前 agent 今日用量"
+  return <AnalysisButton agent={sessionId} key={sessionId} scope="tab" className="ri-inline session-chat-estimated-cost conversation-tab-usage" label="当前 agent 今日用量"
     title={['北京时间今日 00:00 起，该 agent 各次会话的已记录用量，不含独立子 agent',
       tokens!=null?`${tokens.toLocaleString()} tokens`:undefined,requests!=null?`${requests.toLocaleString()} 次请求`:undefined,
       partial?'* 部分用量或费率缺失':undefined].filter(Boolean).join(' · ')}>
     agent 今日 {estimate??(tokens!=null?metricText(compact(tokens)+' tokens'+(partial?'*':''),metricColor('tokens',tokens)):'—')}
-  </span>;
+  </AnalysisButton>;
 }
 
 export function ConversationControls({sessionId,active,dailyScope,phone=false,accountTarget=null,onSavingChange,busy=false,replacing=false,compacting=false,onCompact,onBrief,beforeBusyAction,blocked=false,briefDisabled=false,onNewConversation,toolbarTarget,metadata,turnUsage}:{turnUsage?:ConversationControlsData['usage'];dailyScope?:DailyScope;phone?:boolean;accountTarget?:HTMLElement|null;onSavingChange?:(saving:boolean)=>void;toolbarTarget?:HTMLElement|null;sessionId:string;active:boolean;busy?:boolean;replacing?:boolean;compacting?:boolean;onCompact?:(expectedNativeId?:string)=>Promise<void>;onBrief?:(expectedNativeId?:string)=>Promise<void>|void;beforeBusyAction?:()=>Promise<string>;blocked?:boolean;briefDisabled?:boolean;onNewConversation?:(preference?:import('../lib/api').AgentModelPreference)=>Promise<unknown>;metadata?:SessionMetadata|null}) {

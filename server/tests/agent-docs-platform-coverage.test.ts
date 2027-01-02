@@ -2091,3 +2091,17 @@ it('discovers unread notifications as the current user and excludes closed agent
   removeSessionTabs('ended',{userId:member.id,projectId:'fixture'});
   expect(await list()).toMatchObject({unread:0,notifications:[],unread_by_project:{}});
 });
+
+it('discovers personal analytics via platform_api without inheriting the upstream administrator scope',async()=>{
+ const client=new Client({name:'usage-fixture',version:'1'});
+ try{
+  await client.connect(new StreamableHTTPClientTransport(new URL(base+'/api/agent-docs/mcp'),{requestInit:{headers:{authorization:'Bearer '+memberToken}}}));
+  const call=(args:Record<string,unknown>)=>client.callTool({name:'platform_api',arguments:args});
+  const search=await call({action:'search',query_text:'个人用量分析',limit:1});
+  expect(search.structuredContent).toMatchObject({endpoints:[{endpoint_id:'GET /api/agent-management/upstreams/insights',invoke:true}]});
+  const query={action:'call',resource:'upstream',operation:'insights'};
+  const personal=await call({...query,query:{scope:'mine',group:'project'}});
+  expect(personal.structuredContent).toMatchObject({data:{summary:{requests:0},keys:[],groups:[]}});
+  expect((await call({...query,query:{scope:'platform'}})).isError).toBe(true);
+ }finally{await client.close();}
+});

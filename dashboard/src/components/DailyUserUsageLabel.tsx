@@ -1,13 +1,14 @@
-import { formatUsageTokens } from './usage-report-data';
+import { AnalysisButton } from './RequestInsights';
+import { formatUsageTokens, usagePercent as formatPercent } from './usage-report-data';
 import {metricText} from './metric-text';
-import {metricColor,tokenMetric} from '../lib/usage-color';
+import {metricColor} from '../lib/usage-color';
 import { dailyBreakdown, useDailyUserUsage, usePrepareDailyBreakdown } from '../lib/use-daily-user-usage';
 import { Fragment, useId, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { type AuthStatus, type DailyUsageDimension, type DailyUsageGroup } from '../lib/api';
-import { recordedCachePercent, uncachedInputTokens } from '../lib/session-metadata';
+import { recordedCachePercent, totalInputTokens } from '../lib/session-metadata';
 import { UsageStatisticsLabel } from './ConversationStatisticsLabel';
 import { Dialog } from './Dialog';
 import { codexProviderPlan, codexProviderStatus, useCodexProviderStatuses } from './codex-provider-status';
@@ -16,7 +17,6 @@ import { TableFrame, TableHeaders, TableStateRow, TableSpanningCell } from './ta
 import { TablePagination, tablePageRows, useTablePagination } from './table/TablePagination';
 import { useTableModel, type TableColumn } from './table/use-table-model';
 
-const percent = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
 type RowDimension = DailyUsageDimension | 'channel' | 'agent';
 const dimensions: Record<RowDimension, string> = {agent:'agent',channel:'渠道',model:'模型',project:'项目',engine:'Engine 账号'};
 
@@ -84,6 +84,7 @@ function DailyUsageDialog({queryKey, timezone, day, connected, onClose}: {
         <span className="daily-usage-prefix">按{dimension === 'engine' && ' '}</span>{dimension === 'engine' ? 'Engine' : dimensions[dimension]}
       </button>)}
     </div>
+    <AnalysisButton scope="mine">分析</AnalysisButton>
     <div className="daily-usage-pages" ref={setPagerHost}/>
     <time dateTime={date} title={date+' · '+timezone}><span>{date.slice(0,5)}</span>{date.slice(5)}</time>
   </>;
@@ -122,34 +123,29 @@ function usageMetrics({usage}: DailyUsageGroup) {
   const tokenValue = (value: number | null | undefined) => value ?? (requests === 0 ? 0 : null);
   return {
     total: tokenValue(tokens?.total_tokens),
-    uncached: tokenValue(consistent ? uncachedInputTokens(tokens) : null),
-    cached: tokenValue(tokens?.cached_input_tokens),
+    input:tokenValue(totalInputTokens(tokens)),
     hit: consistent ? recordedCachePercent(tokens) : null,
     output: tokenValue(tokens?.output_tokens),
-    reasoning: tokenValue(tokens?.reasoning_output_tokens),
+    cost:compactUsageCosts(usage.costs?.length?usage.costs:usage.cost?[usage.cost]:[]),
     requests,
     tool_calls,
   };
 }
 
 const metrics = [
-  {key:'total', title:'总 Token'},
-  {key:'uncached', title:'未缓存输入'},
-  {key:'cached', title:'缓存输入'},
-  {key:'hit', title:'命中率'},
+  {key:'input', title:'输入 | 缓存率'},
   {key:'output', title:'输出'},
-  {key:'reasoning', title:'推理', description:'推理 Token 已计入输出'},
+  {key:'total', title:'总量'},
   {key:'requests', title:'轮次'},
   {key:'tool_calls', title:'工具调用'},
 ] as const;
-const formatPercent = (value: number) => percent.format(value) + '%';
 
 function usageFee(row: DailyUsageGroup) {
   const {usage, estimated_credits, estimated_credits_complete, estimated_api_costs, estimated_quota_percent} = row;
   const estimates = estimated_api_costs.length || estimated_credits != null ? estimated_api_costs
     : usage.costs ?? (usage.cost ? [usage.cost] : []);
   const costs = compactUsageCosts(estimates);
-  const quota = estimated_quota_percent == null ? '' : ` (${estimated_quota_percent > 0 && estimated_quota_percent < 0.01 ? '<0.01%' : formatPercent(estimated_quota_percent)})`;
+  const quota = estimated_quota_percent == null ? '' : ` (${formatPercent(estimated_quota_percent)})`;
   const fees=costs.map(({amount,unit,complete})=>({
     text:formatEstimatedTokenCost(amount,unit,!complete),amount,unit,
   }));
@@ -260,7 +256,7 @@ function DailyUsageTable({id, breakdown, engines, pagerHost}: {
                 {open ? <ChevronDown size={13} aria-hidden="true"/> : <ChevronRight size={13} aria-hidden="true"/>}
               </button> : <span className="daily-usage-row-spacer"/>}
               <div className="daily-usage-account">
-                <span className="daily-usage-row-label">{row.name}</span>
+                {row.engineKey?<AnalysisButton scope="mine" account={row.engineKey} name={row.name} className="daily-usage-row-label ri-inline">{row.name}</AnalysisButton>:<span className="daily-usage-row-label">{row.name}</span>}
                 {engine?.type && <span className="daily-usage-account-type">{engine.type}</span>}
                 {engine?.value && <span className="daily-usage-balance">
                   {metricText(engine.value, engine.color)}
@@ -271,17 +267,20 @@ function DailyUsageTable({id, breakdown, engines, pagerHost}: {
           {metrics.map(({key}) => {
             const value = row.metrics[key];
             const counter = key !== 'requests' && key !== 'tool_calls';
-            const color=key==='hit' ? value==null?undefined:metricColor('cacheRate',value)
-              : metricColor(counter?tokenMetric(key):'requests',value);
-            return <td key={key}>{metricText(value == null ? '—' : key==='hit' ? formatPercent(value)
-              : (counter && !row.complete ? '≥' : '') + formatUsageTokens(value), color)}</td>;
+            const cost=row.metrics.cost.length===1?row.metrics.cost[0]:undefined;
+            const part=cost?.breakdown;
+            const price=key==='total'?cost?.amount:!part?null:key==='input'?part.input+part.cache:part.output;
+            const hit=row.metrics.hit;
+            return <td key={key}>{value==null?'—':(counter&&!row.complete?'≥':'')+formatUsageTokens(value)}
+              {counter&&price!=null&&cost&&` (${formatEstimatedTokenCost(price,cost.unit,!cost.complete)})`}
+              {key==='input'&&<> | {hit==null?'—':metricText(formatPercent(hit),metricColor('cacheRate',hit))}</>}</td>;
           })}
           <td title={row.fee.title || undefined}>{row.fee.text ? row.fee.display : '—'}</td>
         </tr>
         {row.external && <tr className="daily-usage-external">
           <TableSpanningCell columnCount={columns.length}>
             <span style={{paddingInlineStart:row.depth*12+24}} title="工作目录匹配此项目，未发现平台发送记录。单列展示，不计入平台个人合计。">
-              平台外用量（按目录） · <b>{metricText(formatUsageTokens(row.external.requests), metricColor('requests',row.external.requests))} 次</b> · <strong>{metricText(row.external.estimated_usd.toFixed(2), metricColor('amount',row.external.estimated_usd))}</strong>
+              平台外用量（按目录） · <b>{metricText(formatUsageTokens(row.external.requests), metricColor('requests',row.external.requests))} 次</b> · <strong>{metricText(formatEstimatedTokenCost(row.external.estimated_usd,'USD',false), metricColor('amount',row.external.estimated_usd))}</strong>
             </span>
           </TableSpanningCell>
         </tr>}

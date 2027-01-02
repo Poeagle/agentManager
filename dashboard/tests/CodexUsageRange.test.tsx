@@ -45,7 +45,7 @@ it('supports API engines with the same total and calendar ranges while keeping s
 it('does not fabricate total quota from daily allocations when hourly observation data is absent',async()=>{
  mount(false,null);await screen.findByText('/December');dates();dimension('total');
  await screen.findByText('2026-11-14 ~ 2026-11-15',{exact:true});
- expect(cell(project('/A'),'cost').textContent).toBe('30.00 | — (—)');
+ expect(cell(project('/A'),'cost').textContent).toBe('30.00 | —');
  fireEvent.click(screen.getByRole('button',{name:/时间范围/}));
  fireEvent.change(screen.getByLabelText('开始日期'),{target:{value:'2026-11-16'}});
  fireEvent.change(screen.getByLabelText('结束日期'),{target:{value:'2026-11-16'}});

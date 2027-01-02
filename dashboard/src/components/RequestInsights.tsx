@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState, Fragment, type ReactNode } from 'react';
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { fetchJSON, type CodexEngineBalance, type AuthStatus } from '../lib/api';
 import {
@@ -7,320 +7,40 @@ import {
   type InsightReport,
   type InsightMetrics,
   type Interval,
-  type Facet,
+  type Group,
+  type Scope,
   type InsightPoint,
 } from '../../../server/src/shared/request-insights';
 import { Dialog } from './Dialog';
 import { UsageRangePicker, shiftDate } from './UsageRangePicker';
-import { formatUsageTokens } from './usage-report-data';
+import { numeric, formatUsageTokens } from './usage-report-data';
 import './request-insights.css';
 
-const labels = {
-  model: '模型',
-  engine: '引擎',
-  session: '原生会话',
-  agent: 'agent',
-  project: '项目',
-  user: '用户',
-  turn: '轮次',
-  effort: '推理档位',
-  status: '状态',
-  context: '输入规模',
-  cacheState: '缓存状态',
-};
-const units = { auto: '自动', request: '逐请求', minute: '分钟', hour: '小时', day: '日', week: '周', month: '月' };
-const metrics = {
-  fresh: '非缓存输入',
-  input: '总输入',
-  read: '缓存读取',
-  write: '缓存写入',
-  output: '输出',
-  reasoning: '推理',
-  total: '总 Token',
-  hit: '缓存率',
-  cost: '预估费用',
-  inputCost: '输入费用',
-  cacheCost: '缓存费用',
-  outputCost: '输出费用',
-  perMillion: '百万成本',
-  ttft: '首字 ms',
-  duration: '耗时 ms',
-  p50: '首字 P50',
-  p95: '首字 P95',
-  tps: 'TPS',
-  successRate: '成功率',
-  throttleRate: '限流率',
-  interruptRate: '中断率',
-  retryRate: '重试率',
-  requests: '请求',
-  success: '成功',
-  failed: '失败',
-  interrupted: '中断',
-  throttled: '限流',
-  retries: '重试',
-  rpm: 'RPM',
-  tpm: 'TPM',
-  peak: '峰值并发',
-};
-type Metric = keyof typeof metrics;
-const charts: Record<string, Metric[][]> = {
-  Token: [['fresh', 'input', 'output', 'write', 'read', 'reasoning', 'total'], ['hit']],
-  费用: [['cost', 'inputCost', 'cacheCost', 'outputCost'], ['perMillion']],
-  性能: [['ttft', 'p50', 'p95', 'duration'], ['tps']],
-  可靠性: [['successRate', 'throttleRate', 'interruptRate', 'retryRate'], ['peak']],
-  请求: [['requests', 'success', 'failed', 'interrupted', 'throttled', 'retries'], ['peak']],
-  吞吐: [['tpm'], ['rpm']],
-};
-const compare: Metric[] = [
-  'requests',
-  'total',
-  'hit',
-  'cost',
-  'perMillion',
-  'p50',
-  'p95',
-  'tps',
-  'successRate',
-  'throttleRate',
-  'retryRate',
-];
-const palette = [
-  '#237be7',
-  '#f36a35',
-  '#e7a000',
-  '#0bae87',
-  '#b95bb4',
-  '#64748b',
-  '#7555e3',
-  '#008ca9',
-  '#bc5363',
-  '#8f8f42',
-];
-const rate = (k: Metric) => k.endsWith('Rate') || k === 'hit';
-function value(row: InsightMetrics, k: Metric) {
-  const v = row[k];
-  if (v == null) return '—';
-  if (rate(k)) return v.toFixed(2) + '%';
-  if (/cost|million/i.test(k))
-    return (row.priced < row.requests ? '≈' : '') + (v > 0 && v < 1e-6 ? '<0.000001' : String(+v.toFixed(6)));
-  return formatUsageTokens(v);
-}
-function clock(zone: string) {
-  const fmt = new Intl.DateTimeFormat('sv-SE', {
-    timeZone: zone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-  });
-  return (at: number) => fmt.format(at) + '.' + String(at % 1000).padStart(3, '0');
-}
-// Calendar selection in the reporting timezone, even across daylight-saving changes.
-function midnight(day: string, zone: string) {
-  let low = Date.parse(day) - 86400000,
-    high = low + 172800000;
-  const format = clock(zone);
-  while (high - low > 1) {
-    const t = Math.floor((low + high) / 2);
-    if (format(t).slice(0, 10) < day) low = t;
-    else high = t;
-  }
-  return high;
-}
-type Bounds = { from: number; until: number };
-function Plot({
-  report,
-  mode,
-  onSelect,
-  onZoom,
-}: {
-  report: InsightReport;
-  mode: string;
-  onSelect: (p: InsightPoint) => void;
-  onZoom: (range: Bounds) => void;
-}) {
-  const [hover, setHover] = useState<number | null>(null),
-    [hidden, hide] = useState<Metric[]>([]);
-  const [drag, start] = useState<number | null>(null);
-  const ref = useRef<HTMLDivElement>(null);
-  const { points, timezone } = report;
-  if (!points.length) return <p>所选范围内没有请求</p>;
-  const stamp = clock(timezone),
-    first = points[0].at,
-    last = points.at(-1)!.at,
-    span = last - first;
-  const x = (p: InsightPoint) => (span ? (p.at - first) / span : 0.5);
-  const group = charts[mode],
-    all = group.flat(),
-    color = (k: Metric) => palette[all.indexOf(k)];
-  const current = hover == null ? null : points[hover];
-  function nearest(client: number) {
-    const rect = ref.current!.getBoundingClientRect(),
-      pos = (client - rect.left) / Math.max(rect.width, 1);
-    return points.reduce((best, p, i) => (Math.abs(x(p) - pos) < Math.abs(x(points[best]) - pos) ? i : best), 0);
-  }
-  return (
-    <>
-      <div className="ri-line">
-        {all.map((k) => (
-          <button
-            key={k}
-            type="button"
-            aria-pressed={!hidden.includes(k)}
-            className="ri-legend"
-            onClick={() => hide(hidden.includes(k) ? hidden.filter((a) => a !== k) : [...hidden, k])}
-          >
-            <i style={{ background: color(k) }} />
-            {metrics[k]}
-          </button>
-        ))}
-      </div>
-      <div
-        className="ri-plot"
-        ref={ref}
-        role="slider"
-        aria-label="按时间查看请求，回车筛选"
-        tabIndex={0}
-        aria-valuemin={first}
-        aria-valuemax={last}
-        aria-valuenow={current?.at ?? first}
-        aria-valuetext={stamp(current?.at ?? first)}
-        onKeyDown={(e) => {
-          if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
-            e.preventDefault();
-            setHover(Math.min(points.length - 1, Math.max(0, (hover ?? 0) + (e.key === 'ArrowLeft' ? -1 : 1))));
-          }
-          if (e.key === 'Enter') onSelect(current ?? points[0]);
-          if (e.key === 'Escape') setHover(null);
-        }}
-        onPointerDown={(e) => {
-          if (e.button !== 0) return;
-          ref.current?.setPointerCapture?.(e.pointerId);
-          start(nearest(e.clientX));
-          setHover(nearest(e.clientX));
-        }}
-        onPointerMove={(e) => setHover(nearest(e.clientX))}
-        onPointerLeave={() => {
-          if (drag == null) setHover(null);
-        }}
-        onPointerCancel={() => start(null)}
-        onPointerUp={(e) => {
-          if (drag == null || !points[drag]) return;
-          const i = nearest(e.clientX);
-          start(null);
-          if (i === drag) onSelect(points[i]);
-          else onZoom({ from: points[Math.min(i, drag)].at, until: points[Math.max(i, drag)].until });
-        }}
-      >
-        {group.map((set, j) => {
-          const show = set.filter((k) => !hidden.includes(k)),
-            max = rate(set[0]) ? 100 : Math.max(0, ...points.flatMap((p) => show.map((k) => p[k] ?? 0)));
-          return (
-            <div key={j} className="ri-track">
-              <small>
-                {max ? (max < 1 ? +max.toPrecision(3) : formatUsageTokens(max)) : '—'}
-                {rate(set[0]) ? '%' : ''}
-              </small>
-              <small>0</small>
-              <svg viewBox="0 0 1000 100" preserveAspectRatio="none" width="100%" height="100%" aria-hidden>
-                {show.map((k) => {
-                  let line = false;
-                  const path = points
-                    .map((p) => {
-                      if (p[k] == null) {
-                        line = false;
-                        return '';
-                      }
-                      const command = line ? 'L' : 'M';
-                      line = true;
-                      return `${command}${(x(p) * 1000).toFixed(2)} ${(100 - (p[k] * 100) / (max || 1)).toFixed(2)}`;
-                    })
-                    .join(' ');
-                  return (
-                    <path
-                      key={k}
-                      d={path}
-                      stroke={color(k)}
-                      fill="none"
-                      strokeWidth="1.7"
-                      vectorEffect="non-scaling-stroke"
-                    />
-                  );
-                })}
-              </svg>
-              {show.flatMap((k) =>
-                points.map((p, i) =>
-                  p[k] != null &&
-                  (points.length < 40 || hover === i || (points[i - 1]?.[k] == null && points[i + 1]?.[k] == null)) ? (
-                    <i
-                      key={k + i}
-                      style={{ left: x(p) * 100 + '%', bottom: (p[k] * 100) / (max || 1) + '%', background: color(k) }}
-                    />
-                  ) : null,
-                ),
-              )}
-            </div>
-          );
-        })}
-        {points.map((p) =>
-          p.events?.length ? <span className="ri-event" key={p.at} style={{ left: x(p) * 100 + '%' }} /> : null,
-        )}
-        {drag != null && points[drag] && current && (
-          <div
-            className="ri-drag"
-            style={{
-              left: Math.min(x(current), x(points[drag])) * 100 + '%',
-              width: Math.abs(x(current) - x(points[drag])) * 100 + '%',
-            }}
-          />
-        )}
-        {current && (
-          <>
-            <div className="ri-guide" style={{ left: x(current) * 100 + '%' }} />
-            <section className="ri-tip" style={x(current) > 0.5 ? { right: '50%' } : { left: '50%' }}>
-              <b>{stamp(current.at)}</b>
-              {current.events?.join(' · ')}
-              {all.map((k) => (
-                <div key={k}>
-                  <i style={{ background: color(k) }} />
-                  {metrics[k]}
-                  <strong>{value(current, k)}</strong>
-                </div>
-              ))}
-              {!all.includes('cost') && (
-                <div>
-                  预估费用<strong>{value(current, 'cost')}</strong>
-                </div>
-              )}
-              点击筛选明细 · 拖选放大
-            </section>
-          </>
-        )}
-        <div className="ri-ticks">
-          {(span ? [0, 0.5, 1] : [0]).map((t) => (
-            <span key={t}>
-              {stamp(first + Math.round(t * span)).slice(
-                span >= 86400000 ? 5 : 11,
-                span > 86400000 * 30 ? 10 : span < 60000 ? 23 : 16,
-              )}
-            </span>
-          ))}
-        </div>
-      </div>
-    </>
-  );
-}
-
+import { RefreshCw, SlidersHorizontal, ChevronRight, ChevronDown } from 'lucide-react';
+import {
+  units,
+  metrics,
+  views,
+  labels,
+  value,
+  clock,
+  midnight,
+  type Bounds,
+  type Mode,
+  type Metric,
+} from './insight-metrics';
+import { InsightFilters, caption, type Filters } from './InsightFilters';
+import { Plot } from './InsightPlot';
+import { estimatedServerNow, displayTimeZone } from '../lib/display-clock';
+import { hasPermission } from '../lib/permissions';
+import type { MyPermissions } from '../lib/api';
 function Reconciliation({
   wallet,
   report,
   start,
   end,
 }: {
-  wallet: CodexEngineBalance;
+  wallet: Partial<CodexEngineBalance>;
   report: InsightReport;
   start: string;
   end: string;
@@ -331,7 +51,7 @@ function Reconciliation({
     ?.filter((row) => row.date >= start && row.date <= end)
     .sort((a, b) => b.date.localeCompare(a.date));
   if (!days?.length) return <small>所选日期没有上游日账单，未按本地用量推算扣费。</small>;
-  const money = (v?: number) => (v == null ? '—' : v > 0 && v < 1e-6 ? '<0.000001' : String(+v.toFixed(6)));
+  const money = numeric;
   return (
     <div className="ri-scroll">
       <table aria-label="每日对账">
@@ -386,31 +106,326 @@ function useReport(params: URLSearchParams, enabled = true) {
     refetchOnWindowFocus: false,
   });
 }
-export function RequestInsights({
-  initialKey,
-  wallet,
-  onClose,
-}: {
-  initialKey: string;
-  wallet?: CodexEngineBalance;
+type Props = {
+  initialKey?: string;
+  scope?: Scope;
+  agent?: string;
+  account?: string;
+  name?: string;
+  wallet?: Partial<CodexEngineBalance>;
   onClose: () => void;
+};
+const entries = (f: Filters) => Object.entries(f) as [Group, string][];
+const titles = { upstream: '上游请求分析', platform: '全局分析', mine: '我的用量分析', tab: 'agent 用量分析' };
+const heads: Metric[] = ['cost', 'total', 'hit', 'requests', 'p95', 'successRate'];
+function Coverage({ summary: s, report }: { summary: InsightMetrics; report: InsightReport }) {
+  const known = s.requests - s.unknown;
+  const percent = (n: number) => (s.requests ? +((n * 100) / s.requests).toFixed(1) + '%' : '—');
+  return (
+    <details className="ri-coverage">
+      <summary>数据覆盖</summary>
+      <div>
+        {report.timezone} · {units[report.interval]} · 已记录请求 {s.requests.toLocaleString()} · 已计价{' '}
+        {percent(s.priced)} · Token {percent(s.counted)} · 缓存 {percent(s.cached)} · 计时 {percent(s.timed)} · 状态{' '}
+        {percent(known)}。未记录显示 —，比例只按有读数的请求计算，≈ 表示部分计价。金额为预估
+        {s.unit ? '（' + s.unit + '）' : ''}，非实际扣费。
+      </div>
+    </details>
+  );
+}
+function Delta({ current, prior, k }: { current: InsightMetrics; prior: InsightMetrics; k: Metric }) {
+  const a = current[k],
+    b = prior[k];
+  if (
+    a == null ||
+    b == null ||
+    (/cost|million/i.test(k) &&
+      (current.unit !== prior.unit || current.priced !== current.requests || prior.priced !== prior.requests))
+  )
+    return <small>不可比</small>;
+  const rate = k === 'hit' || k.endsWith('Rate');
+  const change = rate ? a - b : b ? ((a - b) * 100) / b : null;
+  return (
+    <small title={'对比期 ' + value(prior, k)}>
+      {change == null
+        ? '原值 ' + value(prior, k)
+        : (change > 0 ? '+' : '') + Number(change.toFixed(2)) + (rate ? ' 个百分点' : '%')}
+    </small>
+  );
+}
+function MetricRow({
+  report,
+  mode,
+  primary,
+  select,
+  prior,
+}: {
+  report: InsightReport;
+  mode: Mode;
+  primary: Metric;
+  select: (k: Metric) => void;
+  prior?: InsightReport;
 }) {
-  const [filters, setFilters] = useState<Partial<Record<Facet | 'key' | 'upstream', string>>>({ key: initialKey });
-  const [period, setPeriod] = useState({ from: '', to: '', rolling: true });
-  const [range, setRange] = useState<Bounds>(() => ({ from: Date.now() - 86400000, until: Date.now() + 1 }));
-  const [zoom, setZoom] = useState<Bounds>(),
+  const columns: Metric[] =
+    mode === '概览' ? heads.filter((k) => report.summary[k] != null) : views[mode].columns.slice(0, 6);
+  return (
+    <div className="ri-kpis">
+      {columns.map((k) => {
+        const content = (
+          <>
+            <span>{metrics[k]}</span>
+            <b>{value(report.summary, k)}</b>
+            {prior && <Delta current={report.summary} prior={prior.summary} k={k} />}
+          </>
+        );
+        return mode === '概览' ? (
+          <button
+            type="button"
+            key={k}
+            aria-pressed={primary === k}
+            onClick={() => select(k)}
+            title={'查看' + metrics[k] + '趋势'}
+          >
+            {content}
+          </button>
+        ) : (
+          <div key={k}>{content}</div>
+        );
+      })}
+    </div>
+  );
+}
+function tokenReading(row: InsightMetrics, k: Metric) {
+  const price =
+    k === 'input'
+      ? row.inputCost == null || row.cacheCost == null
+        ? null
+        : row.inputCost + row.cacheCost
+      : k === 'output'
+        ? row.outputCost
+        : row.cost;
+  return `${value(row, k)} (${numeric(price)})${k === 'input' ? ' | ' + value(row, 'hit') : ''}`;
+}
+function Distribution({
+  report,
+  mode,
+  group,
+  drill,
+  primary,
+}: {
+  report: InsightReport;
+  mode: Mode;
+  group: Group;
+  primary: Metric;
+  drill: (id: string) => void;
+}) {
+  const [sort, order] = useState<{ k: Metric; asc: boolean }>();
+  const columns: Metric[] = views[mode].columns.filter(
+    (k) => report.summary[k] != null && value(report.summary, k) !== '—',
+  );
+  if (!columns.length) columns.push('requests');
+  const k = sort?.k ?? (columns.includes(primary) ? primary : columns[0]);
+  const groups = [...(report.groups ?? [])].sort((a, b) =>
+    a[k] == null ? Number(b[k] != null) : b[k] == null ? -1 : ((a[k] ?? 0) - (b[k] ?? 0)) * (sort?.asc ? 1 : -1),
+  );
+  const max = Math.max(...groups.map((g) => g[k] ?? 0));
+  if (!groups.length) return null;
+  return (
+    <div className="ri-scroll">
+      <table aria-label="用量分布">
+        <thead>
+          <tr>
+            <th>{labels[group]}</th>
+            {columns.map((m) => (
+              <th key={m} aria-sort={k === m ? (sort?.asc ? 'ascending' : 'descending') : undefined}>
+                <button onClick={() => order({ k: m, asc: m === k && !sort?.asc })}>
+                  {mode === 'Token' && m === 'input'
+                    ? '输入 | 缓存率'
+                    : mode === 'Token' && m === 'total'
+                      ? '总量'
+                      : metrics[m]}
+                  {m === k ? (sort?.asc ? ' ↑' : ' ↓') : ''}
+                </button>
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {groups.map((g) => (
+            <tr key={g.id} onClick={g.id ? () => drill(g.id) : undefined} className={g.id ? 'ri-clickable' : ''}>
+              <td>{g.id ? <button title={g.name + ' · ' + g.id}>{g.name} ›</button> : g.name}</td>
+              {columns.map((m) => (
+                <td
+                  key={m}
+                  title={value(g, m)}
+                  style={
+                    m === k && max > 0
+                      ? {
+                          backgroundImage: `linear-gradient(to right, var(--ri-tint) ${(100 * (g[m] ?? 0)) / max}%, transparent 0)`,
+                        }
+                      : undefined
+                  }
+                >
+                  {mode === 'Token' ? tokenReading(g, m) : value(g, m)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {report.moreGroups && <small>只列前 500 组，可进一步筛选。</small>}
+    </div>
+  );
+}
+function RequestRows({
+  table,
+  mode,
+  drill,
+}: {
+  table: InsightReport;
+  mode: Mode;
+  drill: (k: Group, id: string) => void;
+}) {
+  const [expanded, open] = useState('');
+  const columns: Metric[] =
+    mode === '概览'
+      ? ['total', 'hit', 'output', 'cost', 'tools']
+      : mode === '性能'
+        ? ['ttft', 'duration', 'tps']
+        : mode === '可靠性'
+          ? ['retries', 'duration']
+          : mode === '吞吐'
+            ? ['total', 'duration', 'tps']
+            : views[mode].columns;
+  const stamp = clock(table.timezone);
+  return (
+    <div className="ri-scroll">
+      <table aria-label="请求明细">
+        <thead>
+          <tr>
+            <th>时间</th>
+            <th>模型</th>
+            <th>状态</th>
+            {columns.map((k) => (
+              <th key={k}>{metrics[k]}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {table.rows.map((r) => (
+            <Fragment key={r.id}>
+              <tr className="ri-clickable" onClick={() => open(expanded === r.id ? '' : r.id)}>
+                <td>
+                  <button aria-expanded={r.id === expanded} title={stamp(r.at)}>
+                    {expanded === r.id ? '⌄' : '›'} {stamp(r.at).slice(5)}
+                  </button>
+                </td>
+                <td>{r.model ?? '—'}</td>
+                <td>
+                  {r.status === 'unknown' ? '—' : r.status} {r.http}
+                </td>
+                {columns.map((k) => (
+                  <td key={k} title={String(r[k] ?? '—')}>
+                    {value(r, k)}
+                  </td>
+                ))}
+              </tr>
+              {expanded === r.id && (
+                <tr>
+                  <td colSpan={3 + columns.length}>
+                    <div className="ri-line ri-record">
+                      {(['key', ...facets] as const).map((k) => {
+                        const id = r[k];
+                        return id ? (
+                          <button key={k} title={id} onClick={() => drill(k, id)}>
+                            {labels[k]} · {caption(table, k, id)}
+                          </button>
+                        ) : null;
+                      })}
+                    </div>
+                    <div className="ri-line ri-record">
+                      {(
+                        [
+                          'input',
+                          'read',
+                          'fresh',
+                          'write',
+                          'output',
+                          'reasoning',
+                          'tools',
+                          'cost',
+                          'ttft',
+                          'duration',
+                          'tps',
+                        ] as Metric[]
+                      ).map(
+                        (k) =>
+                          r[k] != null && (
+                            <span key={k}>
+                              {metrics[k]} {value(r, k)}
+                            </span>
+                          ),
+                      )}
+                      <small>记录 {r.id}</small>
+                    </div>
+                  </td>
+                </tr>
+              )}
+            </Fragment>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+export function RequestInsights({ scope = 'upstream', agent, account, initialKey, wallet, name, onClose }: Props) {
+  const locked: Filters = agent ? { agent } : account ? { account } : {};
+  const [filters, setFilters] = useState<Filters>(initialKey ? { key: initialKey } : {});
+  const [panel, showPanel] = useState(false),
+    [mode, setMode] = useState<Mode>('概览'),
+    [primary, setPrimary] = useState<Metric>('cost');
+  const [group, setGroup] = useState<Group>(agent ? 'session' : scope === 'mine' ? 'project' : 'model');
+  const [unit, setUnit] = useState<Interval>('auto'),
+    [zoom, setZoom] = useState<Bounds>(),
     [detail, select] = useState<InsightPoint>();
   const [page, paginate] = useState(1),
-    [mode, setMode] = useState('Token'),
-    [unit, setUnit] = useState<Interval>('auto');
-  const params = new URLSearchParams({
-    interval: unit,
-    from: String((zoom ?? range).from),
-    until: String((zoom ?? range).until),
+    [details, expand] = useState(false),
+    [compare, toggle] = useState(false);
+  const [custom, compareRange] = useState<{ from: string; to: string }>();
+  const [now, tick] = useState(() => Math.floor(estimatedServerNow()));
+  const [period, setPeriod] = useState(() => {
+    const today = clock(displayTimeZone)(now).slice(0, 10);
+    return agent || account || scope === 'mine'
+      ? { from: today, to: today, rolling: false }
+      : { from: '', to: '', rolling: true };
   });
-  for (const [k, v] of Object.entries(filters)) if (v) params.set(k, v);
+  const [zone, setZone] = useState<string>(displayTimeZone);
+  const bounds = (from: string, to: string, rolling = false) => ({
+    from: rolling ? now - 86400000 : from ? midnight(from, zone) : 0,
+    until: to ? Math.min(now + 1, midnight(shiftDate(to, 1), zone)) : now + 1,
+  });
+  const range = zoom ?? bounds(period.from, period.to, period.rolling);
+  const params = new URLSearchParams({
+    scope,
+    group,
+    interval: unit,
+    from: String(range.from),
+    until: String(range.until),
+  });
+  for (const [k, v] of entries({ ...filters, ...locked })) if (v) params.set(k, v);
   const main = useReport(params),
     report = main.data;
+  const timezone = report?.timezone ?? zone,
+    stamp = clock(timezone);
+  const prev = custom
+    ? bounds(custom.from, custom.to)
+    : { from: range.from - (range.until - range.from), until: range.from };
+  const priorParams = new URLSearchParams(params);
+  priorParams.set('from', String(prev.from));
+  priorParams.set('until', String(prev.until));
+  priorParams.set('limit', '1');
+  const valid = prev.from >= 0 && prev.from < prev.until;
+  const previous = useReport(priorParams, compare && valid);
   const sub = new URLSearchParams(params);
   sub.set('page', String(page));
   if (detail) {
@@ -418,59 +433,99 @@ export function RequestInsights({
     sub.set('until', String(detail.until));
   }
   const separate = !!detail || page !== 1,
-    selection = useReport(sub, separate);
-  const table = separate ? selection.data : report,
-    timezone = report?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const stamp = clock(timezone);
+    selection = useReport(sub, separate && details);
+  const table = separate ? selection.data : report;
   function reset() {
     paginate(1);
     select(undefined);
   }
-  function filter(k: keyof typeof filters, v: string) {
+  function apply(f: Filters) {
     reset();
-    setFilters({ ...filters, [k]: v, ...(k === 'upstream' ? { key: '' } : {}) });
+    showPanel(false);
+    setFilters(f);
   }
-  function choice(k: keyof typeof filters, label: string, options: string[], names?: Map<string, string>) {
-    return (
-      <select key={k} aria-label={label} value={filters[k] ?? ''} onChange={(e) => filter(k, e.target.value)}>
-        <option value="">全部{label}</option>
-        {[...new Set([...options, filters[k]])].map(
-          (s) =>
-            s && (
-              <option key={s} value={s}>
-                {names?.get(s) ?? s}
-              </option>
-            ),
-        )}
-      </select>
-    );
+  function drill(k: Group, id: string) {
+    if (locked[k]) return;
+    const f = { ...filters };
+    if (k === 'upstream') delete f.key;
+    apply({ ...f, [k]: id });
+    if (group === k) {
+      const next: Group =
+        k === 'project'
+          ? 'agent'
+          : k === 'agent'
+            ? 'session'
+            : k === 'session'
+              ? 'turn'
+              : k === 'upstream'
+                ? 'key'
+                : k === 'model'
+                  ? 'project'
+                  : 'model';
+      setGroup(next);
+    }
   }
-  const names = new Map(report?.keys.map((k) => [k.id, k.name]));
   function dates(from: string, to: string, rolling: boolean) {
-    const now = Date.now();
     reset();
+    setZone(timezone);
+    tick(Math.floor(estimatedServerNow()));
     setZoom(undefined);
     setPeriod({ from, to, rolling });
-    setRange({
-      from: rolling ? now - 86400000 : from ? midnight(from, timezone) : 0,
-      until: to ? Math.min(now + 1, midnight(shiftDate(to, 1), timezone)) : now + 1,
-    });
   }
-  const cols = Array.from(new Set([...charts[mode].flat(), ...compare]));
+  const dims: Group[] = [
+    'model',
+    'project',
+    ...(agent ? [] : ['agent' as const]),
+    'account',
+    'engine',
+    'session',
+    'key',
+    'upstream',
+    'user',
+    'turn',
+    'effort',
+    'status',
+    'context',
+    'cacheState',
+  ];
+  const options = dims.filter(
+    (k) =>
+      k === group ||
+      (!locked[k] && (k === 'key' || k === 'upstream' ? !!report?.keys.length : !!report?.options[k]?.length)),
+  );
+  const active = entries(filters),
+    title = titles[scope],
+    root = agent
+      ? '当前 agent'
+      : account
+        ? (name ?? account)
+        : scope === 'upstream'
+          ? '全部 Key'
+          : scope === 'platform'
+            ? '全部来源'
+            : '本人';
+  const canReconcile =
+    wallet?.dailyUsage?.length &&
+    ((initialKey && filters.key === initialKey && active.length === 1) || (account && !active.length)) &&
+    !zoom;
+  const columns: Metric[] = views[mode].columns;
+  const fallback =
+    report && report.summary[primary] == null ? (report.summary.total != null ? 'total' : 'requests') : primary;
   return (
     <Dialog
       appearance="manager"
       size="report"
-      width={1250}
       maxHeight="92dvh"
+      maxWidth="min(1220px, 96vw)"
       className="ri-dialog"
-      title="上游请求分析"
+      title={title}
+      hideTitle
       onClose={onClose}
       dismissOnTap={false}
-    >
-      <div className="ri-body">
-        <div className="ri-line">
-          时间范围{' '}
+      actions={
+        <div className="ri-toolbar">
+          <b>{title}</b>
+          <span className="ri-fill" />
           <UsageRangePicker {...period} allowRolling rolling24={period.rolling} timezone={timezone} onChange={dates} />
           <select
             aria-label="统计粒度"
@@ -481,30 +536,52 @@ export function RequestInsights({
             }}
           >
             {intervals.map((k) => (
-              <option key={k} value={k}>
-                {units[k]}
+              <option value={k} key={k}>
+                {k === 'auto' && report ? '自动 · ' + units[report.interval] : units[k]}
               </option>
             ))}
           </select>
-          {choice('upstream', '上游', report?.keys.map((k) => k.upstream) ?? [])}
-          {choice(
-            'key',
-            'Key',
-            report?.keys.filter((k) => !filters.upstream || filters.upstream === k.upstream).map((k) => k.id) ?? [],
-            names,
-          )}
-          {facets
-            .filter((k) => report?.options[k]?.length || filters[k])
-            .map((k) => choice(k, labels[k], report?.options[k] ?? []))}
+          <button aria-expanded={panel} disabled={!report} onClick={() => showPanel(!panel)}>
+            <SlidersHorizontal size={14} />
+            筛选{active.length ? ` (${active.length})` : ''}
+          </button>
           <button
+            aria-label="刷新"
+            title="刷新"
+            disabled={main.isFetching}
             onClick={() => {
-              reset();
-              setFilters({ ...filters, key: '', upstream: '' });
+              tick(Math.floor(estimatedServerNow()));
+              if (zoom || (period.to && period.to < stamp(now).slice(0, 10))) void main.refetch();
             }}
           >
-            对比全部 Key
+            <RefreshCw size={14} />
           </button>
-          <button onClick={() => dates(period.from, period.to, period.rolling)}>刷新</button>
+        </div>
+      }
+    >
+      <div className="ri-body">
+        <div className="ri-line ri-path">
+          <button onClick={() => apply({})} title="返回初始统计范围">
+            {root}
+          </button>
+          {active.map(([k, id], i) => (
+            <Fragment key={k}>
+              <ChevronRight aria-hidden size={12} />
+              <button title={id} onClick={() => apply(Object.fromEntries(active.slice(0, i + 1)))}>
+                {labels[k]} · {caption(report, k, id)}
+              </button>
+              <button
+                aria-label={'移除' + labels[k]}
+                onClick={() => {
+                  const next = { ...filters };
+                  delete next[k];
+                  apply(next);
+                }}
+              >
+                ×
+              </button>
+            </Fragment>
+          ))}
           {zoom && (
             <button
               onClick={() => {
@@ -512,41 +589,124 @@ export function RequestInsights({
                 setZoom(undefined);
               }}
             >
-              还原缩放
+              还原缩放 · {stamp(zoom.from).slice(5, 16)} – {stamp(zoom.until - 1).slice(5, 16)}
             </button>
           )}
+          <span className="ri-fill" />
+          <button aria-pressed={compare} onClick={() => toggle(!compare)}>
+            对比上期
+          </button>
+        </div>
+        {panel && report && (
+          <InsightFilters
+            report={report}
+            filters={filters}
+            apply={apply}
+            close={() => showPanel(false)}
+            locked={locked}
+          />
+        )}
+        {compare && (
+          <div className="ri-line">
+            <span>对比期</span>{' '}
+            <UsageRangePicker
+              timezone={timezone}
+              from={custom?.from ?? stamp(prev.from).slice(0, 10)}
+              to={custom?.to ?? stamp(prev.until - 1).slice(0, 10)}
+              onChange={(from, to) => {
+                setZone(timezone);
+                compareRange({ from, to });
+              }}
+            />
+            {custom ? (
+              <button onClick={() => compareRange(undefined)}>恢复等长上期</button>
+            ) : (
+              <small>
+                {valid ? stamp(prev.from).slice(5, 19) + ' – ' + stamp(prev.until - 1).slice(5, 19) : '请选择对比日期'}
+              </small>
+            )}
+            {valid &&
+              (previous.isError
+                ? '对比读取失败'
+                : !previous.data
+                  ? '读取中…'
+                  : previous.data.partial
+                    ? '对比期数据不完整'
+                    : '')}
+          </div>
+        )}
+        <div className="ri-line ri-tabs" role="group" aria-label="分析主题">
+          {(Object.keys(views) as Mode[]).map((k) => (
+            <button key={k} aria-pressed={mode === k} onClick={() => setMode(k)}>
+              {k}
+            </button>
+          ))}
+          <span className="ri-fill" />
+          {report && <Coverage report={report} summary={report.summary} />}
         </div>
         {main.isError ? (
-          <p role="alert">请求分析加载失败，请检查权限或重试。</p>
+          <p role="alert">
+            用量分析加载失败，请检查权限或重试。<button onClick={() => void main.refetch()}>重试</button>
+          </p>
         ) : !report ? (
-          <p role="status">正在读取请求…</p>
+          <p role="status">正在读取用量…</p>
+        ) : !report.summary.requests ? (
+          <p className="ri-empty" role="status">
+            所选范围内没有请求
+          </p>
         ) : (
           <>
-            <div className="ri-line ri-bar">
-              {Object.keys(charts).map((k) => (
-                <button key={k} aria-pressed={mode === k} onClick={() => setMode(k)}>
-                  {k}
-                </button>
-              ))}
-              <span>
-                {units[report.interval]} · {timezone} · 请求 {formatUsageTokens(report.summary.requests)} · Token{' '}
-                {value(report.summary, 'total')} · 预估 {value(report.summary, 'cost')} · 已计价 {report.summary.priced}{' '}
-                · 有计时 {report.summary.timed} · 状态未知 {report.summary.unknown}
-              </span>
-            </div>
-            {(report.partial || report.limited || report.summary.mixed) && (
-              <p role="status">
-                {report.partial && '数据不完整，请缩小范围核对。'}
-                {report.limited && '仅绘制最近 2000 个时间点。'}
-                {report.summary.mixed && '不同币种不合计。'}
-              </p>
+            <MetricRow
+              report={report}
+              mode={mode}
+              primary={fallback}
+              select={setPrimary}
+              prior={compare && valid ? previous.data : undefined}
+            />
+            {(report.truncated ||
+              report.limited ||
+              report.summary.mixed ||
+              report.settled ||
+              report.summary.counted < report.summary.requests) && (
+              <small role="status">
+                {report.truncated && '达到回执读取上限，请缩小时间范围。'}
+                {report.limited && '仅绘制最近 2000 个点。'}
+                {report.summary.mixed && '不同计价单位不合计。'}
+                {report.settled && '含按轮结算，不能拆为单次请求。'}
+                {report.summary.counted < report.summary.requests &&
+                  `${report.summary.requests - report.summary.counted} 次缺少 Token。`}
+              </small>
             )}
+            {mode === '可靠性' && report.summary.unknown > 0 && (
+              <small>
+                状态未知 {report.summary.unknown.toLocaleString()} / {report.summary.requests.toLocaleString()}
+                ，不参与成功率。
+              </small>
+            )}
+            {mode === '性能' && report.summary.timed < report.summary.requests && (
+              <small>
+                有计时 {report.summary.timed.toLocaleString()} / {report.summary.requests.toLocaleString()}
+              </small>
+            )}
+            <Plot
+              key={mode + fallback + params.toString()}
+              report={report}
+              mode={mode}
+              primary={fallback}
+              onSelect={(p) => {
+                paginate(1);
+                select(p);
+                expand(true);
+              }}
+              onZoom={(b) => {
+                reset();
+                setZoom(b);
+              }}
+            />
             {mode === '费用' &&
-            filters.key === initialKey &&
-            wallet?.dailyUsage?.length &&
-            !facets.some((k) => filters[k]) &&
-            !zoom ? (
-              report.interval === 'day' && !period.rolling ? (
+              !!canReconcile &&
+              wallet &&
+              (report.interval === 'day' && !period.rolling ? (
                 <Reconciliation
                   wallet={wallet}
                   report={report}
@@ -554,133 +714,122 @@ export function RequestInsights({
                   end={period.to || stamp(range.until - 1).slice(0, 10)}
                 />
               ) : (
-                <div className="ri-line">
-                  <button
-                    onClick={() => {
-                      setUnit('day');
-                      dates(stamp(range.from).slice(0, 10), stamp(range.until - 1).slice(0, 10), false);
-                    }}
-                  >
-                    按自然日对账
-                  </button>
-                </div>
-              )
-            ) : null}
-            <Plot
+                <button
+                  onClick={() => {
+                    setUnit('day');
+                    dates(stamp(range.from).slice(0, 10), stamp(range.until - 1).slice(0, 10), false);
+                  }}
+                >
+                  按自然日对账
+                </button>
+              ))}
+            <div className="ri-line ri-dim" role="group" aria-label="分组维度">
+              <b>用量分布</b>
+              {options.slice(0, 7).map((k) => (
+                <button key={k} aria-pressed={group === k} onClick={() => setGroup(k)}>
+                  {labels[k]}
+                </button>
+              ))}
+              {options.length > 7 && (
+                <select
+                  aria-label="更多维度"
+                  value={options.slice(7).includes(group) ? group : ''}
+                  onChange={(e) => setGroup(e.target.value as Group)}
+                >
+                  <option disabled value="">
+                    更多
+                  </option>
+                  {options.slice(7).map((k) => (
+                    <option key={k} value={k}>
+                      {labels[k]}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+            <Distribution
+              key={group + mode + fallback}
               report={report}
               mode={mode}
-              onSelect={(p) => {
-                paginate(1);
-                select(p);
-              }}
-              onZoom={(b) => {
-                reset();
-                setZoom(b);
-              }}
+              primary={mode === '概览' ? fallback : columns[0]}
+              group={group}
+              drill={(id) => drill(group, id)}
             />
-            {report.comparison.length > 1 && (
-              <div className="ri-scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>上游 Key</th>
-                      {compare.map((k) => (
-                        <th key={k}>{metrics[k]}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {report.comparison.map((r) => (
-                      <tr key={r.key}>
-                        <td>
-                          <button onClick={() => filter('key', r.key)}>{r.name}</button>
-                        </td>
-                        {compare.map((k) => (
-                          <td key={k}>{value(r, k)}</td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            <div className="ri-line">
-              <b>请求明细</b>
-              {detail && <button onClick={reset}>{stamp(detail.at)} ×</button>}
-              <small>按请求开始时间 · — 未知 · ≈ 部分计价</small>
-            </div>
-            {!table ? (
-              <span role="status">{selection.isError ? '明细加载失败' : '读取中…'}</span>
-            ) : (
-              <div className="ri-scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>时间</th>
-                      <th>Key</th>
-                      <th>模型</th>
-                      <th>状态</th>
-                      {cols.map((k) => (
-                        <th key={k}>{metrics[k]}</th>
-                      ))}
-                      <th>引擎</th>
-                      <th>原生会话</th>
-                      <th>轮次</th>
-                      <th>记录</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {table.rows.map((r) => (
-                      <tr key={r.id}>
-                        <td>{stamp(r.at)}</td>
-                        <td>{names.get(r.key)}</td>
-                        <td>{r.model ?? '—'}</td>
-                        <td>
-                          {r.status} {r.http}
-                        </td>
-                        {cols.map((k) => (
-                          <td key={k} title={String(r[k] ?? '')}>
-                            {value(r, k)}
-                          </td>
-                        ))}
-                        <td>{r.engine}</td>
-                        <td>
-                          {r.session && <button onClick={() => filter('session', r.session!)}>{r.session}</button>}
-                        </td>
-                        <td>{r.turn}</td>
-                        <td>{r.id}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
           </>
         )}
       </div>
-      <div className="ri-line ri-pages">
-        <span>{table?.count ?? '—'} 条</span>
-        <button disabled={!table || table.page <= 1} onClick={() => paginate((table?.page ?? page) - 1)}>
-          上一页
-        </button>
-        {table?.page ?? page}
-        <button disabled={!table || table.page * 30 >= table.count} onClick={() => paginate((table?.page ?? page) + 1)}>
-          下一页
-        </button>
-      </div>
+      {!!report?.summary.requests && (
+        <>
+          <div className="ri-line ri-pages">
+            <button aria-expanded={details} onClick={() => expand(!details)}>
+              {details ? <ChevronDown size={14} /> : <ChevronRight size={14} />}请求明细 · {table?.count ?? '—'}
+            </button>
+            {detail && <button onClick={reset}>{stamp(detail.at).slice(5, 19)} ×</button>}
+            <span className="ri-fill" />
+            {details && (
+              <>
+                <button disabled={!table || table.page <= 1} onClick={() => paginate(page - 1)}>
+                  上一页
+                </button>
+                {table?.page ?? page}
+                <button disabled={!table || table.page * 30 >= table.count} onClick={() => paginate(page + 1)}>
+                  下一页
+                </button>
+              </>
+            )}
+          </div>
+          {details &&
+            (!table ? (
+              <span role="status">{selection.isError ? '明细加载失败' : '读取中…'}</span>
+            ) : (
+              <RequestRows table={table} mode={mode} drill={drill} />
+            ))}
+        </>
+      )}
     </Dialog>
   );
 }
-export function InsightEntry({ id, wallet }: { id: string; wallet?: CodexEngineBalance }) {
-  const [open, setOpen] = useState(false);
+export function AnalysisButton({
+  children = '分析',
+  className = 'ri-entry',
+  label,
+  title,
+  ...props
+}: Omit<Props, 'onClose'> & { children?: ReactNode; className?: string; label?: string; title?: string }) {
+  const [opened, open] = useState(false);
+  const access = useQuery<MyPermissions>({ queryKey: ['rbac-me'], queryFn: skipToken });
   const auth = useQuery<AuthStatus>({ queryKey: ['auth-status'], queryFn: skipToken });
-  if (auth.isError || auth.data?.user?.role !== 'admin') return null;
+  const admin =
+    auth.data?.user?.role === 'admin' && !auth.isError && !access.isError && hasPermission(access.data, 'settings');
+  if ((!props.scope || props.scope === 'platform') && !admin && !props.account) return null;
+  const scope = props.account && !admin ? 'mine' : props.scope;
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)}>
-        分析
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={opened}
+        aria-label={label}
+        title={title}
+        className={className}
+        onClick={(e) => {
+          e.stopPropagation();
+          open(true);
+        }}
+      >
+        {children}
       </button>
-      {open && <RequestInsights wallet={wallet} initialKey={id} onClose={() => setOpen(false)} />}
+      {opened && (
+        <RequestInsights
+          {...props}
+          scope={scope}
+          key={JSON.stringify([props.agent, props.account, auth.data?.user?.id, scope])}
+          onClose={() => open(false)}
+        />
+      )}
     </>
   );
+}
+export function InsightEntry({ id, wallet }: { id: string; wallet?: CodexEngineBalance }) {
+  return <AnalysisButton className="" initialKey={id} wallet={wallet} />;
 }

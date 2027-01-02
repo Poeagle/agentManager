@@ -17,15 +17,15 @@ const metrics:Metric[] = ['amount','quota','tokens'];
 const blank = ():Totals => ({amount:null,quota:null,tokens:null,requests:null});
 const money = new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const compact = new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:2});
-const axis = new Intl.NumberFormat('en-US',{notation:'compact',maximumSignificantDigits:4});
-const quotaPoints = new Intl.NumberFormat('en-US',{maximumFractionDigits:4});
+const axis = new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:2});
+const quotaPoints = new Intl.NumberFormat('en-US',{maximumFractionDigits:2});
 
 function format(key:Metric, value:number|null, _currency?:string) {
  if (value==null) return '—';
  if (key==='amount') {
   return value>0 && value<0.01 ? '<0.01' : money.format(value);
  }
- if (key==='quota') return (value>0 && value<0.0001 ? '<0.0001' : quotaPoints.format(value))+' 点';
+ if (key==='quota') return (value>0 && value<0.01 ? '<0.01' : quotaPoints.format(value))+' 点';
  return compact.format(value);
 }
 

@@ -4,6 +4,7 @@ export type Interval = (typeof intervals)[number];
 export const facets = [
   'model',
   'engine',
+  'account',
   'session',
   'project',
   'agent',
@@ -15,7 +16,12 @@ export const facets = [
   'cacheState',
 ] as const;
 export type Facet = (typeof facets)[number];
+export const scopes = ['upstream', 'platform', 'mine', 'tab'] as const;
+export type Scope = (typeof scopes)[number];
+export type Group = Facet | 'key' | 'upstream';
 export type InsightQuery = Partial<Record<Facet, string>> & {
+  scope: Scope;
+  group?: Group;
   key?: string;
   upstream?: string;
   from: number;
@@ -27,6 +33,10 @@ export type InsightQuery = Partial<Record<Facet, string>> & {
 };
 export interface InsightMetrics {
   requests: number;
+  tools: number | null;
+  unit?: string;
+  cached: number;
+  counted: number;
   total: number | null;
   fresh: number | null;
   input: number | null;
@@ -79,6 +89,11 @@ export interface InsightReport {
   timezone: string;
   interval: Exclude<Interval, 'auto'>;
   summary: InsightMetrics;
+  groups: Array<InsightMetrics & { id: string; name: string }>;
+  names: Partial<Record<Facet, Record<string, string>>>;
+  moreGroups: boolean;
+  truncated: boolean;
+  settled: boolean;
   points: InsightPoint[];
   comparison: Array<InsightMetrics & { key: string; name: string }>;
   keys: Array<{ id: string; name: string; upstream: string }>;

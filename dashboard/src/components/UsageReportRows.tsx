@@ -6,17 +6,16 @@ import {rankingOrder,type RankingDimension,type AccountRankingRow} from '../../.
 import {ChevronRight} from 'lucide-react';
 import {UsageTreeLabel} from './UsageTreeLabel';
 import {Dialog} from './Dialog';
-import {metricColor,tokenMetric} from '../lib/usage-color';
+import {metricColor} from '../lib/usage-color';
 import {TableStateRow,TableDetailRow} from './table/DataTable';
 import {TablePagination,tablePageCount,useTablePagination} from './table/TablePagination';
 import {groupUsage,usageUserTitle,type UsageRow as Row,type Metrics,type UsageGroup} from './codex-usage-groups';
 import type {ProviderPage} from './ProviderDiagnostics';
 import {sortGroups,usageFieldDescriptions} from './use-usage-table';
-import {quotaDollars,usdPerQuotaPoint,formatApiCost,formatUsageTokens,numeric,readAccountPages,readProviderReport,tokenMetrics,treeKeys} from './usage-report-data';
+import {usagePercent,usdPerQuotaPoint,formatApiCost,formatUsageTokens,numeric,readAccountPages,readProviderReport,tokenMetrics,treeKeys} from './usage-report-data';
 
-const quotaFormatter=new Intl.NumberFormat(undefined,{maximumFractionDigits:4});
 const countFormatter=new Intl.NumberFormat();
-const quotaNumber=(n:number|null)=>n===null?'':quotaFormatter.format(n);
+const quotaNumber=(n:number|null)=>n===null?'':numeric(n);
 const partialMoney=(row:Metrics)=>row.estimated_usd==null||row.usd_coverage&&row.usd_coverage.covered<row.usd_coverage.total;
 
 export function ReportDetails({title,children}:{title:string;children:ReactNode}) {
@@ -37,9 +36,9 @@ function UsageCostCell({row}:{row:Metrics}){
  return <td className="ci-usage-cost" data-field-description={usageFieldDescriptions.cost}
   title={row.usd_references?.map(r=>(r.reason==='spark'?'Spark':'缺少模型名')+' 参考 '+r.model+' · '+r.requests+' 笔').join('，')||(partialMoney(row)?'部分请求无法估价，额度按已知金额分摊。括号内为同期每百分点的参考金额。':usageFieldDescriptions.cost)}>
   {(amount!==null||quota!==null)&&<div>
-   <span>{amount===null?'—':<>{metricText(quotaDollars(amount,formatApiCost(amount)),metricColor('amount',amount))}{row.usd_references?.length?' 估':''}{partialMoney(row)&&' *'}</>}</span>
+   <span>{amount===null?'—':<>{metricText(formatApiCost(amount),metricColor('amount',amount))}{row.usd_references?.length?' 估':''}{partialMoney(row)&&' *'}</>}</span>
    <span> | </span><span>{metricText(quota===null?'—':quotaNumber(quota), metricColor('quota',quota))}</span>
-   <span className="ci-point-price"> ({metricText(ratio!==null&&Number.isFinite(ratio)?quotaDollars(ratio,numeric(ratio)):'—', metricColor('amount',ratio))})</span>
+   {ratio!=null&&<span className="ci-point-price"> ({metricText(ratio!==null&&Number.isFinite(ratio)?numeric(ratio):'—', metricColor('amount',ratio))})</span>}
   </div>}
  </td>;
 }
@@ -56,20 +55,18 @@ function MetricCells({node,fields,amountTotal,apiMode,currency}:GroupProps){
   const description=usageFieldDescriptions[key];
   if (key==='cwd') return <td key={key} data-field-description={description} className="ci-directory-cell"
    title={node.kind==='project'||node.kind==='agent'?node.detail:undefined}>{node.kind==='project'||node.kind==='agent'?node.detail||'':null}</td>;
-  if (key==='hit') return <td key={key} data-field-description={description}>
-   {metricText(hit===null?null:hit.toFixed(1)+'%', metricColor('cacheRate',hit))}
-  </td>;
   if (key==='cost') return <UsageCostCell key={key} row={row}/>;
-  if (key==='share') return <td key={key} data-field-description={description}>
+  if (key==='share') return <td key={key} className="ci-usage-share" data-field-description={description}>
    {share!==null&&<div className="ci-spend-share" data-full={share===100}>
     <span aria-hidden="true"><i style={{width:share+'%'}}/></span>
-    <div>{metricText(share.toFixed(1), metricColor('quota',share))}%</div>
+    <div>{metricText(usagePercent(share,1), metricColor('quota',share))}</div>
    </div>}
   </td>;
-  const {count,cost,amount:price}=metrics.find(metric=>metric.key===key)!;
-  return <td key={key} data-field-description={description} className={key==='total'?'ci-total':undefined}
+  const {count,cost}=metrics.find(metric=>metric.key===key)!;
+  return <td key={key} data-field-description={description} className={`ci-token ci-usage-${key}`}
    title={count==null?undefined:`${countFormatter.format(count)} Token`}>
-   {metricText(count==null?'':formatUsageTokens(count), metricColor(tokenMetric(key),count))}<span className="ci-token-cost" title={costTitle}> ({metricText(cost, metricColor('amount',price))})</span>
+   {formatUsageTokens(count)}<span className="ci-token-cost" title={costTitle}> ({cost})</span>
+   {key==='input'&&<span className="ci-rate"> | <span>{metricText(usagePercent(hit,1),metricColor('cacheRate',hit))}</span></span>}
   </td>;
  });
 }

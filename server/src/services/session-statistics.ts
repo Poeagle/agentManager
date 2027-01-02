@@ -932,7 +932,7 @@ export function readTabUsageIntervals(context: AgentContext, {source,parent,befo
 }
 
 // Decoding a file requires a codec; reading already recorded requests does not.
-function reportSource(context: AgentContext) {
+export function reportSource(context: AgentContext):{db:Database.Database;key:string;owner:string|null}|null {
   if (!context.nativeId) return null;
   const agent = agentForSession(context.session).descriptor.id;
   const key = factId(agent, context.session.agent_environment_id || 'native', context.nativeId);

@@ -239,6 +239,10 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   await usage.click();
   const dialog = page.getByRole('dialog', { name: 'Usage' });
   await expect(dialog.getByRole('tab',{name:'内部转发'})).toHaveCount(1);
+  await dialog.getByRole('button',{name:'全局分析',exact:true}).click();
+  const globalAnalysis=page.getByRole('dialog',{name:'全局分析',exact:true});
+  await expect(globalAnalysis.getByRole('button',{name:'概览',exact:true})).toBeVisible();
+  await globalAnalysis.getByRole('button',{name:'关闭全局分析'}).click();
   await expect(dialog.getByRole('tab')).toHaveCount(names.length + 2);
   expect(listRequests).toBe(1);
   await expect(dialog.getByRole('tab', {name: names[0] + ' (63.17)', exact: true})).toBeVisible();
@@ -292,7 +296,7 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   const details = page.getByRole('dialog',{name:'ds 上游用量'});
   const upstreamUsage = details.getByRole('region',{name:'ds 上游用量',exact:true});
   await expect(upstreamUsage).toContainText('0.04×');
-  await expect(upstreamUsage.getByText(/括号内为预估/)).toBeVisible();
+  await expect(upstreamUsage.locator('[title^="预估分项费用"]').first()).toBeVisible();
   await expect(details.getByRole('tab',{name:'概览'})).toBeFocused();
   await details.screenshot({path:testInfo.outputPath('wallet-summary.png')});
   await page.keyboard.press('ArrowRight');
@@ -338,7 +342,7 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   await expect(dialog.getByRole('button',{name:'展开 demo'})).toBeVisible();
   await single.click();
   const singleDetails = page.getByRole('dialog',{name:names[3]+' 上游用量'});
-  await expect(singleDetails).toContainText('$24.68');
+  await expect(singleDetails).toContainText('24.68');
   await singleDetails.screenshot({path:testInfo.outputPath('wallet-solo-summary.png')});
   await singleDetails.getByRole('tab',{name:'模型用量'}).click();
   await expect(singleDetails.getByText('demo-e')).toBeInViewport({ratio:1});

@@ -27,7 +27,7 @@ const listUsage:ListUsageCache=new Map();
 const reportsByQuery=new Map<string,{revision:string;data:ReturnType<typeof readTabUsageReport>}>();
 let priceVersion:string|undefined;
 const read=db.transaction(({id,query}:UsageRequest):UsageReply=>{
-  if(query.kind==='insights')return {id,result:{kind:'insights',data:readInsights(query.params)}};
+  if(query.kind==='insights')return {id,result:{kind:'insights',data:readInsights(query.params,{viewer:query.viewer,context:query.tab&&agentContext(query.tab)})}};
   if(query.kind==='report'){
     const context=agentContext(query.tab);
     const revision=query.params.view==='interval'?null:tabReportRevision(context);

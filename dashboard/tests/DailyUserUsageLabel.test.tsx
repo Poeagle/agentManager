@@ -207,10 +207,10 @@ it('opens my projects from the same snapshot and ranks them by unrounded daily c
    expect(within(dialog).getByRole('row',{name:/文档/})).not.toHaveTextContent('0.00%');
    await user.click(within(dev).getByRole('button',{name:'展开 开发'}));
    const detail=within(dialog).getByRole('group',{name:'开发用量明细'});
-   expect(detail).toHaveTextContent('未缓存输入2K (0.40)');
-   expect(detail).toHaveTextContent('缓存输入18K (0.20)');
+   expect(detail).toHaveTextContent('输入20K (0.60)');
+   expect(detail).not.toHaveTextContent('缓存输入');
    expect(detail).toHaveTextContent('输出4K (1.40)');
-   expect(detail).toHaveTextContent('推理500');
+   expect(detail).not.toHaveTextContent('推理');
    expect(detail).toHaveTextContent('工具调用14');
    await user.click(within(dev).getByRole('button',{name:'收起 开发'}));
    expect(detail).not.toBeInTheDocument();

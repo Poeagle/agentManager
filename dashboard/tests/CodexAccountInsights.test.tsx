@@ -2,7 +2,7 @@ import {reading} from './metric-reading';
 import {render,screen,fireEvent,within} from '@testing-library/react';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {afterEach,it,expect,vi} from 'vitest';
-import {readAccountPages} from '../src/components/usage-report-data';
+import {usagePercent,readAccountPages} from '../src/components/usage-report-data';
 import {useProviderUsage,type Usage,type UsageResponse} from '../src/components/ProviderUsageReport';
 import type {AccountStatus} from '../src/components/codex-account-status';
 import {CodexAccountInsights} from '../src/components/CodexAccountInsights';
@@ -149,8 +149,8 @@ it.each([{mode:'account',unit:'USD'},{mode:'api',unit:'CNY'}])('shows itemized $
  fireEvent.click(screen.getByRole('button',{name:'展开本页'}));
  for(const label of ['2026-11-22','/itemized']){
   const row=screen.getByText(label,{exact:true}).closest('tr')!;
-  const amounts=mode==='api'?['0.01','<0.01','0.01','<0.01','0.02','0.03']:['0.01','<0.01','0.01','<0.01','0.02','0.03'];
-  expect(within(row).getAllByTitle(`预估耗费 (${unit})`).map(element=>element.textContent?.trim())).toEqual(amounts.map(amount=>`(${amount})`));
+  const amounts=['0.01','0.02','0.03'];
+ expect(within(row).getAllByTitle(`预估耗费 (${unit})`).map(element=>element.textContent?.trim())).toEqual(amounts.map(amount=>`(${amount})`));
   expect(row.textContent).not.toMatch(/[$¥]|Credits|积分/);
  }
 });
@@ -160,12 +160,12 @@ it('renders long token counts compactly while retaining exact counts in titles',
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="compact" name="Compact"/></QueryClientProvider>);
  const row=(await screen.findByText('/compact')).closest('tr')!;
  expect(row).toHaveTextContent('423.2M');
- expect(row).toHaveTextContent('397.67M');
+ expect(row).not.toHaveTextContent('397.67M');
  expect(within(row).getByTitle('423,195,205 Token')).toBeVisible();
  const summary=screen.getByRole('group',{name:'Token 用量'});
  expect(within(summary).getByText(reading('424.22M'))).toHaveAttribute('title', expect.stringContaining('总量'));
  expect(within(summary).getByText(reading('423.20M'))).toHaveAttribute('title', expect.stringContaining('输入'));
- expect(within(summary).getByText(reading('340.92K'))).toHaveAttribute('title', expect.stringContaining('推理'));
+ expect(within(summary).getByText(reading('1.03M'))).toHaveAttribute('title', expect.stringContaining('输出'));
  expect(within(summary).getByText('总量')).not.toHaveClass('sr-only');
 });
 it('loads and groups precise UTC hourly records without changing daily statistics',async()=>{
@@ -201,7 +201,7 @@ it('orders dollar estimates before spend share and uses amounts rather than Toke
  mockReport({usage:{initialized:true,partial:false,timezone:'UTC',rows:[item('/Alpha','cheap',900,1),item('/Beta','expensive',100,9),item('/Zero','free',0,0)]}});
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><div className="manager-ui"><CodexAccountInsights id="credit-share" name="Credits"/></div></QueryClientProvider>);
  await screen.findByText('/Alpha');const headers=screen.getAllByRole('columnheader').map(h=>h.textContent);expect(headers.slice(-2)).toEqual(['预估金额 | 额度','占比']);for(const header of screen.getAllByRole('columnheader'))expect(header).toHaveAttribute('title',expect.any(String));expect(screen.getByRole('columnheader',{name:'预估金额 | 额度'})).toHaveAttribute('title',expect.stringContaining('百分点'));const inputCell=within(screen.getByText('/Alpha').closest('tr')!).getAllByRole('cell')[2];fireEvent.mouseOver(inputCell);expect(inputCell).toHaveAttribute('title',expect.stringContaining('输入 Token'));
- expect(within(screen.getByText('/Alpha').closest('tr')!).getAllByRole('cell')[9]).toHaveTextContent('1.00 | 0.25 (4)');expect(screen.getByText('/Alpha').closest('tr')!.lastElementChild).toHaveTextContent('10.0%');expect(screen.getByText('/Beta').closest('tr')!.lastElementChild).toHaveTextContent('90.0%');expect(screen.getByText('/Zero').closest('tr')!.lastElementChild).toHaveTextContent('0.0%');
+ expect(within(screen.getByText('/Alpha').closest('tr')!).getAllByRole('cell')[5]).toHaveTextContent('1.00 | 0.25 (4)');expect(screen.getByText('/Alpha').closest('tr')!.lastElementChild).toHaveTextContent('10.0%');expect(screen.getByText('/Beta').closest('tr')!.lastElementChild).toHaveTextContent('90.0%');expect(screen.getByText('/Zero').closest('tr')!.lastElementChild).toHaveTextContent('0.0%');
  expect(screen.queryByRole('option',{name:'模型'})).toBeNull();
  expect(screen.queryByText('cheap')).toBeNull();
  fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'Zero'}});expect((await screen.findByText('/Zero')).closest('tr')!.lastElementChild).toHaveTextContent('0.0%');
@@ -252,20 +252,20 @@ it('filters leaves before grouping and sorts parents and children numerically',a
  await screen.findByText('/work/dolphindb_manager');expect(screen.getByText((_,element)=>element?.classList.contains('ci-token-summary')===true)).toBeVisible();expect(screen.getByLabelText('缓存率 0.00%')).toBeVisible();fireEvent.click(screen.getByRole('button',{name:'筛选工作目录'}));const filter=screen.getByRole('dialog',{name:'工作目录筛选'});fireEvent.change(within(filter).getByLabelText('工作目录关键词'),{target:{value:'dolphindb_manager'}});fireEvent.click(within(filter).getByRole('button',{name:'筛选'}));
  expect(screen.queryByText('/work/other')).not.toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:'总量排序'}));fireEvent.click(screen.getByRole('button',{name:'总量排序'}));expect(screen.getByRole('columnheader',{name:'总量'})).toHaveAttribute('aria-sort','descending');
  expect(screen.queryByText('large')).toBeNull();
- fireEvent.click(screen.getByRole('button',{name:'筛选总量'}));const numbers=screen.getByRole('dialog',{name:'总量筛选'});fireEvent.change(within(numbers).getByLabelText('总量最小值'),{target:{value:'10'}});fireEvent.click(within(numbers).getByRole('button',{name:'筛选'}));expect(screen.queryByText('small')).not.toBeInTheDocument();expect(within((await screen.findByText('/work/dolphindb_manager')).closest('tr')!).getAllByRole('cell')[10]).toHaveTextContent('83.5%');
+ fireEvent.click(screen.getByRole('button',{name:'筛选总量'}));const numbers=screen.getByRole('dialog',{name:'总量筛选'});fireEvent.change(within(numbers).getByLabelText('总量最小值'),{target:{value:'10'}});fireEvent.click(within(numbers).getByRole('button',{name:'筛选'}));expect(screen.queryByText('small')).not.toBeInTheDocument();expect(within((await screen.findByText('/work/dolphindb_manager')).closest('tr')!).getAllByRole('cell')[6]).toHaveTextContent('83.5%');
  fireEvent.click(screen.getByRole('button',{name:'清除全部'}));expect(screen.getByText('/work/other')).toBeVisible();expect(screen.getByRole('columnheader',{name:'总量'})).toHaveAttribute('aria-sort','none');
 });
 it('leaves missing usage cells blank while retaining an actual zero',async()=>{
  const tokens={input_tokens:10,cached_input_tokens:null,output_tokens:0,total_tokens:10};
  mockReport({usage:{initialized:true,partial:false,timezone:'UTC',rows:[{date:'2026-01-01',cwd:'/blank',tokens,models:[{model:'model',tokens,estimated_credits:null,actual_quota:0}]}]}});
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="blank" name="Blank"/></QueryClientProvider>);
- const row=(await screen.findByText('/blank')).closest('tr')!,cells=within(row).getAllByRole('cell');expect(cells[3]).toHaveTextContent("(—)");expect(cells[4]).toHaveTextContent("(—)");expect(cells[5]).toBeEmptyDOMElement();expect(cells[9]).toHaveTextContent('— | 0 (—)');expect(cells[10]).toBeEmptyDOMElement();expect(cells).toHaveLength(11);
+ const row=(await screen.findByText('/blank')).closest('tr')!,cells=within(row).getAllByRole('cell');expect(cells[3]).toHaveTextContent("(—)");expect(cells[4]).toHaveTextContent("(—)");expect(cells[2]).toHaveTextContent("(—)");expect(cells[5]).toHaveTextContent('— | 0');expect(cells[6]).toBeEmptyDOMElement();expect(cells).toHaveLength(7);
 });
 it('omits account quota and estimated allocation columns for API engines',async()=>{
  const tokens={input_tokens:10,cached_input_tokens:0,output_tokens:0,total_tokens:10};
  mockReport({usage:{initialized:true,partial:false,timezone:'UTC',rows:[{date:'2026-01-01',cwd:'/api',tokens,models:[{model:'api-model',tokens}]}]}});
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="api" name="API" groupId="group" apiOverview={estimate=><span>{estimate}</span>}/></QueryClientProvider>);
- const row=(await screen.findByText('/api')).closest('tr')!;expect(within(row).getAllByRole('cell')).toHaveLength(9);expect(within(row).getAllByTitle('预估耗费未知：缺少可核验费率或必需 Token 数据')).toHaveLength(6);expect(row.lastElementChild).toHaveTextContent('10 (—)');expect(screen.queryByRole('columnheader',{name:'预估 Token 费用'})).toBeNull();expect(screen.getByRole('table',{name:'用量统计'})).not.toHaveAttribute('style');for(const label of ['耗用积分 | 额度','耗用额度','预估积分','占比'])expect(screen.queryByRole('columnheader',{name:label})).toBeNull();
+ const row=(await screen.findByText('/api')).closest('tr')!;expect(within(row).getAllByRole('cell')).toHaveLength(5);expect(within(row).getAllByTitle('预估耗费未知：缺少可核验费率或必需 Token 数据')).toHaveLength(3);expect(row.lastElementChild).toHaveTextContent('10 (—)');expect(screen.queryByRole('columnheader',{name:'预估 Token 费用'})).toBeNull();expect(screen.getByRole('table',{name:'用量统计'})).not.toHaveAttribute('style');for(const label of ['耗用积分 | 额度','耗用额度','预估积分','占比'])expect(screen.queryByRole('columnheader',{name:label})).toBeNull();
 });
 it('shows a provider-multiplied API estimate instead of an unknown marker',async()=>{
  const tokens={input_tokens:1000000,cached_input_tokens:500000,output_tokens:100000,total_tokens:1100000};
@@ -273,7 +273,7 @@ it('shows a provider-multiplied API estimate instead of an unknown marker',async
  mockReport({usage:{initialized:true,partial:false,timezone:'Asia/Shanghai',api_pricing:{currency:'CNY',today:{...api_cost,date:'2026-11-23',partial:false}},rows:[{date:'2026-11-23',cwd:'/api-multiplier',tokens,api_cost,models:[{model:'deepseek-v4.1-flash',tokens,api_cost}]}]}});
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="api-multiplier" name="API" groupId="group" apiOverview={estimate=><span>{estimate}</span>}/></QueryClientProvider>);
  const row=(await screen.findByText('/api-multiplier')).closest('tr')!;
- expect(within(row).getAllByTitle('预估耗费 (CNY)').map(element=>element.textContent?.trim())).toEqual(['(0.26)','(<0.01)','(0.25)','(0.00)','(0.20)','(0.46)']);
+ expect(within(row).getAllByTitle('预估耗费 (CNY)').map(element=>element.textContent?.trim())).toEqual(['(0.26)','(0.20)','(0.46)']);
  expect(within(row).queryAllByTitle('预估耗费未知：缺少可核验费率或必需 Token 数据')).toHaveLength(0);
 });
 it('hides the historical reconciliation warning while keeping data available',async()=>{
@@ -287,9 +287,9 @@ it('recomputes quota by the chosen period and does not redistribute after projec
  const rows=[item('2026-11-09','/A',90),item('2026-11-09','/B',10),item('2026-11-10','/A',10),item('2026-11-10','/B',90)];
  mockReport({usage:{initialized:true,partial:false,timezone:'UTC',quota_hours:[{hour:'2026-11-09T01:00:00+00:00',quota:1},{hour:'2026-11-10T01:00:00+00:00',quota:3}],rows}});
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="period" name="Period"/></QueryClientProvider>);
- await screen.findByText('/A');let project=screen.getByText('/A').closest('tr')!;expect(within(project).getAllByRole('cell')[9]).toHaveTextContent(/\| 0\.3 \(/);
- fireEvent.change(screen.getByRole('combobox',{name:'统计维度'}),{target:{value:'week'}});project=(await screen.findByText('/A')).closest('tr')!;expect(within(project).getAllByRole('cell')[9]).toHaveTextContent(/\| 2 \(/);
- fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'A'}});project=screen.getByText('/A').closest('tr')!;expect(within(project).getAllByRole('cell')[9]).toHaveTextContent(/\| 2 \(/);expect(within(project).getAllByRole('cell')[10]).toHaveTextContent('50.0%');
+ await screen.findByText('/A');let project=screen.getByText('/A').closest('tr')!;expect(within(project).getAllByRole('cell')[5]).toHaveTextContent(/\| 0\.3 \(/);
+ fireEvent.change(screen.getByRole('combobox',{name:'统计维度'}),{target:{value:'week'}});project=(await screen.findByText('/A')).closest('tr')!;expect(within(project).getAllByRole('cell')[5]).toHaveTextContent(/\| 2 \(/);
+ fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'A'}});project=screen.getByText('/A').closest('tr')!;expect(within(project).getAllByRole('cell')[5]).toHaveTextContent(/\| 2 \(/);expect(within(project).getAllByRole('cell')[6]).toHaveTextContent('50.0%');
 });
 
 it('omits the partial historical rule-refresh banner requested by the user',async()=>{
@@ -319,15 +319,15 @@ it.each(['csv','database'] as const)('hides %s storage paths even when expanding
 });
 
 it.each([
- [0.01993981,4,'0.02 | 4 (0.00498)'],[0.0000194,1,'0.0000194 | 1 (0.0000194)'],
- [1000,20,'1,000.00 | 20 (50)'],[0,20,'0.00 | 20 (0)'],[1000,0,'1,000.00 | 0 (—)'],[0,0,'0.00 | 0 (—)'],
- [null,20,'— | 20 (—)'],[1000,null,'1,000.00 | — (—)'],[null,null,''],[1,.0001,'1.00 | 0.0001 (10,000)'],
+ [0.01993981,4,'0.02 | 4 (<0.01)'],[0.0000194,1,'<0.01 | 1 (<0.01)'],
+ [1000,20,'1,000.00 | 20 (50)'],[0,20,'0.00 | 20 (0)'],[1000,0,'1,000.00 | 0'],[0,0,'0.00 | 0'],
+ [null,20,'— | 20'],[1000,null,'1,000.00 | —'],[null,null,''],[1,.0001,'1.00 | <0.01 (10,000)'],
 ] as const)('combines dollar estimate %s and quota %s without fabricating a ratio',async(amount,quota,expected)=>{
  const metrics={tokens:{input_tokens:10,output_tokens:0,total_tokens:10},estimated_usd:amount,actual_quota:quota};
  mockReport({usage:{initialized:true,partial:false,timezone:'UTC',rows:[{date:'2026-11-16',cwd:'/ratio',...metrics,models:[{model:'model',...metrics}]}]}});
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="ratio" name="Ratio"/></QueryClientProvider>);
  const row=(await screen.findByText('/ratio')).closest('tr')!;
- expect(within(row).getAllByRole('cell')).toHaveLength(11);expect(within(row).getAllByRole('cell')[9].textContent).toBe(expected);
+ expect(within(row).getAllByRole('cell')).toHaveLength(7);expect(within(row).getAllByRole('cell')[5].textContent).toBe(expected);
  expect(screen.queryByRole('columnheader',{name:'耗用额度'})).toBeNull();expect(screen.queryByRole('columnheader',{name:'预估积分'})).toBeNull();
 });
 it('partitions quota by displayed dollars and shows one common price per point despite rounding',async()=>{
@@ -343,16 +343,16 @@ it('partitions quota by displayed dollars and shows one common price per point d
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="allocation" name="Allocation"/></QueryClientProvider>);
  await screen.findByText('/allocation');
  expect(screen.queryByText('first')).toBeNull();
- const amount=(label:string)=>within(screen.getByText(label,{exact:true}).closest('tr')!).getAllByRole('cell')[9].textContent;
- expect(amount('/allocation')).toBe('3.00 | 0.0004 (7,500)');
- expect(amount('2026-11-16')).toBe('3.00 | 0.0004 (7,500)');
+ const amount=(label:string)=>within(screen.getByText(label,{exact:true}).closest('tr')!).getAllByRole('cell')[5].textContent;
+ expect(amount('/allocation')).toBe('3.00 | <0.01 (7,500)');
+ expect(amount('2026-11-16')).toBe('3.00 | <0.01 (7,500)');
 });
 it('computes the ratio from aggregate amounts and preserves partial pricing coverage',async()=>{
  const metric=(model:string,quota:number,covered:number)=>({model,tokens:{input_tokens:10,output_tokens:0,total_tokens:10},estimated_usd:1000,actual_quota:quota,usd_coverage:{covered,total:2}});
  mockReport({usage:{initialized:true,partial:true,timezone:'UTC',rows:[{date:'2026-11-16',cwd:'/aggregate',tokens:{},models:[metric('partial',20,1),metric('complete',10,2)]}]}});
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="aggregate" name="Aggregate"/></QueryClientProvider>);
  const row=(await screen.findByText('/aggregate')).closest('tr')!;
- expect(within(row).getAllByRole('cell')[9].textContent).toBe('2,000.00 * | 30 (66.67)');
+ expect(within(row).getAllByRole('cell')[5].textContent).toBe('2,000.00 * | 30 (66.67)');
  expect(screen.queryByText('partial')).toBeNull();
 });
 it('sorts and filters the combined column by numeric amount and preserves the share denominator',async()=>{
@@ -364,7 +364,7 @@ it('sorts and filters the combined column by numeric amount and preserves the sh
  fireEvent.click(screen.getByRole('button',{name:'筛选预估金额 | 额度'}));
  const filter=screen.getByRole('dialog',{name:'预估金额 | 额度筛选'});fireEvent.change(within(filter).getByLabelText('预估金额 | 额度最小值'),{target:{value:'11'}});fireEvent.click(within(filter).getByRole('button',{name:'筛选'}));
  expect(screen.queryByText('/amount-2')).toBeNull();expect(screen.queryByText('/amount-10')).toBeNull();
- const row=(await screen.findByText('/amount-20')).closest('tr')!;expect(within(row).getAllByRole('cell')[9].textContent).toBe('20.00 | 1 (20)');expect(row.lastElementChild).toHaveTextContent('62.5%');
+ const row=(await screen.findByText('/amount-20')).closest('tr')!;expect(within(row).getAllByRole('cell')[5].textContent).toBe('20.00 | 1 (20)');expect(row.lastElementChild).toHaveTextContent('62.5%');
 });
 
 it('keeps the existing usage report readable during an accepted rebuild', async () => {
@@ -656,7 +656,7 @@ it('restarts a changed report once and joins only pages of the new version',asyn
 });
 
 it.each([
- {partial:true,basis:undefined,share:undefined,expected:'10.00 | — (—)'},
+ {partial:true,basis:undefined,share:undefined,expected:'10.00 | —'},
  {partial:true,basis:'interval',share:2,expected:'10.00 | 2 (5)'},
  {partial:false,basis:undefined,share:undefined,expected:'10.00 | 8 (1.25)'},
 ])('handles partial=$partial basis=$basis without reallocating missing projects',async({partial,basis,share,expected})=>{
@@ -665,7 +665,7 @@ it.each([
  mockReport({usage:{initialized:true,partial,quota_basis:basis,timezone:'UTC',quota_hours:[{hour:date+'T09:00:00Z',quota:8}],rows:[row]}},status(0,0,1900000000));
  render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="partial-share" name="Fixture"/></QueryClientProvider>);
  const project=(await screen.findByText('/visible')).closest('tr')!;
- expect(within(project).getAllByRole('cell')[9].textContent).toBe(expected);
+ expect(within(project).getAllByRole('cell')[5].textContent).toBe(expected);
 });
 
 it('keeps a later page partial',async()=>{
@@ -914,4 +914,23 @@ it('reads known detail pages with bounded concurrency and preserves row order',a
  expect(usage.rows.map(row=>row.date)).toEqual(Array.from({length:601},(_,i)=>String(i)));
  expect(peak).toBeGreaterThan(1);
  expect(peak).toBeLessThanOrEqual(4);
+});
+it('shows exactly three token columns including the input price and weighted cache hit; details never add reasoning twice',async()=>{
+ const tokens={input_tokens:1000,cached_input_tokens:750,reasoning_output_tokens:20,output_tokens:50,total_tokens:1050};
+ const row={tokens,estimated_usd:1.5,usd_breakdown:{input:0.5,cache:0.2,output:0.8,reasoning:0.25}};
+ mockReport({usage:{initialized:true,partial:false,timezone:'UTC',rows:[{date:'2026-11-22',cwd:'/compact-three',...row,models:[{model:'model',...row}]}]}});
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="three" name="Three"/></QueryClientProvider>);
+ const tr=within((await screen.findByText('/compact-three')).closest('tr')!);
+ const cells=tr.getAllByRole('cell');
+ expect(cells).toHaveLength(7);
+ expect(cells[2]).toHaveTextContent(/1K \(0.70\)\s*\|\s*75.0%/);
+ expect(cells[3]).toHaveTextContent('50 (0.80)');
+ expect(cells[4]).toHaveTextContent('1.05K (1.50)');
+ expect(tr.queryByRole('button',{name:/输入明细/})).toBeNull();
+ expect(screen.queryByRole('columnheader',{name:/推理|非缓存输入|缓存输入/})).toBeNull();
+});
+
+it('keeps missing, zero and nonzero sub-cent percentages distinct in the compact table',()=>{
+ expect([undefined,0,.0001,.0099,.01,.046,75].map(value=>usagePercent(value,1)))
+  .toEqual(['—','0.0%','<0.01%','<0.01%','0.01%','0.05%','75.0%']);
 });

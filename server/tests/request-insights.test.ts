@@ -66,3 +66,15 @@ it('bounds queries and rejects undeclared dimensions', () => {
   ])
     expect(parseInsights(p)).toBeNull();
 });
+
+it('compares whole groups before pagination and reports per-metric gaps, not an invented failure',()=>{
+ const a={...row(1000,20),model:'fast',tools:2},b={...row(1500,60),model:'slow',tools:3};
+ delete a.timing;
+ const params=parseInsights({group:'model',limit:1,from:1000,until:61000});
+ expect(params).toBeTruthy();
+ const result=summarizeInsights(params!,[],[a,b]);
+ expect(result.rows).toHaveLength(1);
+ expect(result.summary).toMatchObject({tools:5,timed:1,unknown:1});
+ expect(result.groups).toEqual(expect.arrayContaining([expect.objectContaining({id:'fast',successRate:null,tools:2}),expect.objectContaining({id:'slow',successRate:100})]));
+ expect(parseInsights({group:'constructor'})).toBeNull();
+});

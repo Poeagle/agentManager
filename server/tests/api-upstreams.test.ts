@@ -1174,3 +1174,15 @@ it('reads a real Key via admin insights, filters by native session and denies or
   expect(result.json()).toMatchObject({count:1,summary:{requests:1,total:14,p95:25},rows:[{engine:'pi',session:'n'}]});
   expect(result.body).not.toMatch(/fixture-visible-only-on-write|\/private/);
 });
+it('limits personal insights to the authenticated actor without returning the administrator inventory',async()=>{
+ (await import('../src/services/agents/codex/subscription-usage.js')).initSubscriptionUsage(getDb());
+ const {recordApiReceipt}=await import('../src/services/agents/gateway-receipts.js');
+ for(const actor of [user,admin])recordApiReceipt('provider:fixture',Date.now(),'/private',actor,actor===user?'mine':'hidden',{total_tokens:1},actor);
+ const get=(q:string)=>app.inject({url:'/api/agent-management/upstreams/insights?'+q,headers:{cookie:'agentmanager_session='+createSession(user)}});
+ const result=await get('scope=mine&group=model');
+ expect(result.statusCode,result.body).toBe(200);
+ expect(result.json()).toMatchObject({summary:{requests:1},options:{model:['mine']},keys:[]});
+ expect(result.body).not.toMatch(/hidden|private|fixture/);
+ for(const q of ['scope=platform','scope=mine&user='+admin,'scope=mine&key=fixture'])expect((await get(q)).statusCode).toBe(403);
+ expect((await get('scope=tab&agent=other')).statusCode).toBe(404);
+});

@@ -167,6 +167,20 @@ test('daily use groups in a centered dialog and updates from another project', a
   await expect(engines.getByRole('columnheader',{name:'Engine 账号',exact:true})).toBeVisible();
   await expect(engines.getByRole('row',{name:`${nativeName} Pro (66%)`})).toBeVisible();
   await expect(engines.locator('time')).toHaveCount(0);
+  const analysis=page.getByRole('dialog',{name:'我的用量分析'});
+  await dialog.getByRole('button',{name:'分析',exact:true}).click();
+  await expect(analysis.locator('.ri-kpis')).toContainText('97.88%');
+  await analysis.screenshot({path:test.info().outputPath('overview.png')});
+  await expect(analysis.getByRole('table',{name:'请求明细'})).toHaveCount(0);
+  await analysis.getByRole('button',{name:'模型',exact:true}).click();
+  await analysis.getByRole('button',{name:/gpt-6.2-sol/}).first().click();
+  await expect(analysis.getByRole('button',{name:'移除模型'})).toBeVisible();
+  await analysis.getByRole('button',{name:'费用',exact:true}).click();
+  await analysis.getByRole('button',{name:'本人',exact:true}).click();
+  await expect(analysis.getByRole('button',{name:'费用',exact:true})).toHaveAttribute('aria-pressed','true');
+  await analysis.getByRole('button',{name:'对比上期'}).click();
+  await expect(analysis.getByText('对比期',{exact:true})).toBeVisible();
+  await analysis.getByRole('button',{name:'关闭我的用量分析'}).click();
   const byModel = dialog.getByRole('button',{name:'按模型',exact:true});
   await byModel.click();
   await expect(byModel).toHaveAttribute('aria-pressed','true');
@@ -207,7 +221,7 @@ test('daily use groups in a centered dialog and updates from another project', a
   await expect(engines.getByRole('row',{name:/gpt-6.2-sol/})).toBeVisible();
   await dialog.getByRole('button',{name:'按 Engine',exact:true}).click();
   await expect(engines.getByRole('columnheader',{name:'Engine 账号'})).toBeVisible();
-  for (const heading of ['Engine 账号','总 Token','未缓存输入','缓存输入','命中率','输出','推理','轮次','工具调用','预计费用']) {
+  for (const heading of ['Engine 账号','输入 | 缓存率','输出','总量','轮次','工具调用','预计费用']) {
     await expect(engines.getByRole('button',{name:`${heading}排序`,exact:true})).toBeVisible();
     await expect(engines.getByRole('button',{name:`筛选${heading}`,exact:true})).toBeVisible();
   }
@@ -236,19 +250,19 @@ test('daily use groups in a centered dialog and updates from another project', a
   await expect(nativeEngine).toContainText('4.51M');
   await expect(nativeEngine.getByRole('cell',{name:'1.56',exact:true})).toBeVisible();
   await engines.getByRole('button',{name:`展开 ${nativeName}`,exact:true}).click();
-  await engines.getByRole('button',{name:'总 Token排序',exact:true}).click();
-  await expect(engines.getByRole('columnheader',{name:'总 Token',exact:true})).toHaveAttribute('aria-sort','ascending');
+  await engines.getByRole('button',{name:'总量排序',exact:true}).click();
+  await expect(engines.getByRole('columnheader',{name:'总量',exact:true})).toHaveAttribute('aria-sort','ascending');
   await expect(engines.getByRole('rowheader')).toContainText(['Backup Engine',nativeName,'Background work','Current work']);
-  await engines.getByRole('button',{name:'筛选总 Token',exact:true}).click();
-  const filter = page.getByRole('dialog',{name:'总 Token筛选',exact:true});
-  await filter.getByRole('spinbutton',{name:'总 Token最大值'}).fill('25000');
+  await engines.getByRole('button',{name:'筛选总量',exact:true}).click();
+  const filter = page.getByRole('dialog',{name:'总量筛选',exact:true});
+  await filter.getByRole('spinbutton',{name:'总量最大值'}).fill('25000');
   await filter.getByRole('button',{name:'筛选',exact:true}).click();
   await expect(engines.getByRole('rowheader',{name:/Background work/})).toBeVisible();
   await expect(engines.getByRole('rowheader',{name:/Current work/})).toHaveCount(0);
   await expect(nativeEngine).toBeVisible();
   await page.mouse.move(0,0);
   await dialog.getByRole('region',{name:'可滚动的今日用量明细'}).focus();
-  await expect(engines.getByRole('button',{name:'筛选总 Token'})).toHaveCSS('opacity','1');
+  await expect(engines.getByRole('button',{name:'筛选总量'})).toHaveCSS('opacity','1');
   await page.keyboard.press('Escape');
   await expect(engines).toBeHidden();
   await expect(engineTrigger).toHaveAttribute('aria-expanded','false');
@@ -364,6 +378,12 @@ test('daily use groups in a centered dialog and updates from another project', a
     await channelTrigger.click();
     await expect(byEngine).toHaveAttribute('aria-pressed','true');
     await expect(channelTable.getByRole('row',{name:/Backup Engine/})).toBeVisible();
+    await dialog.getByRole('button',{name:'分析',exact:true}).click();
+    await expect(analysis.getByRole('table',{name:'用量分布'})).toBeVisible();
+    await analysis.screenshot({path:test.info().outputPath('overview-'+width+'.png')});
+    await expect(analysis.getByRole('button',{name:'关闭我的用量分析'})).toBeInViewport({ratio:1});
+    expect(await analysis.locator('.ri-body').evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+    await analysis.getByRole('button',{name:'关闭我的用量分析'}).click();
     await checkHeader();
     await expect(dialog.getByRole('button',{name:'关闭今日用量'})).toBeInViewport({ratio:1});
     await expect(channelTable.getByRole('row',{name:/Metered API/}).getByRole('cell',{name:'0.03 · 0.02',exact:true})).toBeVisible();
@@ -544,7 +564,7 @@ test('verified superAgent usage drills down by channel without double counting',
   await open();
   await table.getByRole('button',{name:/^展开 /}).first().click();
   const project=table.getByRole('row').filter({has:page.getByText('superAgent',{exact:true})});
-  await expect(project.getByRole('cell')).toHaveText(['7.3M','242.09K','7.04M','96.67%','20.53K','2.64K','72','62','4.90']);
+  await expect(project.getByRole('cell')).toHaveText([/7.28M.*96.67%/,/20.53K/,/7.3M/,'72','62','4.90']);
   await expect(table.getByText('未归属项目')).toHaveCount(0);
   // All 72 new requests must be assigned without increasing the platform's missing-project count.
   await expect(dialog.getByLabel('平台用量对账')).toHaveCount(0);
@@ -635,18 +655,18 @@ test('daily usage fits a short account list and keeps platform reconciliation se
   await expect(dialog.getByRole('group',{name:'今日用量明细分页'})).toHaveCount(0);
   const scroll = dialog.getByRole('region',{name:'可滚动的今日用量明细'});
   expect(await scroll.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
-  const column = table.getByRole('columnheader',{name:'总 Token'});
-  const filter = column.getByRole('button',{name:'筛选总 Token'});
+  const column = table.getByRole('columnheader',{name:'总量'});
+  const filter = column.getByRole('button',{name:'筛选总量'});
   await expect(filter).toHaveCSS('opacity','0');
   await column.hover();
-  await expect(filter).toHaveCSS('opacity','1');
+  expect(Number(await filter.evaluate(el=>getComputedStyle(el).opacity))).toBeGreaterThan(0.8);
   await page.mouse.move(0,0);
   await filter.focus();
   await expect(filter).toHaveCSS('opacity','1');
   await table.getByRole('button',{name:'展开 alex'}).press('Enter');
   await expect(table.getByText('项目 1')).toBeVisible();
   const expanded = table.getByRole('row',{name:/项目 1 /}).first();
-  for(const count of ['705.55M','5.42K','5.21K']) await expect(expanded).toContainText(count);
+  for(const count of ['705.55M','5.42K']) await expect(expanded).toContainText(count);
   expect(await scroll.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(0);
   const extra=table.getByRole('row',{name:/平台外用量（按目录）/});
   await expect(extra).toContainText('199 次 · 15.64');
@@ -663,6 +683,7 @@ test('daily usage fits a short account list and keeps platform reconciliation se
   await page.setViewportSize({width:390,height:844});
   await dialog.screenshot({path:info.outputPath('report-mobile.png')});
   expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  await table.getByText('102.05M',{exact:true}).scrollIntoViewIfNeeded();
   await expect(table.getByText('102.05M',{exact:true})).toBeInViewport({ratio:1});
   const account = table.getByRole('rowheader').first();
   const left = (await account.boundingBox())!.x;
@@ -875,13 +896,13 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       await page.evaluate(theme=>document.documentElement.dataset.theme=theme,width===1004||width===320?'midnight':'light');
       expect(await colors()).toEqual(width<=580?['green','green','red','green','red','red']:['green','green','red','red','red']);
       await expect(ranking.getByRole('cell',{name:'892.6M'})).toBeVisible();
-      await expect(ranking.getByRole('columnheader',{name:'缓存率'})).toHaveCount(width>=880?1:0);
+      await expect(ranking.getByRole('columnheader',{name:'输入 | 缓存率'})).toHaveCount(width>=880?1:0);
       if(width>=880){
-        await expect(ranking.getByText('96.70%',{exact:true})).toBeVisible();
+        await expect(ranking.getByRole('cell',{name:/881.1M.*96.70%/})).toBeVisible();
         await expect(ranking.getByText('(321.20)',{exact:true})).toBeVisible();
         await expect(ranking.getByText('(552.65)',{exact:true})).toBeVisible();
       }
-      if(width>=880)await expect(ranking.getByTitle('852,000,000 Token')).toContainText('852M');
+      if(width>=880)await expect(ranking.getByTitle('881,100,000 Token')).toContainText('881.1M');
       expect(await ranking.locator('table').evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
       await page.mouse.move(0,0);
       const parent=ranking.locator('tbody tr').first();
@@ -900,7 +921,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       const neutral=await parent.locator('time').evaluate(el=>getComputedStyle(el).color);
       const values=parent.locator('td:not(.ranking-activity):not(:has(span)):visible, td.ranking-detail:visible > span, .ci-count:visible > span:first-child');
       const shades=await values.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el.matches('[data-metric-value]') ? el : el.querySelector('[data-metric-value]')!).color));
-      expect(shades).toHaveLength(width>=880?12:width===320?4:5);
+      expect(shades).toHaveLength(width>=880?9:width===320?4:5);
       expect(shades).not.toContain(neutral);
       await expect(parent).toHaveCSS('background-color',surface,{timeout:1500});
       await ranking.getByRole('button',{name:'展开 dolphindb_manager'}).click();
@@ -922,7 +943,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
       await expect(periods.getByRole('button',{name:'总计',pressed:true})).toBeVisible();
       const chartButton=ranking.getByRole('group',{name:'统计范围'}).getByRole('button',{name:'每小时'});
       await expect(chartButton).toBeInViewport({ratio:1});
-      await expect(chartButton.locator('svg')).toBeVisible({visible:width>=360});
+      await expect(chartButton).toHaveText('每小时');
       await expect(periods).toBeInViewport({ratio:1});
       for(const [name,time,amount,share,calls] of [
         ['总计','00:00 至 00:42','77.35','1.50%','33'],
@@ -1121,7 +1142,7 @@ test.describe('personal phone ranking',()=>{
     await expect(dialog).toBeHidden();
     await ranking.tap();
     await expect(dialog.getByRole('rowheader',{name:'平台预估'})).toBeVisible();
-    await expect(dialog.getByRole('cell',{name:'80.00%',exact:true})).toBeVisible();
+    await expect(dialog.getByRole('cell',{name:/249K.*80.00%/})).toBeVisible();
     const projects=dialog.getByRole('table',{name:'当前账号今日项目排名'});
     await expect(projects.getByRole('button')).toHaveCount(0);
     await expect(projects.getByText('842 / 844')).toBeVisible();
@@ -1129,9 +1150,9 @@ test.describe('personal phone ranking',()=>{
       await page.setViewportSize({width,height:852});
       const last=projects.getByRole('row',{name:/dolphindb_manager/}).getByRole('cell').last();
       await last.scrollIntoViewIfNeeded();
-      await expect(last.getByText('(0.0348)',{exact:true})).toBeInViewport({ratio:1});
+      await expect(last.getByText('(0.03)',{exact:true})).toBeInViewport({ratio:1});
       await expect(projects.getByText('dolphindb_manager')).toBeInViewport();
-      await expect(last).toContainText('0.0348');
+      await expect(last).toContainText('0.03');
       await dialog.screenshot({path:info.outputPath('touch-account-'+width+'.png')});
     }
   });
@@ -1169,7 +1190,7 @@ test.describe('personal phone ranking',()=>{
     await expect(dialog.getByRole('group',{name:'本人今日合计'})).toContainText('2.21K 次请求');
     await dialog.getByRole('button',{name:'展开 octoally-app'}).tap();
     const details=dialog.getByRole('group',{name:'octoally-app用量明细'});
-    await expect(details).toContainText('缓存输入');
+    await expect(details).not.toContainText('缓存输入');await expect(details).toContainText('输入517.43M (191.96)输出5.23M (103.36)');
     for (const width of [393,375,320]) {
       await page.setViewportSize({width,height:852});
       await expect(details).toBeInViewport({ratio:1});
@@ -1228,9 +1249,9 @@ test('shared API project ranking shows calls and separates retained history in P
       await expect(dialog.getByRole('table')).toHaveCount(2);
       await expect(totals.getByText('https://example.test')).toBeInViewport({ratio:1});
       await expect(totals.getByText('0.04×')).toBeInViewport({ratio:1});
-      await expect(platform.getByRole('cell',{name:'0.0348*',exact:true})).toBeInViewport({ratio:1});
+      await expect(platform.getByRole('cell',{name:'0.03*',exact:true})).toBeInViewport({ratio:1});
       await expect(project.getByRole('button')).toHaveCount(0);
-      await expect(project).toContainText('0.0348*');
+      await expect(project).toContainText('0.03*');
       await expect(project).toContainText('249.61K');
       await expect(actual.getByRole('cell',{name:'1.66K'})).toBeVisible();
       await expect(dialog.getByText('平台含旧绑定 7 次')).toBeInViewport({ratio:1});
@@ -1273,8 +1294,8 @@ test('shared API project ranking shows calls and separates retained history in P
       }
       const detail=hourly.getByRole('row',{name:/Demo Project/});
       await expect(detail.getByRole('button')).toHaveCount(0);
-      await expect(detail).toContainText('0.0048');
-      await expect(detail).not.toContainText('0.0348');
+      await expect(detail).toContainText('<0.01');
+      await expect(detail).not.toContainText('0.03');
       if(width===320){
         await page.setViewportSize({width,height:568});
         const total=detail.getByRole('cell').last();

@@ -1109,7 +1109,7 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
 .conversation-status-metrics > button:focus-visible {outline-offset:-2px;}
 .conversation-control-environment {display:contents;}
 .conversation-control-environment>span {white-space:nowrap;font:inherit;color:var(--text-secondary);}
-.conversation-control-environment .conversation-tab-usage {color:var(--text-secondary);}
+.conversation-control-environment .conversation-tab-usage {flex:none;color:var(--text-secondary);}
 .conversation-controls-note {color:var(--text-muted);font-size:var(--text-ui-11);line-height:1.6;margin:8px 0;}
 @media(max-width:700px){.conversation-controls {gap:5px 8px;}.conversation-control-select select {max-width:115px;}}
 
@@ -1555,3 +1555,6 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
 }
+.conversation-daily-usage-trigger:not(:hover,:focus-visible) .daily-extra-values,
+.conversation-daily-usage-trigger:is(:hover,:focus-visible) .daily-compact-hit {display:none}
+.conversation-daily-usage-trigger .session-chat-message-statistics::before {content:'今日 ';color:var(--text-secondary)}

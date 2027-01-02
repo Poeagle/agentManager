@@ -1,3 +1,4 @@
+import { AnalysisButton } from './RequestInsights';
 import {costReadings,metricText} from './metric-text';
 import {walletRow} from './wallet-usage';
 import {ConversationContextUsage} from './ConversationContextUsage';
@@ -5,9 +6,9 @@ import {useAccountRanking} from './use-account-ranking';
 import {metricColor,tokenMetric} from '../lib/usage-color';
 import {quotaColor} from '../lib/quota-color';
 import { rankingDimensions, rankingOrder, type RankingDimension, type AccountCycle, type QuotaSegment, type AccountRankingRow } from '../../../server/src/shared/account-metrics';
-import { contextUsedPercent, recordedCachePercent, uncachedInputTokens } from '../lib/session-metadata';
+import { contextUsedPercent, recordedCachePercent } from '../lib/session-metadata';
 import {UsageTreeLabel} from './UsageTreeLabel';
-import { ArrowDown, ChartColumn, ChevronRight, Info, X } from 'lucide-react';
+import { ArrowDown, ChevronRight, Info, X } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type ComponentProps } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type CodexEngineBalance, type AgentWeeklyQuota, type ConversationControlsData, type ConversationCostEstimate, type ConversationInterval, type DailyUsageGroup } from '../lib/api';
@@ -21,7 +22,7 @@ import { aggregateMetrics,groupUsage,usageUserTitle,type Metrics,type UsageRow }
 import { UsageAnalysis, UsageMetric, type HourPreview } from './UsageAnalysis';
 import { usageTimestamp, type UsageSelection } from './usage-date-range';
 import type { UsageResponse } from './ProviderUsageReport';
-import { formatUsageTokens, readAccountPages, readProviderReport, tokenMetrics } from './usage-report-data';
+import { usagePercent, formatUsageTokens, readAccountPages, readProviderReport, tokenMetrics } from './usage-report-data';
 
 const compact = new Intl.NumberFormat('en', { notation:'compact', maximumFractionDigits:1 });
 type Usage = ConversationInterval & {costs?: ConversationCostEstimate[]};
@@ -68,7 +69,7 @@ export function PhoneDailyUsage({userId}:{userId:string}) {
       <span>{amount ? <b>{amount}</b> : '—'} | {shares.length ? shares.map((n,i)=>
         <Fragment key={i}>{i>0 && ' · '}<em>{metricText(dailyQuotaText(n), metricColor('quota',n))}</em></Fragment>) : '—'}</span>
     </button>
-    {open && <Ranking title="我的今日项目排名" byQuota={false} query={daily} onClose={()=>setOpen(false)}
+    {open && <Ranking actions={<AnalysisButton scope="mine"/>} title="我的今日项目排名" byQuota={false} query={daily} onClose={()=>setOpen(false)}
       report={data?.breakdown && {personal:data.usage,rows:data.breakdown.rows.map(personalRow)}}/>}
   </div>;
 }
@@ -104,8 +105,8 @@ function PersonalEntry({row,rank,usage}:{row:Row;rank:number;usage:Usage}) {
   const {tokens,requests,tool_calls}=usage;
   const hit=cachePercent(usage);
   const costs=costsOf(usage);
-  const metric=(label:string,count:number|null|undefined,part?:'input'|'cache'|'output'|'reasoning',kind:'tokens'|'output'|'requests'='tokens')=>{
-    const values=part && costs.map(cost=>({...cost,amount:cost.breakdown?.[part]??null}));
+  const metric=(label:string,count:number|null|undefined,part?:'input'|'output',kind:'tokens'|'output'|'requests'='tokens')=>{
+    const values=part && costs.map(cost=>({...cost,amount:cost.breakdown?cost.breakdown[part]+(part==='input'?cost.breakdown.cache:0):null}));
     return <div title={exact(count)}>
       <dt>{label}</dt>
       <dd>{metricText(formatUsageTokens(count), metricColor(kind,count))}
@@ -124,16 +125,14 @@ function PersonalEntry({row,rank,usage}:{row:Row;rank:number;usage:Usage}) {
         </button>
       </th>
       <td>{metricText(formatUsageTokens(requests), metricColor('requests',requests))}</td>
-      <td>{metricText(hit==null?'—':hit.toFixed(2)+'%', hit==null?undefined:metricColor('cacheRate',hit))}</td>
+      <td>{metricText(usagePercent(hit,2), hit==null?undefined:metricColor('cacheRate',hit))}</td>
       <td title={exact(row.tokens)}>{metricText(formatUsageTokens(row.tokens), metricColor('tokens',row.tokens))}</td>
       <td>{amounts(usage)??metricText(formatEstimatedTokenCost(row.amount,row.unit??'',!!row.partial), metricColor('amount',row.amount))}</td>
     </tr>
     {open && <tr data-depth="1"><TableSpanningCell columnCount={6} data-preview-interactive="">
       <dl role="group" aria-label={row.name+'用量明细'} className="personal-breakdown">
-        {metric('未缓存输入',usage.reasons?.includes('counter_mismatch')?null:uncachedInputTokens(tokens),'input')}
-        {metric('缓存输入',tokens?.cached_input_tokens,'cache')}
+        {metric('输入',tokens?.input_tokens,'input')}
         {metric('输出',tokens?.output_tokens,'output','output')}
-        {metric('其中推理',tokens?.reasoning_output_tokens,'reasoning','output')}
         {metric('工具调用',tool_calls,undefined,'requests')}
       </dl>
     </TableSpanningCell></tr>}
@@ -146,7 +145,7 @@ function PersonalRanking({userId,engine,onClose}:{userId:string;engine:string}&T
     refetchInterval:connected?false:30_000});
   const groups=query.data?.breakdown?.rows;
   const rows=groups?.find(row=>row.key===engine||row.binding_aliases?.includes(engine))?.children ?? [];
-  return <Ranking title="本人今日项目排名 · 当前账号" onClose={onClose}
+  return <Ranking actions={<AnalysisButton scope="mine" account={engine}/>} title="本人今日项目排名 · 当前账号" onClose={onClose}
     byQuota query={query} report={groups && {rows:rows.map(personalRow)}}/>;
 }
 
@@ -254,12 +253,13 @@ function AccountRanking({account,name,userId,onClose}:{account:AccountReport;nam
   },[deadline,refetch]);
   const chartButton=<button className="ranking-chart-toggle" type="button" aria-pressed={hourly}
     title="查看今日每小时柱状图" onClick={()=>{setCycle(false);setHourly(subscription || !hourly);}}>
-    <ChartColumn aria-hidden="true" size={15}/>每小时
+    每小时
   </button>;
   const actions=<div className="ranking-period ranking-views" role="group" aria-label="统计范围">
     {subscription && <button type="button" aria-pressed={cycle} onClick={()=>changePeriod(true)}>本轮</button>}
     <button type="button" aria-pressed={!cycle&&!hourly} onClick={()=>changePeriod(false)}>今日</button>
     {chartButton}
+    <AnalysisButton className="ranking-analysis" scope="platform" account={account.id} name={name} wallet={account.wallet}>分析</AnalysisButton>
   </div>;
   const segments=subscription&&!cycle&&!query.isError?splitRanking(query.data):undefined;
   const segment=segments?.find(s=>(s.start_ms??s.start)===selectedStart);
@@ -446,16 +446,15 @@ function useRankingSwipe(onPeriod?: (cycle:boolean)=>void):ComponentProps<typeof
 
 function RankingNumbers({metrics,requests,partial}:{metrics:Metrics;requests?:number;partial:boolean}){
   const hit=recordedCachePercent(metrics.tokens);
-  const [input,cache,,,output,total]=tokenMetrics(metrics,false);
+  const [input,output,total]=tokenMetrics(metrics,false);
   const cell=({key,count,cost,amount}:typeof input)=><td className="ranking-detail" title={count==null?undefined:exact(count)+' Token'}>
     <span>{metricText(formatUsageTokens(count), metricColor(tokenMetric(key),count))}</span>{' '}
     <span className="ranking-cost">({metricText(cost, metricColor('amount',amount))})</span>
+    {key==='input'&&` | ${usagePercent(hit,2)}`}
   </td>;
   return <>
     <td>{metricText(formatUsageTokens(requests), metricColor('requests',requests))}</td>
-    {cell(input)}{cell(cache)}
-    <td className="ranking-detail">{metricText(hit==null?'—':hit.toFixed(2)+'%', hit==null?undefined:metricColor('cacheRate',hit))}</td>
-    {cell(output)}{cell(total)}
+    {cell(input)}{cell(output)}{cell(total)}
     <td className="ranking-compact" title={exact(total.count)}>{metricText(formatUsageTokens(total.count), metricColor('tokens',total.count))}</td>
     <td className="ranking-compact ranking-price">{metricText(formatEstimatedTokenCost(total.amount,'USD',partial), metricColor('amount',total.amount))}</td>
     <td>{metricText(dailyQuotaText(metrics.actual_quota)??'—', metricColor('quota',metrics.actual_quota))}</td>
@@ -470,10 +469,9 @@ function accelerationBadge(row?:AccountRankingRow) {
   return {text:count===row.requests?'加速':`加速 ${share}%`,description:`加速请求 ${exact(count)} / ${exact(row.requests)}`};
 }
 
-const preciseCost=new Intl.NumberFormat('en-US',{maximumSignificantDigits:14});
 function apiAmount(amount?:number|null,partial=false){
   if(amount==null)return '—';
-  const value=amount>0&&amount<0.0001?'<0.0001':amount.toFixed(4);
+  const value=formatEstimatedTokenCost(amount,'USD',false);
   return partial?value+'*':value;
 }
 
@@ -481,24 +479,21 @@ function ApiProjectTable({title,rows,pricing}:{title:string;rows:Row[];pricing:A
   const {currency,useApiCost}=pricing;
   const showCoverage=rows.some(row=>row.partial);
   return <TableFrame label={title} pagination={false} tableClassName="phone-ranking-table api-projects"
-    header={<><th>项目</th><th aria-label="调用次数">{showCoverage?'已计价 / 次数':'次数'}</th><th>输入</th><th>缓存输入</th><th>非缓存输入</th>
-      <th>缓存率</th><th>推理</th><th>输出</th><th>总量</th></>}>
+    header={<><th>项目</th><th aria-label="调用次数">{showCoverage?'已计价 / 次数':'次数'}</th><th>输入 | 缓存率</th><th>输出</th><th>总量</th></>}>
     {rows.map(({name,metrics,requests,partial},index)=>{
       if(!metrics)return null;
       const coverage=useApiCost?metrics.api_cost?.coverage:metrics.usd_coverage;
       const hit=recordedCachePercent(metrics.tokens);
-      const [input,cache,uncached,reasoning,output,total]=tokenMetrics(metrics,useApiCost,currency);
+      const [input,output,total]=tokenMetrics(metrics,useApiCost,currency);
       const cell=({key,count,amount}:typeof total)=>{
-        const cost=amount==null?'—':preciseCost.format(amount);
+        const cost=amount==null?'—':apiAmount(amount);
         return <td title={`${exact(count)} Token (${cost})`}>{metricText(formatUsageTokens(count), metricColor(tokenMetric(key),count))}{' '}
-          {(count!=null||amount!=null)&&<span className="ranking-cost">({metricText(apiAmount(amount,partial), metricColor('amount',amount))})</span>}</td>;
+          {(count!=null||amount!=null)&&<span className="ranking-cost">({metricText(apiAmount(amount,partial), metricColor('amount',amount))})</span>}{key==='input'&&` | ${usagePercent(hit,2)}`}</td>;
       };
       return <tr key={name+index}>
         <th scope="row">{name}</th>
         <td>{showCoverage&&coverage?<span title="已计价 / 调用次数">{metricText(formatUsageTokens(coverage.covered),metricColor('requests',coverage.covered))} / {metricText(formatUsageTokens(coverage.total),metricColor('requests',coverage.total))}</span>:metricText(formatUsageTokens(requests),metricColor('requests',requests))}</td>
-        {cell(input)}{cell(cache)}{cell(uncached)}
-        <td>{metricText(hit==null?'—':hit.toFixed(2)+'%', hit==null?undefined:metricColor('cacheRate',hit))}</td>
-        {cell(reasoning)}{cell(output)}{cell(total)}
+        {cell(input)}{cell(output)}{cell(total)}
       </tr>;
     })}
   </TableFrame>;
@@ -528,9 +523,9 @@ function ApiCells({requests,hit,tokens,amount,partial}:{
 }){
   return <>
     <td>{metricText(formatUsageTokens(requests), metricColor('requests',requests))}</td>
-    <td>{metricText(hit==null?'—':hit.toFixed(2)+'%', hit==null?undefined:metricColor('cacheRate',hit))}</td>
+    <td>{metricText(usagePercent(hit,2), hit==null?undefined:metricColor('cacheRate',hit))}</td>
     <td title={exact(tokens)}>{metricText(tokens==null?'—':formatUsageTokens(tokens), metricColor('tokens',tokens))}</td>
-    <td title={amount==null?undefined:String(amount)}>{metricText(apiAmount(amount,partial), metricColor('amount',amount))}</td>
+    <td title={apiAmount(amount)}>{metricText(apiAmount(amount,partial), metricColor('amount',amount))}</td>
   </>;
 }
 
@@ -538,7 +533,7 @@ function difference(actual:number|null|undefined,local:number|null,format:(n:num
   if(actual==null||local==null)return <td>—</td>;
   const delta=actual-local;
   const sign=delta<0?'−':delta>0?'+':'';
-  return <td title={preciseCost.format(delta)}>{sign}{format(Math.abs(delta))}</td>;
+  return <td title={apiAmount(Math.abs(delta))}>{sign}{format(Math.abs(delta))}</td>;
 }
 
 function ApiTotals({rows,pricing,wallet}:{rows:Row[];pricing:ApiPricing;wallet:AccountReport['wallet']}){
@@ -588,8 +583,7 @@ function AccountTable({rows,dimension,cycle,title,hourly=false}:{
   const header=<>
     <th>{labels[dimension]}<span className="ranking-detail">{levels.slice(1).map(k=>' ｜ '+labels[k])}</span></th>
     <th className="ranking-activity">活跃时间</th><th aria-label="调用次数"><span className="ranking-detail">调用</span>次数</th>
-    <th className="ranking-detail">输入</th><th className="ranking-detail" title="已包含在输入中">缓存输入</th>
-    <th className="ranking-detail" title="缓存输入 ÷ 输入">缓存率</th><th className="ranking-detail">输出</th>
+    <th className="ranking-detail">输入 | 缓存率</th><th className="ranking-detail">输出</th>
     <th>Token</th><th className="ranking-compact">预估金额</th>
     <th aria-sort="descending"><span className="inline-flex items-center whitespace-nowrap">{hourly?'分摊额度':'耗用额度'}<ArrowDown size="1em" aria-hidden="true"/></span></th>
   </>;
@@ -617,7 +611,7 @@ function HourlyUsage({rows,timezone,partial,dimension,selection,preview,summaryR
       rows={rows} summaryRows={summaryRows} selection={selection} onSelect={onSelect}/>
     <div className="hourly-note">
       <strong>{selection?'选区':'该小时'}{label}明细</strong>
-      <span>缓存率 {hit==null?'—':hit.toFixed(2)+'%'}</span>
+      <span>缓存率 {usagePercent(hit,2)}</span>
       {(partial||usage?.partial)&&<span>部分数据待确认</span>}
       <span>空档无记录，圆点为零。均值只计有读数的小时。</span>
     </div>
@@ -785,6 +779,6 @@ function ContextReadout({usage,sessionId,controls,observedAt,canInspect}:PhoneCo
 export function PhoneAgentUsage({sessionId,userId,nativeId}:{sessionId:string;userId:string;nativeId:string}) {
   const {usage,empty}=useDailyAgentUsage(userId,sessionId,nativeId);
   return <div className="phone-agent-usage" aria-label="当前 agent 今日用量" role="group">
-    <strong title="Token 用量">{metricText(empty?'0':tokens(total(usage)), metricColor('tokens',empty?0:total(usage)))}</strong> · <b title="预估金额">{empty?metricText('0.00',metricColor('amount',0)):amounts(usage)??'—'}</b> · <em>{metricText(empty?0:usage?.requests??'—', metricColor('requests',empty?0:usage?.requests))}</em> 次
+    <AnalysisButton className="ri-inline" scope="tab" agent={sessionId}><strong title="Token 用量">{metricText(empty?'0':tokens(total(usage)), metricColor('tokens',empty?0:total(usage)))}</strong> · <b title="预估金额">{empty?metricText('0.00',metricColor('amount',0)):amounts(usage)??'—'}</b> · <em>{metricText(empty?0:usage?.requests??'—', metricColor('requests',empty?0:usage?.requests))}</em> 次</AnalysisButton>
   </div>;
 }

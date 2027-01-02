@@ -43,7 +43,7 @@ const amount = "r.amount";
 const reference = `${unit}='USD' AND r.basis='public_usd_reference'`;
 const creditReceipt = `${unit}='credits' OR (${reference})`;
 const receiptUsage = "tab_usage_aggregate(json_set(r.fact,'$.report_tools',r.tool_calls),r.requests,r.tool_rounds)";
-const ownedToday = (db:Database.Database,quotaOnly=false)=>`
+export const ownedToday = (db:Database.Database,quotaOnly=false)=>`
   WITH today AS MATERIALIZED (
     SELECT DISTINCT source FROM statistics_daily
     WHERE day BETWEEN CAST(@start/86400000 AS INTEGER) AND CAST((@end-1)/86400000 AS INTEGER) AND last_ms>=@start AND first_ms<@end
@@ -132,7 +132,7 @@ type DailyUsageGroup = ReturnType<typeof dailyTotals> & {
 
 // Directory titles are personal. Use the same access checks, aliases and
 // active bindings as the sidebar. Only response-local keys leave this service.
-function sidebarAgents(owner:string) {
+export function sidebarAgents(owner:string) {
   if (!userHasPermission(owner,'agent_api')) return [];
   const names = new Map<string,string>();
   for (const tab of channelTabs(owner)) {
@@ -281,7 +281,7 @@ export async function readDailyUserUsage(owner:string,timezone:string,options:Da
   return readDailySnapshot(owner,timezone,options,await dailyLedger.reports());
 }
 
-function visibleEngines(owner:string) {
+export function visibleEngines(owner:string) {
   return agentDescriptors().flatMap(({id:agent}) =>
     (getAgent(agent).statistics.usageEngines?.(owner) ?? []).map(engine => ({...engine,agent})));
 }

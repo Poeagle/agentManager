@@ -274,7 +274,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
  const incompletePricing=!!data?.rows.some(row=>row.models?.length?row.models.some(model=>model.estimated_usd==null||!!model.usd_coverage&&model.usd_coverage.covered<model.usd_coverage.total):row.estimated_usd==null||!!row.usd_coverage&&row.usd_coverage.covered<row.usd_coverage.total);
  const summaryMetrics=useMemo(()=>{
   const metrics=tokenMetrics(rowTotals(summaryRows),apiMode,currency);
-  return [5,0,1,3,4].map((index,i)=>({...metrics[index],label:['总量','输入','缓存','推理','输出'][i]}));
+  return metrics.map((metric,i)=>({...metric,label:['输入','输出','总量'][i]}));
  },[summaryRows,apiMode,currency]);
  const rangeTotal=useMemo(()=>analysis||calendar?null:estimatedMoney(datedRows),[analysis,calendar,datedRows]);
  const byPeriod=['hour','day','week','month','total'].includes(dimension);
