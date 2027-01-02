@@ -160,7 +160,7 @@ function AnalysisGrid(props: AnalysisProps) {
     () =>
       (Object.keys(series) as Series[]).filter((k) =>
         k === 'weeklyQuota'
-          ? report.summary.weeklyQuota !== undefined
+          ? !report.summary.weeklyQuotaMixed && report.summary.weeklyQuota != null
           : k !== 'write' || !!report.summary.write,
       ),
     [report],

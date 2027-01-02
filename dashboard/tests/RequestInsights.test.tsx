@@ -156,6 +156,18 @@ it.each([
   await waitFor(() => expect(requests.length).toBe(2));
 });
 
+it.each([true, false])('omits weekly quota without a usable account total (mixed: %s)', async (mixed) => {
+  vi.mocked(fetchJSON).mockResolvedValueOnce({
+    summary: { ...metric, weeklyQuota: null, weeklyQuotaMixed: mixed || undefined },
+    interval: 'hour', timezone: 'UTC', options: {}, keys: [], groups: [], rows: [], page: 1,
+    points: [{ ...metric, at: 1000, until: 2000, weeklyQuota: 0.35 }],
+  });
+  await open({ scope: 'platform' });
+  const plot = screen.getByRole('slider');
+  expect(plot).toHaveTextContent('预估费用');
+  expect(plot).not.toHaveTextContent(/预估周额度|分账号查看/);
+});
+
 it('shows estimated weekly points only for subscription usage and marks incomplete totals', async () => {
   vi.mocked(fetchJSON).mockResolvedValueOnce({
     summary: { ...metric, weeklyQuota: 0.35, weeklyQuotaPartial: true },
