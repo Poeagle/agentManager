@@ -46,7 +46,7 @@ Python 备用为 `write-knowledge --scope <scope>`，标准 JSON 用 `operation:
 
 先查 `memory`：`{"action":"dream","scope":"project","project_id":"TARGET"}`。默认当前项目，跨项目和无项目 superAgent 必传 `project_id`。需写权限，个人范围仅本人。运行、设置和撤销沿用同一项目、范围和最新 `version`。默认按服务器时区每天 03:00 智能整理。见[跨项目命令](knowledge-use.md)。
 
-网页的项目梦境总表按范围调用浏览器专用 GET /api/knowledge/dreams，带 view=summary 只取数量和最近结果。inventory.memories 和 skills 是可参与整理的存量，pending 是待检查记忆数，含上次未完成项，changedSkills 是新增或更新的 Skill 数。checked 表示最近检查，可能晚于最近一条 runs。新记录的 reviewed 是检查的记忆条数，incremental 标记增量检查，validated 是有跨任务验证证据的条数。旧记录缺少这些字段时不要从 count 推断。related 是当前标题相近的记忆对，可按 ID 读原文，不能仅据此合并。
+网页的项目梦境总表按范围调用浏览器专用 GET /api/knowledge/dreams，带 view=summary 只取数量和最近结果。inventory.memories 和 skills 是可参与整理的存量，pending 是待检查记忆数，含上次未完成项，changedSkills 是新增或更新的 Skill 数。没有可整理记忆时跳过定时检查，next 仅表示配置时间。摘要 latest.retained 不含历史缺复核组，后者另计为 missingReviews。checked 表示最近检查，可能晚于最近一条 runs。新记录的 reviewed 是检查的记忆条数，incremental 标记增量检查，validated 是有跨任务验证证据的条数。旧记录缺少这些字段时不要从 count 推断。related 是当前标题相近的记忆对，可按 ID 读原文，不能仅据此合并。
 
 更换梦境整理模型时，从返回的 `availableModels` 选择一项，沿用当前设置并保存 `ai:true` 和 `model`。例如 `{"action":"dream","scope":"project","base_revision":2,"dream_command":{"action":"settings","settings":{"enabled":true,"time":"03:00","mode":"smart","ai":true,"onChanges":false,"model":{"agentId":"codex","modelId":"所选模型 ID"}}}}`。以实际版本和列表项替换示例值。手动和定时执行均核验执行者权限。不可选时保存返回 403，运行中失效则未完成项保留待查。切换模型会重新检查存量。读取 `settings.model` 核对选择，执行后核对 `runs[0].model`、`reviewed` 和 `warning`。省略 `model` 恢复自动选择。
 

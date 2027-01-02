@@ -4,6 +4,7 @@ import {formatDisplayTimestamp} from '../lib/display-clock';
 import { useState } from 'react';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ChevronRight, CircleAlert, CircleCheck, Clock3, LoaderCircle, Moon, Play, RotateCcw, Settings2 } from 'lucide-react';
+import { missingReview } from '../../../server/src/shared/knowledge-dreams';
 import type { DreamCommand, DreamModel, DreamProposal, DreamRun, DreamSettings, DreamSummary, DreamTopic } from '../../../server/src/shared/knowledge-dreams';
 import { knowledgeApi, type KnowledgeScope } from '../lib/shared-knowledge';
 
@@ -102,10 +103,12 @@ function Settings({value,models=[],timezone,save,busy,close,error}: {
   </Dialog>;
 }
 
+const actionLabel=(p:DreamProposal)=>missingReview(p)?'缺复核':labels[p.action];
+
 type Adjustment = {run:DreamRun; index:number; p:DreamProposal; title:string};
 const adjustmentColumns:TableColumn<Adjustment>[]=[
   {key:'title',title:'记忆标题',value:r=>r.title,filterMode:'text'},
-  {key:'type',title:'类型',value:r=>labels[r.p.action],filterMode:'enum'},
+  {key:'type',title:'类型',value:r=>actionLabel(r.p),filterMode:'enum'},
   {key:'reason',title:'调整原因',value:r=>r.p.reason,filterMode:'text'},
   {key:'time',title:'整理时间',value:r=>r.run.at,kind:'date',format:v=>time(String(v))},
   {key:'status',title:'状态',value:r=>status[r.p.status],filterMode:'enum'},
@@ -121,7 +124,7 @@ function Proposal({row,send,busy,close}:{row:Adjustment;send:Send;busy:boolean;c
   return <Dialog title={title} size="lg" busy={busy} onClose={close}>
     <div className="space-y-3 text-ui-13 [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-center gap-3">
-        <strong>{labels[p.action]} · {status[p.status]}</strong>
+        <strong>{actionLabel(p)} · {status[p.status]}</strong>
         <time className={muted} dateTime={run.at}>{time(run.at)}</time>
         {p.status==='applied' && <button className={button+' ml-auto'} disabled={busy}
           onClick={()=>{send({action:'undo',run:run.id,index});close();}}>撤销此项</button>}
@@ -184,7 +187,7 @@ function DreamDetails({scope,projectId,userId,name,back}:{
   const ready = !!pending || !!inventory?.changedSkills;
   const schedule = !next ? '自动'+action+'已关闭' : scheduled(next)+' 自动'+(ready?action:'检查');
   const description = running ? '完成后会在下方显示结果。' : empty ?
-    (next?'新增记忆后会按计划自动检查。':'新增记忆后可手动检查。') :
+    (next?'定时检查会跳过此范围。新增记忆后会按计划自动检查。':'新增记忆后可手动检查。') :
     preview ? '仅生成预览，不会修改记忆或 Skill。' :
     !ready ? '暂无待整理内容。重新整理会检查全部记忆并应用变更。' :
     settings.ai ? 'AI 会通读待查记忆，按需合并、改写或归档。变更可撤销。' : '使用本地规则清理重复记忆，变更可撤销。';
@@ -289,6 +292,8 @@ function Adjustments({runs,send,busy}:{runs:DreamRun[];send:Send;busy:boolean}) 
   })));
   const model=useTableModel(rows,adjustmentColumns);
   const applied=rows.filter(r=>r.p.status==='applied');
+  const missing=rows.filter(({p})=>missingReview(p)).length;
+  const retained=rows.filter(({p})=>p.status==='retained').length-missing;
   const delta=applied.reduce((n,{p})=>n+p.after.filter(d=>d.kind==='memory').length-p.before.filter(d=>d.kind==='memory').length,0);
   return <section className="dream-adjustments py-3">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pb-3">
@@ -296,7 +301,8 @@ function Adjustments({runs,send,busy}:{runs:DreamRun[];send:Send;busy:boolean}) 
         <option value="">全部整理记录</option>
         {runs.map(r=><option key={r.id} value={r.id}>{time(r.at)} · {triggers[r.trigger]}</option>)}
       </select>
-      <span className="font-medium">{rows.length} 项记录 · 已应用 {applied.length} 项</span>
+      <span className="font-medium">{rows.length} 项记录 · 已应用 {applied.length} 项
+        {!!retained && ' · 保留 '+retained+' 组'}{!!missing && ' · 缺复核 '+missing+' 组'}</span>
       {current && <>
         {!!delta && <span>记忆 {current.count} → {current.count+delta}</span>}
         <span className={muted+' text-xs'}>{[
@@ -315,8 +321,8 @@ function Adjustments({runs,send,busy}:{runs:DreamRun[];send:Send;busy:boolean}) 
       resetPageKey={id} empty={!model.rows.length} emptyMessage="暂无匹配的调整记录">
       {model.rows.map(row=><tr key={row.run.id+':'+row.index}>
         <td><button className="block w-full truncate text-left font-medium hover:underline" title={row.title}
-          onClick={()=>show(row)}><span className="dream-mobile-action">{labels[row.p.action]}</span>{row.title}</button></td>
-        <td>{labels[row.p.action]}</td>
+          onClick={()=>show(row)}><span className="dream-mobile-action">{actionLabel(row.p)}</span>{row.title}</button></td>
+        <td>{actionLabel(row.p)}</td>
         <td className={'truncate '+muted} title={row.p.reason}>{row.p.reason}</td>
         <td className={muted}><time dateTime={row.run.at}>{time(row.run.at)}</time></td>
         <td className={row.p.status==='applied'?'text-[var(--usage-low)]':muted}>{status[row.p.status]}</td>
@@ -343,10 +349,13 @@ function resultText(data:DreamSummary) {
   if (!checked) return settings.enabled ? '待首次检查' : '尚未检查';
   if (!latest) return inventory.pending ? '待检查' : '已检查';
   if (checked>latest.at) return '无新增或更新';
-  if (latest.warning && (inventory.pending || inventory.changedSkills))
-    return latest.applied ? '已应用 '+latest.applied+' 项 · 待继续' : '待继续检查';
-  if (latest.retained) return (latest.applied?'已应用 '+latest.applied+' 项 · ':'')+'保留 '+latest.retained+' 组';
-  if (latest.applied) return '已应用 '+latest.applied+' 项';
+  const outcome=[
+    latest.applied && '已应用 '+latest.applied+' 项',
+    latest.retained && '保留 '+latest.retained+' 组',
+    latest.missingReviews && '缺复核 '+latest.missingReviews+' 组',
+    latest.warning && (inventory.pending || inventory.changedSkills) && '待继续检查',
+  ].filter(Boolean).join(' · ');
+  if (outcome) return outcome;
   if (latest.preview) return '仅预览 '+latest.preview+' 项';
   if (latest.undone) return '已撤销';
   return inventory.pending ? '待检查' : '未发现可安全变更项';

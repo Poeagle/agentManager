@@ -296,13 +296,13 @@ it('stops speculative work after the first batch if the workspace is no longer c
   } finally {client.clear();}
 });
 
-it('keeps the latest dream actions visible when new memories await checking',async()=>{
+it.each([undefined,'格式不完整'])('keeps dream actions with pending memories and warning %s',async warning=>{
   const user=userEvent.setup();
   const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
   const at='2026-12-28T19:00:00.000Z';
   vi.mocked(fetchJSON).mockImplementation(async url=>url.includes('/knowledge/dreams')?
     {inventory:{memories:74,pending:3},checked:at,lastApplied:at,settings:{enabled:true,ai:true},
-      latest:{at,applied:1,retained:1}}:{items:[],can_write:true});
+      latest:{at,applied:1,retained:1,warning}}:{items:[],can_write:true});
   render(<QueryClientProvider client={client}>{view('project-one')}</QueryClientProvider>);
   await user.click(await screen.findByRole('button',{name:'共享知识'}));
   await user.click(await screen.findByRole('button',{name:'梦境'}));
@@ -392,5 +392,29 @@ it('shows one row per dream adjustment and undoes the original index after sorti
   expect(dialog).toHaveTextContent('整理后');
   await user.click(within(dialog).getByRole('button',{name:'撤销此项'}));
   await waitFor(()=>expect(sent).toHaveBeenCalledWith({action:'undo',run:'latest',index:1}));
+  client.clear();
+});
+
+it.each([true,false])('distinguishes an empty schedule and historical missing reviews, empty=%s',async empty=>{
+  const at='2026-12-28T19:00:00.000Z';
+  const user=userEvent.setup();
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  const proposals=['未收到完整的独立复核结果，保留来源。','已确认无需变更'].map((reason,i)=>({
+    action:'review',reason,status:'retained',before:[{id:String(i),title:'记忆'+i}],after:[]}));
+  const state={version:1,settings:{enabled:true,ai:true},next:at,checked:empty?undefined:at,
+    inventory:{memories:empty?0:2,pending:empty?0:1,skills:0},
+    runs:empty?[]:[{id:'latest',at,trigger:'daily',count:2,warning:'格式不完整',proposals}]};
+  vi.mocked(fetchJSON).mockImplementation(async url=>url.includes('/knowledge/dreams')?state:{items:[],can_write:true});
+  render(<QueryClientProvider client={client}>{view('project-one')}</QueryClientProvider>);
+  await user.click(await screen.findByRole('button',{name:'共享知识'}));
+  await user.click(await screen.findByRole('button',{name:'梦境'}));
+  await user.click((await screen.findAllByRole('button',{name:'查看详情'}))[0]);
+
+  if(empty) expect(await screen.findByText(/定时检查会跳过/)).toBeVisible();
+  else {
+    expect(await screen.findByText(/缺复核 1 组/)).toHaveTextContent('保留 1 组');
+    expect(screen.getByText('格式不完整')).toBeVisible();
+    expect(screen.getByRole('heading',{name:'1 条记忆待整理'})).toBeVisible();
+  }
   client.clear();
 });

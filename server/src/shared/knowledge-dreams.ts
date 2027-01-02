@@ -29,6 +29,11 @@ export type DreamProposal = {
   verification?: string;
 };
 
+// Older planners recorded missing reviews as retained proposals.
+export function missingReview(p:DreamProposal) {
+  return p.status==='retained' && p.action==='review' && p.reason==='未收到完整的独立复核结果，保留来源。';
+}
+
 export type DreamRun = {
   id: string;
   at: string;
@@ -53,7 +58,7 @@ export type DreamInventory = {memories:number; pending:number; skills:number; ch
 export type DreamTopic = Pick<DreamDocument,'id'|'title'|'description'>;
 export type DreamSummary = Pick<DreamState,'settings'|'next'|'checked'|'timezone'> & {
   inventory: DreamInventory;
-  latest?: {at:string; applied:number; preview:number; undone:number; retained:number; warning?:string};
+  latest?: {at:string; applied:number; preview:number; undone:number; retained:number; missingReviews?:number; warning?:string};
   lastApplied?: string;
 };
 

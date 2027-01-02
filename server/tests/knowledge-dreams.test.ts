@@ -1041,3 +1041,27 @@ it('lets the model edit, keep and consolidate across the scope in one turn',asyn
   expect((await get('recover'))?.item.revision).toBe(3);
   expect((await get('rule'))?.content.trim()).toBe(verbose);
 });
+
+it('preserves distinct measurements and version references in the scheduled consolidation goal',async()=>{
+  const a='普通集群实测 22 个任务', b='高可用集群实测 24 个任务', link='https://example.test/v3.1';
+  await save('publish',a+' '+link);
+  await save('recover',b);
+  await enableAi();
+  const call=vi.spyOn(model,'requestAccountModel').mockResolvedValue(answer({...plan,content:[a,b,link].join('。')}));
+  await scheduledDream(scope,'daily',new Date(2026,11,28,3).getTime());
+  expect(call).toHaveBeenCalledTimes(1);
+  expect(call.mock.calls[0][1][0].content).toMatch(/合并、精简.*归档.*实测值.*适用条件.*版本链接/);
+  for(const value of [a,b,link]) expect(call.mock.calls[0][1][1].content).toContain(value);
+  for (const value of [a,b,link]) expect((await get('publish'))?.content).toContain(value);
+  expect(await get('recover')).toBeNull();
+});
+
+it('skips absent knowledge and checks the first memory at the configured time',async()=>{
+  const tick=()=>scheduledDream(scope,'daily',new Date(2026,11,28,3).getTime());
+  await tick();
+  expect(await read()).toMatchObject({inventory:{memories:0},runs:[]});
+  await save('first','独有');
+  expect((await read()).next).toBeTruthy();
+  await tick();
+  expect((await read()).inventory.pending).toBe(0);
+});

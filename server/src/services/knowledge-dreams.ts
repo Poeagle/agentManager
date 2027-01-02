@@ -2,6 +2,7 @@ import {needsDreamCheck} from './shared-knowledge.js';
 import { randomUUID } from 'node:crypto';
 import { findUserById, userHasProjectLevel } from '../auth.js';
 import { getDb } from '../db/index.js';
+import { missingReview } from '../shared/knowledge-dreams.js';
 import { nextScheduledAt } from '../shared/schedule.js';
 import type { DreamSettings, DreamRun, DreamProposal, DreamState, DreamCommand, DreamDocument, DreamSummary } from '../shared/knowledge-dreams.js';
 import { deniedFeature, featureLimits } from './feature-permissions.js';
@@ -79,7 +80,8 @@ export async function readDreamSummary(scope: KnowledgeScope, userId: string): P
     latest:latest && {at:latest.at,warning:latest.warning,
       applied:latest.proposals.filter(p=>p.status==='applied').length,
       preview:latest.proposals.filter(p=>p.status==='preview').length,
-      retained:latest.proposals.filter(p=>p.status==='retained').length,
+      retained:latest.proposals.filter(p=>p.status==='retained' && !missingReview(p)).length,
+      missingReviews:latest.proposals.filter(missingReview).length,
       undone:latest.proposals.filter(p=>p.status==='undone').length}};
 }
 
