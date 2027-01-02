@@ -150,7 +150,7 @@ export const protocolProxyPlugin: FastifyPluginAsync<ProxyOptions> = async (app,
         trace?.usage(tokens,writes,estimate);
         if (!runtime) return;
         if (journal && messageId) recordApiReceipt('provider:'+id,requestedAt,journal.cwd,journal.actor,model,
-          tokens,messageId,estimate,journal.source);
+          tokens,messageId,estimate,journal.source,{engine:'claude'});
         recordModelUsage('internal',runtime.account,tokens);
       } catch {
         request.log.warn('Claude bridge usage recording failed');

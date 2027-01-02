@@ -9,7 +9,7 @@ export const insertReceipt = `INSERT INTO subscription_receipts(account,identity
 export const receiptDigest = (...parts:unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 
 export function recordApiReceipt(account:string, at:number, cwd:string, actor:string|undefined, model:string,
-  tokens:Record<string,number|null>, id?:string, estimate?:ReceiptCost, claudeSource?:string, telemetry?:RequestTiming){
+  tokens:Record<string,number|null>, id?:string, estimate?:ReceiptCost, claudeSource?:string, telemetry?:Attribution & Partial<RequestTiming>){
   try {
     // The bridge's message ID also appears in the native Claude transcript.
     const event=claudeSource && id ? 'claude:'+JSON.stringify([claudeSource,id]) : receiptDigest('response',id||randomUUID());
@@ -29,18 +29,49 @@ export const unindexedGatewayReceipt = `CASE WHEN event GLOB 'claude:*' THEN NOT
       ) ELSE 1 END`;
 
 type Attribution = {engine:string;tab?:string;native?:string|null;turn?:string;effort?:string;project?:string};
-export type RequestTiming = Attribution & {stream:boolean;ttft?:number;duration:number;http?:number;retry?:number;
+export type RequestTiming = Attribution & {stream:boolean;tools?:number;settled?:boolean;ttft?:number;duration:number;http?:number;retry?:number;
   status:'success'|'failed'|'interrupted'|'unknown';write?:number;logical?:string};
 
 // Keep only numeric timing data, never the event, content or HTTP headers.
 export function requestTimer(account:string|undefined,at:number,cwd:string,actor:string|undefined,model:string,
   origin:Attribution,stream:boolean,claudeSource?:string) {
   let ttft:number|undefined,terminal=false,failed=false,settled=false;
+  let tools:number|undefined;
+  const indices=new Set<number>();
+  let invalid=false;
+  function toolIndex(i:unknown){
+    if(typeof i!=='number'||!Number.isSafeInteger(i)||i<0||i>=4096) invalid=true;
+    else indices.add(i);
+  }
   let received:{tokens:Record<string,number|null>;id?:string;estimate?:ReceiptCost;write?:number}|undefined;
   return {
     observe(event:any){
-      if(!stream || !event)return;
+      if(!event)return;
       const choice=event.choices?.[0];
+      const response=event.type==='response.completed'?event.response:!stream?event:undefined;
+      if(Array.isArray(response?.output) && response.output.length<=4096 && response.status!=='incomplete'){
+        const calls=new Set<string>();
+        for(const item of response.output){
+          if(typeof item?.type!=='string'){invalid=true;break;}
+          if(item.type==='function_call'||item.type==='custom_tool_call'){
+            const id=item.call_id??item.id;
+            if(typeof id!=='string'||!id){invalid=true;break;}
+            calls.add(id);
+          }
+        }
+        if(!invalid) tools=calls.size;
+      }
+      if(event.type==='content_block_start' && event.content_block?.type==='tool_use') toolIndex(event.index);
+      if(event.type==='message_stop' && !invalid) tools=indices.size;
+      if(!stream && event.type==='message' && Array.isArray(event.content))
+        tools=event.content.filter((b:any)=>b?.type==='tool_use').length;
+      if(event.choices?.length>1) invalid=true;
+      if(Array.isArray(choice?.delta?.tool_calls)) for(const call of choice.delta.tool_calls) toolIndex(call?.index);
+      if(choice?.finish_reason && !invalid && event.choices.length===1){
+        if(Array.isArray(choice.message?.tool_calls)) tools=choice.message.tool_calls.length;
+        else if(indices.size || choice.finish_reason==='stop' && !choice.message?.function_call) tools=indices.size;
+      }
+      if(!stream)return;
       if(ttft===undefined && ((event.type==='response.output_text.delta' && event.delta) ||
         event.delta?.text || choice?.delta?.content || event.candidates?.[0]?.content?.parts?.[0]?.text))
         ttft=Math.max(0,Date.now()-at);
@@ -56,7 +87,7 @@ export function requestTimer(account:string|undefined,at:number,cwd:string,actor
       const status=!http||http>=400||failed?'failed':!complete?'interrupted':
         terminal||received?'success':stream?'interrupted':'unknown';
       recordApiReceipt(account,at,cwd,actor,model,received?.tokens??{},received?.id,received?.estimate,claudeSource,
-        {...origin,status,http,ttft,duration:Math.max(0,Date.now()-at),stream,retry,write:received?.write});
+        {...origin,status,http,ttft,tools:status==='success'&&!invalid?tools:undefined,duration:Math.max(0,Date.now()-at),stream,retry,write:received?.write});
     },
   };
 }

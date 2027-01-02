@@ -409,6 +409,8 @@ it('uses the plot for calendar time and plots total tokens by default', async ()
 
 it('keeps weekly estimates in the same narrow amount cell without changing its numeric value', () => {
   const row = { ...metric, cost: 90.44, weeklyQuota: 3.44 } as Parameters<typeof tableValue>[0];
+  expect(tableValue({ ...row, tools: 2, toolsPartial: true }, 'tools')).toBe('≥2');
+  expect(tableValue({ ...row, tools: 0 }, 'tools')).toBe('0');
   expect(tableValue(row, 'cost', true)).toBe('90.44\n(3.44%)');
   expect(tableValue({ ...row, weeklyQuotaMixed: true }, 'cost')).toBe('90.44');
   expect(tableValue({ ...row, weeklyQuota: null }, 'cost')).toBe('90.44');

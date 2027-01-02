@@ -17,21 +17,36 @@ export function readCallTrace(home: string, remote: string): CallTrace | undefin
       buf = Buffer.alloc(stat.size - start);
     const bytes = readSync(fd, buf, 0, buf.length, start);
     const result: CallTrace = { calls: [], events: [], limited: start > 0 || bytes < buf.length };
+    // A native step can have several parallel tool_call events. Do not count results,
+    // or close the last in-flight step as a zero just because we reached EOF.
+    let step: {turn:number; calls:number} | undefined;
+    function closeStep() {
+      if (step) result.calls[result.calls.length-1].tools ??= step.calls;
+      step=undefined;
+    }
     let pos = start ? buf.indexOf(10) + 1 : 0;
     for (let end = buf.indexOf(10, pos); end >= 0 && end < bytes; end = buf.indexOf(10, pos)) {
-      const line = buf.toString('utf8', pos, Math.min(end, pos + 8192));
+      const line = buf.toString('utf8', pos, Math.min(end, pos + 256 * 1024));
       pos = end + 1;
-      if (!/"kind"\s*:\s*"(model_call|transcript_edit|compaction)"/.test(line)) continue;
+      if (!/"kind"\s*:\s*"(model_call|transcript_edit|compaction|tool_call|turn_end|user)"/.test(line)) continue;
       let x;
       try {
         x = JSON.parse(line);
       } catch {
+        step=undefined;
         result.limited = true;
         continue;
       }
       const at = typeof x?.ts === 'number' ? Math.round(x.ts * 1000) : NaN;
       if (!Number.isSafeInteger(at) || at <= 0 || at > 8640000000000000) continue;
-      if (x.kind === 'model_call') {
+      if (x.kind === 'tool_call') {
+        if (step && x.turn===step.turn) step.calls++;
+      } else if (x.kind === 'turn_end' || x.kind === 'user') {
+        if(x.kind==='user' || step?.turn===x.turn) closeStep();
+      } else if (x.kind === 'model_call') {
+        closeStep();
+        if (Number.isSafeInteger(x.turn) && x.status==='completed' && !x.incomplete)
+          step={turn:x.turn,calls:0};
         const model = x.model ?? x.request_model;
         result.calls.push({
           at,

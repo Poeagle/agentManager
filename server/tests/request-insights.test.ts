@@ -425,3 +425,12 @@ it('keeps daily allocations stable across filters and rejects an overdrawn day w
   const r=summarizeInsights({...query,until:5*day,model:'0'},[],facts);
   expect(r.summary.weeklyQuota).toBe(2);
 });
+
+it('never puts a whole-turn tool count in a request or partial time slice',()=>{
+ const records=[{...row(1000,15),turn:'x',turnTools:3,model:'m'},
+   {...row(2000,25),turn:'x',turnTools:0,model:'m'}];
+ const report=summarizeInsights({...query,group:'model'},[],records,false);
+ expect(report.summary.tools).toBe(3);
+ expect(report.points[0].tools).toBeNull();
+ expect(report.points[0].groups?.[0].tools).toBeNull();
+});

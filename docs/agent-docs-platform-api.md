@@ -1,5 +1,7 @@
 # `agent-docs` 全平台能力设计
 
+7.127.0 `upstream.insights` 汇总、分组与趋势的 `toolsPartial=true` 表示工具计数为下限。`tools=null` 表示没有采集证据，零表示有证据且无调用。工具调用不是成功执行次数。查询权限不变。
+
 7.126.0 `upstream.insights` 增加 `provider` 组合维度。使用 `group=provider` 或 `breakdowns=1&interactive=1` 获取可选组合，以返回的 ID 精确匹配账号或渠道及其模型。`interactive=1` 需要 `breakdowns=1`，仅计算交互界面所需维度，`choices` 允许追加同维度选项，其数据不计入当前筛选合计。轨迹的请求和事件上限分别增至 5 万，截断时检查 `limited`。
 
 用量分析通过服务端从 SQLite 读取已采集的请求和分钟额度。轨迹中的 `calls[].output` 可为空，输入与输出均已知时才能相加展示总 Token。

@@ -13,6 +13,27 @@ import { subscriptionAlias } from './environments.js';
 import { responseUsage } from '../response-usage.js';
 import type { AgentStatistics } from '../types.js';
 
+// Tariff group names are the actual request models, not the current binding.
+// Never assign one model to a mixed turn or a partially priced settlement.
+function settledModel({tokens,requests,cost}: Pick<AgentStatistics,'tokens'|'requests'|'cost'>) {
+  const groups=cost?.tariffs;
+  if(!tokens || !cost?.complete || !Array.isArray(groups) || !groups.length) return null;
+  const model=groups[0]?.model;
+  if(typeof model!=='string' || !model.trim()) return null;
+  let n=0,input=0,cache=0,output=0;
+  for(const g of groups){
+    const t=g?.tokens;
+    if(g?.model!==model || !t || !Number.isSafeInteger(g.requests) || g.requests<=0 ||
+      ![t.input,t.cache,t.write5,t.write60,t.output].every(v=>Number.isSafeInteger(v)&&v>=0)) return null;
+    n+=g.requests;
+    input+=t.input+t.cache+t.write5+t.write60;
+    cache+=t.cache;
+    output+=t.output;
+  }
+  return n===requests && input===tokens.input_tokens && cache===tokens.cached_input_tokens &&
+    output===tokens.output_tokens && (tokens.total_tokens==null || input+output===tokens.total_tokens) ? model : null;
+}
+
 // The shared gateway bypasses CODEX_HOME. This is the only durable request
 // source for those calls, including after a session is closed or replaced.
 export function initSubscriptionUsage(db: Database.Database) {
@@ -90,6 +111,36 @@ export function initSubscriptionUsage(db: Database.Database) {
       FROM matches m WHERE subscription_receipts.seq=m.seq AND m.nr=1 AND m.nc=1`);
     })();
   }
+  // Keep background reconciliation off the full receipt table.
+  db.exec(`CREATE INDEX IF NOT EXISTS subscription_unresolved_model ON subscription_receipts(seq)
+    WHERE identity='api' AND model IS NULL AND estimate IS NOT NULL`);
+}
+
+// Repair only missing metadata, outside startup migrations. Preserve the original
+// counters and pricing evidence and commit each bounded page atomically.
+export async function repairSettlementModels(signal:AbortSignal) {
+  const db=getDb();
+  if(!db.prepare("SELECT 1 FROM sqlite_master WHERE name='subscription_receipts'").get())return;
+  const read=db.prepare(`SELECT seq,requests,tokens,estimate FROM subscription_receipts
+    WHERE identity='api' AND model IS NULL AND estimate IS NOT NULL AND seq>? AND json_valid(tokens)
+      AND CASE WHEN json_valid(estimate) THEN json_type(estimate,'$.tariffs')='array' END ORDER BY seq LIMIT 64`);
+  const save=db.prepare(`UPDATE subscription_receipts SET model=?,telemetry=json_set(coalesce(telemetry,'{}'),'$.settled',json('true'))
+      WHERE seq=? AND model IS NULL AND requests=? AND tokens=? AND estimate=?`);
+  let cursor=0;
+  while(!signal.aborted){
+    const rows=read.all(cursor) as {seq:number;requests:number;tokens:string;estimate:string}[];
+    if(!rows.length)break;
+    db.transaction(()=>{
+      for(const row of rows){
+        const model=settledModel({requests:row.requests,tokens:JSON.parse(row.tokens),cost:JSON.parse(row.estimate)});
+        if(model)save.run(model,row.seq,row.requests,row.tokens,row.estimate);
+        cursor=row.seq;
+      }
+    })();
+    if(rows.length<64)break;
+    await new Promise<void>(resolve=>setImmediate(resolve));
+  }
+
 }
 
 export function observeSubscription(response:Response, account:string, model:string, at:number,
@@ -128,7 +179,8 @@ export function importSubscriptionUsage(account:string) {
   const identity=api?'api':db.prepare('SELECT identity FROM codex_account_status WHERE account=?').pluck().get(account)
     ??db.prepare('SELECT identity FROM codex_usage_sources WHERE account=?').pluck().get(account);
   if(typeof identity!=='string')return;
-  const save=db.prepare(insert);
+  const save=db.prepare(`INSERT INTO subscription_receipts(account,identity,event,at,cwd,actor,model,requests,tokens,estimate,telemetry)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(account,identity,event) DO NOTHING`);
   const done=db.prepare('DELETE FROM subscription_usage_import WHERE rowid=?');
   for(const job of jobs){
     let journal:Database.Database|undefined;
@@ -155,7 +207,8 @@ export function importSubscriptionUsage(account:string) {
           if(!(at<job.cutoff)||!stats.tokens||!stats.requests)continue;
           const estimate=stats.cost?.complete&&(api||stats.cost.unit==='USD')?JSON.stringify(stats.cost):null;
           save.run(account,identity,digest(job.agent,job.native,row.seq),at,job.cwd,job.shared?null:job.owner,
-            null,stats.requests,JSON.stringify(stats.tokens),estimate,null);
+            settledModel(stats),stats.requests,JSON.stringify(stats.tokens),estimate,
+            JSON.stringify({engine:job.agent,settled:true,tools:Number.isSafeInteger(stats.tool_calls)&&stats.tool_calls>=0?stats.tool_calls:undefined}));
         }
         if(rows.length<128)done.run(job.rowid);
         else db.prepare('UPDATE subscription_usage_import SET cursor=? WHERE rowid=?').run(rows.at(-1)!.seq,job.rowid);

@@ -63,6 +63,8 @@ export interface InsightMetrics {
   costByUnit?: UnitCost[];
   requests: number;
   tools: number | null;
+  /** Only a subset of these requests reported tool counts. */
+  toolsPartial?: boolean;
   unit?: string;
   cached: number;
   counted: number;

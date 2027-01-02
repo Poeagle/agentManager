@@ -6,7 +6,7 @@ import type {
   InsightQuery,
   TimelineEvent,
 } from '../shared/request-insights.js';
-import { agentForSession, type AgentContext } from './agents/index.js';
+import { agentContext, agentForSession, type AgentContext, type AgentSession } from './agents/index.js';
 import { reportSource } from './session-statistics.js';
 import { statisticsSchemas } from '../db/statistics-database.js';
 import { tabUsageSourcesSql } from './session-usage-report.js';
@@ -21,6 +21,69 @@ function trace(context: AgentContext) {
     return { calls: [], events: [], limited: true };
   }
 }
+// Reconcile only unique observations in the verified binding. Never assign a turn
+// total to a request, or use time proximity alone as evidence of identity.
+export function recoverTraceTools(ctx: AgentContext, series = trace(ctx)) {
+  if (!ctx.session.id || !ctx.nativeId || !series?.calls.length) return 0;
+  const db = getDb();
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='subscription_receipts'").get()) return 0;
+  const rows = db.prepare(`SELECT seq,at,model,tokens,telemetry FROM subscription_receipts
+    WHERE telemetry IS NOT NULL AND identity IN ('api','attempt') AND json_extract(telemetry,'$.tab')=?
+      AND telemetry->>'$.engine'=? AND telemetry->>'$.native'=? AND telemetry->>'$.project' IS ?
+      AND requests=1 ORDER BY at DESC LIMIT 10001`).all(ctx.session.id,agentForSession(ctx.session).descriptor.id,
+        ctx.nativeId,ctx.session.project_id??null) as {seq:number;at:number;model:string;tokens:string;telemetry:string}[];
+  if (!rows.length || rows.length>10000) return 0;
+  const key=(model:string,input:number,read:number,output:number,second:number)=>JSON.stringify([model,input,read,output,second]);
+  const byUsage=new Map<string,typeof rows>();
+  for (const row of rows) {
+    const t=JSON.parse(row.tokens);
+    const k=key(row.model,t.input_tokens,t.cached_input_tokens,t.output_tokens,Math.floor(row.at/1000));
+    if (!byUsage.has(k)) byUsage.set(k,[]);
+    byUsage.get(k)!.push(row);
+  }
+  const matches=new Map<number,{row:typeof rows[number];tools?:number}>();
+  for (const c of series.calls) {
+    if (c.turn || c.duration==null || !c.model || c.input==null || c.read==null || c.output==null) continue;
+    const {model,input,read,output}=c;
+    const start=c.at-c.duration;
+    const second=Math.floor(start/1000);
+    const candidates=[second-1,second,second+1].flatMap(t=>
+      byUsage.get(key(model,input,read,output,t))??[]).filter(r=>Math.abs(r.at-start)<=1000);
+    if (candidates.length!==1) {
+      for (const row of candidates) matches.set(row.seq,{row});
+      continue;
+    }
+    const row=candidates[0];
+    const tools=matches.has(row.seq)||c.status!=='success'?undefined:c.tools;
+    matches.set(row.seq,{row,tools});
+  }
+  const save=db.prepare(`UPDATE subscription_receipts SET telemetry=json_set(telemetry,'$.tools',?)
+    WHERE seq=? AND telemetry=? AND json_extract(telemetry,'$.tools') IS NULL AND identity='api'`);
+  return db.transaction(()=>{
+    let changed=0;
+    for (const {row,tools} of matches.values()) if (tools!=null && JSON.parse(row.telemetry).tools==null)
+      changed+=save.run(tools,row.seq,row.telemetry).changes;
+    return changed;
+  })();
+}
+
+// The existing repair worker handles still-bound pre-upgrade journals off the UI thread.
+export async function repairTraceTools(signal: AbortSignal) {
+  const db=getDb();
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='subscription_receipts'").get()) return;
+  const sessions=db.prepare(`SELECT id,agent_id,native_session_id,agent_environment_id,created_by_user_id,project_id
+    FROM sessions s WHERE native_session_id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM subscription_receipts WHERE telemetry IS NOT NULL AND identity IN ('api','attempt')
+        AND json_extract(telemetry,'$.tab')=s.id AND telemetry->>'$.native'=s.native_session_id
+        AND telemetry->>'$.engine'=s.agent_id AND telemetry->>'$.tools' IS NULL)
+    ORDER BY s.rowid DESC LIMIT 128`).all() as AgentSession[];
+  for (const session of sessions) {
+    if (signal.aborted) break;
+    if (agentForSession(session).statistics.callTrace) recoverTraceTools(agentContext(session));
+    await new Promise<void>(resolve=>setImmediate(resolve));
+  }
+}
+
 // The caller owns the successful switch transaction. Never retain history bodies.
 export function retainTrace(
   ctx: AgentContext,
@@ -34,6 +97,10 @@ export function retainTrace(
   const events: TimelineEvent[] = kind === 'engine' ? [] : [{ at, kind }];
   if (engine !== target) events.push({ kind: 'engine', at, before: engine, after: target });
   const previous = trace(ctx);
+  if (previous) {
+    try { recoverTraceTools(ctx,previous); }
+    catch { console.warn('Could not reconcile historical tool counts before archiving'); }
+  }
   getDb()
     .prepare(
       `INSERT INTO tab_usage_transitions(tab,source,owner,project,at,events,trace)
@@ -148,6 +215,7 @@ export function agentTimeline(
       at: f.at,
       source,
       model: f.model,
+      tools: f.tools,
       engine: f.engine ?? engines.get(source),
       ...(f.settled ? { turn: true, requests: f.requests } : {}),
       input: f.tokens.input_tokens ?? null,

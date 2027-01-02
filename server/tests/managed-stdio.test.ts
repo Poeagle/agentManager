@@ -486,7 +486,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(
       'data: {"type":"response.created"}\n\ndata: {"type":"response.output_text.delta","delta":"do not log"}\n\n' +
       'data: ' + JSON.stringify({ type: 'response.completed', response: {
-        id: 'shared-result', usage: { input_tokens: 100, output_tokens: 10 },
+        id: 'shared-result', output: [{type:'function_call',call_id:'tool-1'}], usage: { input_tokens: 100, output_tokens: 10 },
       } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } }));
     try {
       for (let i = 0; i < 2; i++) {
@@ -504,7 +504,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       const receipts = () => getDb().prepare(`SELECT identity,tokens,telemetry FROM subscription_receipts ORDER BY seq`)
         .all() as {identity:string;tokens:string;telemetry:string}[];
       expect(JSON.parse(receipts()[0].telemetry)).toMatchObject({engine:agent, tab:'perf-tab', native:'perf-native',
-        turn:'perf-turn', status:'success', http:200, ttft:expect.any(Number), duration:expect.any(Number), stream:true});
+        turn:'perf-turn', tools:1, status:'success', http:200, ttft:expect.any(Number), duration:expect.any(Number), stream:true});
       upstream.mockResolvedValueOnce(new Response('secret',{status:429}))
         .mockResolvedValueOnce(new Response('data: {"type":"response.output_text.delta","delta":"secret"}\n\n',
           {headers:{'content-type':'text/event-stream'}}))

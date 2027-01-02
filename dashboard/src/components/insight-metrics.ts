@@ -114,6 +114,7 @@ function value(row: InsightMetrics, k: Metric, phone = false) {
     (row.requests === row.unknown && ['failed', 'success', 'interrupted', 'throttled'].includes(k))
   )
     return '—';
+  if (k === 'tools' && row.toolsPartial) return '≥' + v.toLocaleString('en-US');
   if (k === 'requests' || k === 'tools') return v.toLocaleString('en-US');
   if (k === 'weeklyQuota')
     return (row.weeklyQuotaPartial ? '≈' : '') + (v > 0 && v < 0.01 ? '<0.01%' : usagePercent(v, 2));

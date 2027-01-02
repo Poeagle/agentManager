@@ -3,6 +3,7 @@ import {closeDb, getDb, openWorkerDatabase} from '../db/index.js';
 import {refreshDailyStatistics} from '../db/statistics-daily.js';
 import {agentDescriptors, getAgent} from './agents/index.js';
 import {yieldPriceRepair} from './agents/session-fact-values.js';
+import {repairTraceTools} from './agent-timeline.js';
 import {loadModelPricing} from './agents/model-pricing.js';
 
 export type PriceRepairReply = {changed: number} | {agent: string; environment: string};
@@ -33,6 +34,7 @@ async function repair() {
     if (!refreshDailyStatistics(db, 1)) break;
     await yieldPriceRepair(true);
   }
+  if (!controller.signal.aborted) await repairTraceTools(controller.signal);
   port.postMessage({changed} satisfies PriceRepairReply);
 }
 

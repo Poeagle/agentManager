@@ -204,17 +204,18 @@ function gatewayReceipts(db:Database.Database,projects=false) {
 // Use the ledger's active identity, never a path or key name as proof of ownership.
 function* sharedReceipts(db:Database.Database,params:{start:number;end:number;limit:number;owner:string},global:boolean):Generator<Fact>{
   if(params.limit<=0||!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_sources'").get())return;
-  const rows=dailyStatement(db,`SELECT j.seq,j.account,j.at,j.model,j.tokens,j.estimate,j.requests,j.actor,
+  const rows=dailyStatement(db,`SELECT j.seq,j.account,j.at,j.model,j.tokens,j.estimate,j.requests,j.actor,j.telemetry,
     (SELECT CASE WHEN count(*)=1 THEN min(id) END FROM projects WHERE path=j.cwd AND j.cwd<>'') project
     FROM codex_usage_sources s CROSS JOIN subscription_receipts j ON j.account=s.account AND j.identity=s.identity
     WHERE (s.account='native' OR s.account LIKE 'account:%') AND j.identity NOT IN ('api','attempt')
     AND j.at>=@start AND j.at<@end ${global?'':'AND j.actor=@owner AND j.customer_key_id IS NULL'}
     ORDER BY j.at DESC LIMIT @limit`);
   for(const row of rows.iterate(params) as Iterable<{seq:number;account:string;at:number;model:string|null;
-      tokens:string;estimate:string|null;requests:number;actor:string|null;project:string|null}>){
+      tokens:string;estimate:string|null;requests:number;actor:string|null;project:string|null;telemetry:string|null}>){
     const tokens=JSON.parse(row.tokens);
     const estimate=subscriptionEstimate(row,tokens);
-    yield {id:'g'+row.seq,account:row.account,at:row.at,model:row.model??undefined,tokens,requests:row.requests,
+    const m=row.telemetry?JSON.parse(row.telemetry):undefined;
+    yield {engine:m?.engine,tools:m?.tools,settled:m?.settled,id:'g'+row.seq,account:row.account,at:row.at,model:row.model??undefined,tokens,requests:row.requests,
       project:row.project??undefined,user:global?row.actor??undefined:undefined,key:'',
       cost:estimate?{unit:'USD',amount:estimate.amount,breakdown:estimate.breakdown}:undefined,
       quotaWeight:estimate?.amount??null};
@@ -227,7 +228,8 @@ export const dailyLedger = {
   // Personal and tab queries must not import external rows or infer ownership.
   // Resolve only an already-authorized receipt, at the account ledger tariff.
   quotaLookup(db:Database.Database) {
-    if(!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_records'").get())return;
+    if(!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_records'").get() ||
+       !db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_conflicts'").get())return;
     const lookup=dailyStatement(db,`SELECT model,tier FROM codex_usage_records l
       WHERE account=@account AND event_id=unhex(@key) AND day IS NOT NULL
         AND (@account<>'native' OR provider IS NOT 'native') AND metadata->>'$._session'=@session

@@ -211,6 +211,7 @@ export function scopedReceipts(q: InsightQuery, { viewer, context, quota }: Insi
           at: r.at,
           requests: 1,
           timing,
+          tools: timing.tools,
           turn: timing.turn,
           agent: q.agent,
           engine: timing.engine,
@@ -290,8 +291,14 @@ export function scopedReceipts(q: InsightQuery, { viewer, context, quota }: Insi
           (row.cost == null || detail.every((c) => c.cost));
         if (verified.length && complete && new Set(verified.map((c) => c.turn)).size === 1) {
           // Keep tool counts at the turn boundary; never attribute them to an arbitrary call.
-          if (visible.length === detail.length && !filtered && row.tools != null)
-            detail[0].turnTools = row.tools;
+          if (visible.length === detail.length && !filtered && row.tools != null && detail.some(c=>c.tools==null)) {
+            const known=detail.reduce((n,c)=>n+(c.tools??0),0);
+            const missing=detail.filter(c=>c.tools==null);
+            if(row.tools>=known){
+              missing[0].turnTools=row.tools-known;
+              for(const c of missing.slice(1)) c.turnTools=0;
+            }
+          }
           facts.push(...visible);
         } else if (!detail.length || q.timeline) {
           if (inside(row.at)) facts.push(row);
@@ -396,6 +403,8 @@ export function scopedReceipts(q: InsightQuery, { viewer, context, quota }: Insi
         requests: r.requests,
         model: r.model,
         engine: m?.engine,
+        tools: m?.tools,
+        settled: m?.settled,
         account: account(dailyLedger.agent, r.account === 'provider:native' ? 'native' : r.account),
         session: m?.native ?? undefined,
         agent: m?.tab,

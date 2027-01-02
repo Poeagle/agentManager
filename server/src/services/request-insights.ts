@@ -155,6 +155,7 @@ function aggregate(rows: Fact[], span: number, whole = false): InsightMetrics {
     counted = 0,
     knownInput = 0,
     knownRead = 0;
+  let missingTools=false;
   let quotaAccount: string | undefined,
     quotaMixed = false;
   let weeklyQuota: number | null | undefined,
@@ -186,6 +187,7 @@ function aggregate(rows: Fact[], span: number, whole = false): InsightMetrics {
     }
     const calls = row.tools ?? (whole ? row.turnTools : undefined);
     if (calls != null) tools = (tools ?? 0) + calls;
+    else missingTools=true;
     const b = price?.breakdown;
     if (b?.input != null) inputCost = (inputCost ?? 0) + b.input;
     if (b?.cache != null) cacheCost = (cacheCost ?? 0) + b.cache;
@@ -254,6 +256,7 @@ function aggregate(rows: Fact[], span: number, whole = false): InsightMetrics {
     cached,
     counted,
     tools,
+    toolsPartial: tools!=null && missingTools || undefined,
     weeklyQuota: quotaMixed ? null : weeklyQuota,
     weeklyQuotaMixed: quotaMixed || undefined,
     weeklyQuotaPartial: !quotaMixed && missingQuota && weeklyQuota != null ? true : undefined,
@@ -507,6 +510,7 @@ function compactRanks(rows: Fact[]) {
     const prev = last.get(f.session);
     if (
       prev &&
+      (prev.tools == null) === (f.tools == null) &&
       prev.model === f.model &&
       prev.project === f.project &&
       prev.agent === f.agent &&
@@ -812,9 +816,9 @@ export function summarizeInsights(
     if (!id && dimension === 'engine') return '未记录 Agent';
     return id ? (name ?? id) : '未归属';
   }
-  function rank(entries: Map<string, Fact[]>, period: number, limit: number) {
+  function rank(entries: Map<string, Fact[]>, period: number, limit: number, whole = false) {
     return [...entries]
-      .map(([id, records]) => ({ id, name: groupName(id), ...aggregate(records, period, true) }))
+      .map(([id, records]) => ({ id, name: groupName(id), ...aggregate(records, period, whole) }))
       .sort((a, b) => (b.cost ?? 0) - (a.cost ?? 0) || b.requests - a.requests)
       .slice(0, limit);
   }
@@ -855,12 +859,15 @@ export function summarizeInsights(
   const choices: InsightReport['choices'] = query.interactive ? {} : undefined;
   for (dimension of requested) {
     const entries = distribution(rankRows);
+    // Turn-only evidence is safe in a ranking only when the entire turn stays in one group.
+    const whole = !rankRows.some(f => f.turnTools != null) || entries.size === 1 ||
+      dimension === 'agent' || dimension === 'engine' || dimension === 'session' || dimension === 'project';
     if (choices && filters.some((f) => f.field === dimension)) {
       const others = alternatives.get(dimension);
       const extra = others ? rank(distribution(compactRanks(others)), span, 1000) : [];
-      choices[dimension] = [...rank(entries, span, 1000), ...extra].slice(0, 1000);
+      choices[dimension] = [...rank(entries, span, 1000, whole), ...extra].slice(0, 1000);
     }
-    rankings.set(dimension, { groups: rank(entries, span, 500), moreGroups: entries.size > 500 });
+    rankings.set(dimension, { groups: rank(entries, span, 500, whole), moreGroups: entries.size > 500 });
   }
   names = { ...names };
   const activity = query.breakdowns && !query.interactive ? 'session' : query.group;
@@ -893,7 +900,7 @@ export function summarizeInsights(
         continue;
       }
       const period = interval === 'request' || interval === 'turn' ? 0 : point.until - point.at;
-      const groups = rank(slice, period, limit);
+      const groups = rank(slice, period, limit, interval === 'turn' && slice.size === 1);
       if (breakdowns) slices.push({ groups, moreGroups: slice.size > limit });
       else {
         point.groups = groups;
@@ -1075,6 +1082,8 @@ export function readInsights(query: InsightQuery, access?: InsightAccess) {
         model: row.model,
         user: row.actor ?? undefined,
         engine: m?.engine,
+        tools: m?.tools,
+        settled: m?.settled,
         session: m?.native ?? undefined,
         turn: m?.turn,
         agent: m?.tab,

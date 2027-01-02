@@ -506,6 +506,19 @@ for history in ([], [{'role': 'user', 'content': 'original task'}, {'role': 'ass
   );
 });
 
+it('keeps only tool identities on the private accounting channel',()=>{
+  const result=spawnSync('python3',['-I','-B','-c',`
+import runpy,json
+from types import SimpleNamespace
+frames=[]
+receipt=runpy.run_path('src/data/freehand_acp.py')['DirectReceipt'](SimpleNamespace(send=frames.append),1)
+receipt.observe(json.dumps(dict(type='response.completed',response=dict(usage={},output=[dict(type='message',content='private'),dict(type='function_call',call_id='one',arguments='private')]))))
+assert frames[0]['event']['response']['output']==[{'type':'function_call','call_id':'one'}]
+assert 'private' not in json.dumps(frames)
+`],{encoding:'utf8'});
+  expect(result.status,result.stderr).toBe(0);
+});
+
 it('delivers streamed and JSON replies exactly once across model calls', () => {
   const result = spawnSync(
     'python3',

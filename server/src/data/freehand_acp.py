@@ -448,10 +448,26 @@ class DirectReceipt:
         if kind in ("response.completed", "response.incomplete"):
             response = event.get("response") or {}
             event = dict(type=kind, response=dict(id=response.get("id"), usage=response.get("usage")))
+            output = response.get("output")
+            if kind == "response.completed" and response.get("status") != "incomplete" and isinstance(output, list) and len(output) <= 4096 and all(
+                    isinstance(item, dict) and isinstance(item.get("type"), str) for item in output):
+                # Keep only opaque identities for deduplication; never send tool arguments or text.
+                event["response"]["output"] = [dict(type=item["type"], call_id=item.get("call_id") or item.get("id"))
+                                               for item in output if item["type"] in ("function_call", "custom_tool_call")]
         elif kind in ("message", "message_start"):
             msg = event.get("message", event)
             record = dict(id=msg.get("id"), usage=msg.get("usage"))
             event = dict(type=kind, message=record) if kind == "message_start" else dict(type=kind, **record)
+        elif event.get("choices") and len(event["choices"]) == 1 and event["choices"][0].get("finish_reason"):
+            choice = event["choices"][0]
+            calls = (choice.get("message") or {}).get("tool_calls")
+            reduced = dict(finish_reason=choice.get("finish_reason"))
+            delta_calls = (choice.get("delta") or {}).get("tool_calls")
+            if isinstance(delta_calls, list) and len(delta_calls) <= 4096:
+                reduced["delta"] = dict(tool_calls=[dict(index=c.get("index")) for c in delta_calls if isinstance(c, dict)])
+            if isinstance(calls, list) and len(calls) <= 4096:
+                reduced["message"] = dict(tool_calls=[{} for _ in calls])
+            event = dict(id=event.get("id"), usage=event.get("usage"), choices=[reduced])
         elif event.get("choices") and not event.get("usage"):
             delta = event["choices"][0].get("delta") or {}
             if not delta.get("tool_calls") and not delta.get("reasoning_content"):

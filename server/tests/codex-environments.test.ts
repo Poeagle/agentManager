@@ -39,6 +39,39 @@ describe('Codex account environments and platform ACLs',()=>{
   await app.register(sessionRoutes,{prefix:'/api'});
  });
  afterEach(async()=>{await app.close();await stopUsageJobs();db.cleanup();vi.restoreAllMocks();vi.unstubAllEnvs();vi.unstubAllGlobals();});
+ it('restores only fully verified tariff models without changing historical costs or splitting turns',async()=>{
+  const {initSubscriptionUsage}=await import('../src/services/agents/codex/subscription-usage.js');
+  const d=getDb();initSubscriptionUsage(d);
+  const insert=d.prepare(`INSERT INTO subscription_receipts(account,identity,event,at,cwd,requests,tokens,estimate)
+    VALUES('provider:test','api',?,1000,'',2,?,?)`);
+  const group={model:'small',requests:1,tokens:{input:4,cache:5,output:2,write5:1,write60:0}};
+  for(const [id,tariffs] of [[1,[group,group]],[2,[group]],[3,[group,{...group,model:'other'}]],[4,[group,{...group,tokens:{...group.tokens,input:1}}]]] as const)
+    insert.run(String(id),JSON.stringify({input_tokens:20,cached_input_tokens:10,output_tokens:4,total_tokens:24}),JSON.stringify({complete:true,amount:1,unit:'USD',tariffs}));
+  const {repairSettlementModels}=await import('../src/services/agents/codex/subscription-usage.js');
+  const signal=new AbortController().signal;
+  d.exec(`CREATE TRIGGER abort_repair AFTER UPDATE OF model ON subscription_receipts BEGIN SELECT RAISE(ABORT,'fixture'); END`);
+  await expect(repairSettlementModels(signal)).rejects.toThrow('fixture');
+  expect(d.prepare('SELECT count(model) FROM subscription_receipts').pluck().get()).toBe(0);
+  d.exec('DROP TRIGGER abort_repair');
+  await repairSettlementModels(signal);await repairSettlementModels(signal);
+  expect(d.prepare('SELECT model FROM subscription_receipts ORDER BY seq').pluck().all()).toEqual(['small',null,null,null]);
+  expect(d.prepare(`SELECT sum(requests) n,sum(estimate->>'$.amount') cost FROM subscription_receipts`).get()).toEqual({n:8,cost:4});
+ });
+ it('persists tool evidence once per response and exposes it in personal insights',async()=>{
+  const {initSubscriptionUsage}=await import('../src/services/agents/codex/subscription-usage.js');
+  const {requestTimer}=await import('../src/services/agents/gateway-receipts.js');
+  const {readInsights,parseInsights}=await import('../src/services/request-insights.js');
+  initSubscriptionUsage(getDb());
+  const at=Date.now()-500;
+  for(const [i,output] of [[{type:'function_call',call_id:'one'},{type:'function_call',call_id:'one'},{type:'custom_tool_call',call_id:'two'}],[],undefined].entries()){
+   const meter=requestTimer('provider:test',at+i,'',owner.id,'small',{engine:'freehand'},true);
+   meter.observe({type:'response.completed',response:{output}});
+   meter.record({total_tokens:10},'res'+i);meter.finish(200,true);
+  }
+  const report=readInsights(parseInsights({scope:'mine',from:String(at),interval:'request'})!,{viewer:owner.id});
+  expect(report.points.map(p=>p.tools)).toEqual([2,0,null]);
+  expect(report.summary).toMatchObject({requests:3,tools:2,toolsPartial:true});
+ });
  it('requires a browser administrator to request deletion of their own Provider agents',async()=>{
   getDb().prepare(`INSERT INTO sessions(id,project_id,task,status,cli_type,agent_environment_id,created_by_user_id)
     VALUES('my-tab','p','','running','codex','native',?)`).run(admin.id);

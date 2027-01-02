@@ -35,6 +35,8 @@ function receiptPricer(){
 }
 
 export async function repairApiReceipts(signal:AbortSignal){
+  const {repairSettlementModels}=await import('./subscription-usage.js');
+  await repairSettlementModels(signal);
   const db=getDb();
   if(!db.prepare("SELECT 1 FROM sqlite_master WHERE name='subscription_receipts'").get())return 0;
   const read=db.prepare(`SELECT seq,account,at,model,tokens,requests,estimate FROM subscription_receipts
