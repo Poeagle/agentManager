@@ -9,7 +9,7 @@
   overflow: auto;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
 }
 .ri-line {
@@ -33,37 +33,16 @@
   text-overflow: ellipsis;
   cursor: pointer;
 }
-.ri-body :is(button:hover, button[aria-pressed='true']:not(.ri-legend)) {
+.ri-body :is(button:hover, button[aria-pressed='true']) {
   background: #4285ff1c;
   color: #3576ed;
 }
-.ri-bar span,
 .ri-body small {
-  opacity: 0.8;
   font-size: 12px;
-}
-.ri-bar span {
-  margin-left: auto;
-}
-.ri-body .ri-legend {
-  border: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.ri-legend[aria-pressed='false'] {
-  opacity: 0.46;
-  text-decoration: line-through;
-}
-.ri-legend i,
-.ri-tip i {
-  width: 14px;
-  height: 3px;
-  border-radius: 2px;
-  display: inline-block;
+  color: var(--text-secondary);
 }
 .ri-plot {
-  margin: 16px 10px 32px 56px;
+  margin: 13px 16px 26px 60px;
   position: relative;
   cursor: crosshair;
   touch-action: pan-y;
@@ -71,14 +50,10 @@
 }
 .ri-track {
   position: relative;
-  height: clamp(100px, 18vh, 195px);
+  height: clamp(105px, 16vh, 154px);
   background: linear-gradient(to bottom, color-mix(in srgb, currentColor 11%, transparent) 1px, transparent 1px)
     top/100% 25%;
   border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent);
-}
-.ri-track + .ri-track {
-  height: 52px;
-  margin-top: 20px;
 }
 .ri-track small {
   position: absolute;
@@ -193,7 +168,7 @@
     min-width: 0;
     width: 100%;
   }
-  .ri-ticks span:nth-child(2):not(:last-child) {
+  .ri-ticks span:not(:first-child):not(:last-child) {
     display: none;
   }
   .ri-body :is(select, button) {
@@ -208,16 +183,17 @@
   --ri-tint: color-mix(in srgb, var(--accent) 12%, transparent);
   font-variant-numeric: tabular-nums;
 }
-.ri-dialog > header {
-  padding-block: 10px;
+.manager-dialog.ri-dialog > header {
+  padding-block: 5px;
   gap: 6px;
   border-bottom: 1px solid var(--border);
 }
 .ri-dialog > div:last-child {
-  height: min(810px, 83dvh);
+  max-height: 82dvh;
   padding-bottom: 6px;
 }
 .ri-toolbar,
+.ri-controls,
 .ri-toolbar button,
 .ri-pages button,
 .ri-entry {
@@ -231,9 +207,17 @@
   flex-wrap: wrap;
   font-size: 13px;
 }
-.ri-toolbar b {
-  font-size: 15px;
-  margin-right: 6px;
+.ri-controls {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.ri-controls > * {
+  max-width: 100%;
+}
+.ri-controls button[aria-pressed='true'],
+.ri-controls button[aria-expanded='true'] {
+  color: var(--accent);
+  background: var(--ri-tint);
 }
 .ri-toolbar :is(button, select),
 .ri-entry,
@@ -282,7 +266,7 @@ button.ri-inline {
 .ri-body input {
   min-height: 26px;
 }
-.ri-body :is(.ri-path, .ri-tabs, .ri-dim, .ri-scroll, .ri-kpis) button {
+.ri-body :is(.ri-path, .ri-dim, .ri-scroll, .ri-kpis) button {
   border: 0;
   border-radius: 4px;
   padding: 3px 6px;
@@ -294,38 +278,24 @@ button.ri-inline {
   color: var(--text-secondary);
 }
 .ri-tabs {
-  border-bottom: 1px solid var(--border);
-  margin: 0;
-  gap: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
 }
-.ri-body .ri-tabs > button {
-  font-weight: 500;
-  border-radius: 0;
-  padding: 5px 8px;
-  border-bottom: 2px solid transparent;
+.ri-toolbar .ri-tabs button {
+  border: none;
   color: var(--text-secondary);
+  padding: 4px 8px;
+  background: none;
 }
-.ri-body .ri-tabs > button[aria-pressed='true'] {
-  background: transparent;
+.ri-toolbar .ri-tabs button[aria-pressed='true'] {
   color: var(--accent);
-  border-bottom-color: currentColor;
-}
-.ri-coverage {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-.ri-coverage summary {
-  cursor: pointer;
-  text-align: right;
-}
-.ri-coverage[open] {
-  flex-basis: 100%;
-  padding: 4px 0;
+  background: var(--ri-tint);
 }
 .ri-kpis {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
-  margin: 10px 0 6px;
+  grid-template-columns: repeat(auto-fit, minmax(124px, 1fr));
+  margin: 6px 0;
   gap: 5px;
 }
 .ri-body .ri-kpis > * {
@@ -346,40 +316,109 @@ button.ri-inline {
 }
 .ri-kpis b {
   font-weight: 600;
-  font-size: clamp(15px, 1.45vw, 20px);
+  font-size: clamp(15px, 1.4vw, 18px);
   text-overflow: ellipsis;
   overflow: hidden;
   max-width: 100%;
 }
 .ri-body .ri-kpis button[aria-pressed='true'],
-.ri-body button[aria-pressed='true']:not(.ri-legend) {
+.ri-body button[aria-pressed='true'] {
   color: var(--accent);
   background: var(--ri-tint);
 }
+.ri-visuals {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.ri-trend {
+  flex: 1;
+  min-width: 0;
+}
 .ri-keys {
-  margin: 0;
-  gap: 2px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+  margin: 4px 0 0 58px;
+}
+.ri-keys span,
+.ri-shares button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ri-keys i,
+.ri-shares button i {
+  height: 8px;
+  width: 8px;
+  border-radius: 2px;
+  flex: none;
+}
+.ri-shares {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  width: min(33%, 370px);
+  padding: 0 10px;
+}
+.ri-shares:only-child {
+  width: min(100%, 440px);
+  margin: auto;
+}
+.ri-shares > i {
+  width: 32%;
+  aspect-ratio: 1;
+  border-radius: 100%;
+  mask: radial-gradient(closest-side, transparent 67%, black 69%);
+}
+.ri-shares > div {
+  flex: 1;
+  min-width: 0;
   font-size: 12px;
 }
-.ri-keys button:only-child {
-  pointer-events: none;
+.ri-shares small {
+  display: block;
+  margin: 0 4px 4px;
 }
-.ri-plot {
-  margin-inline: 65px 24px;
+.ri-body .ri-shares button {
+  width: 100%;
+  max-width: none;
+  border: 0;
+  padding: 2px 4px;
 }
-.ri-track + .ri-track {
-  height: 76px;
+.ri-shares button span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: start;
+}
+.ri-shares button:disabled {
+  cursor: default;
+}
+.ri-ticks span {
+  position: absolute;
+  white-space: nowrap;
+}
+.ri-peak {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.ri-scroll td button.ri-activity {
+  max-width: min(420px, 40vw);
 }
 .ri-empty {
   display: grid;
   place-items: center;
-  min-height: 100px;
+  min-height: 32px;
   font-size: 13px;
   color: var(--text-secondary);
 }
 .ri-dim {
   gap: 4px;
-  margin-top: 14px;
+  margin-top: 6px;
   padding-top: 8px;
   border-top: 1px solid var(--border);
 }
@@ -389,7 +428,7 @@ button.ri-inline {
 .ri-scroll {
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
-  max-height: 30dvh;
+  max-height: 39dvh;
 }
 .ri-scroll :is(th, td) {
   font-variant-numeric: tabular-nums;
@@ -496,27 +535,49 @@ button.ri-inline {
   .ri-dialog > header {
     align-items: flex-start;
   }
-  .ri-dialog > header,
+  .manager-dialog.ri-dialog > header,
   .ri-dialog > div:last-child {
     padding-inline: 9px;
-  }
-  .ri-toolbar b {
-    width: 100%;
-    font-size: 14px;
   }
   .ri-toolbar .ri-fill {
     display: none;
   }
-  .ri-toolbar :is(button, select) {
+  .ri-toolbar :is(button, select),
+  .ri-toolbar .ri-tabs button {
     font-size: 12px;
     padding-inline: 4px;
   }
-  .ri-body .ri-tabs {
-    gap: 1px;
-    font-size: 12px;
+  .ri-toolbar .ri-tabs {
+    gap: 0;
   }
-  .ri-body .ri-tabs > button {
-    padding-inline: 5px;
+  .ri-controls {
+    gap: 3px;
+  }
+  .ri-visuals {
+    flex-direction: column;
+    gap: 4px;
+  }
+  .ri-trend {
+    width: 100%;
+  }
+  .ri-shares {
+    width: min(100%, 360px);
+    padding: 0 3px;
+  }
+  .ri-shares > i {
+    max-width: 92px;
+  }
+  .ri-keys {
+    margin-left: 0;
+  }
+  .ri-peak {
+    margin-left: 0;
+  }
+  .ri-scroll td button.ri-activity {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: 130px;
+    text-align: start;
   }
   .ri-kpis {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -557,6 +618,19 @@ button.ri-inline {
 .manager-ui :is(.daily-usage-table, .phone-ranking-table, .ri-scroll table) :is(td, th, span, button, bdi, strong, b) {
   font-weight: 400;
 }
-.ri-dialog .ri-kpis {
-  grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr));
+@media (max-width: 440px) {
+  .ri-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ri-toolbar .ri-tabs button {
+    padding: 2px 3px;
+    height: 26px;
+  }
+  .ri-toolbar .usage-range-button svg:first-child,
+  .ri-controls button[aria-expanded]:not(.usage-range-button) svg {
+    display: none;
+  }
+  .ri-toolbar .usage-range-button {
+    max-width: 100%;
+  }
 }

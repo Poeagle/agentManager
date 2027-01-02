@@ -239,10 +239,64 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   await usage.click();
   const dialog = page.getByRole('dialog', { name: 'Usage' });
   await expect(dialog.getByRole('tab',{name:'内部转发'})).toHaveCount(1);
-  await dialog.getByRole('button',{name:'全局分析',exact:true}).click();
+  const globalButton=dialog.getByRole('button',{name:'全局分析',exact:true});
+  for (const width of [320,390,1366,900]) {
+    await page.setViewportSize({width,height:900});
+    await expect(globalButton).toBeInViewport({ratio:1});
+    const close=dialog.getByRole('button',{name:'关闭Usage',exact:true});
+    const b=await globalButton.boundingBox();
+    expect(b!.x+b!.width).toBeLessThan((await close.boundingBox())!.x);
+    await globalButton.click({trial:true});
+    await close.click({trial:true});
+  }
+  await globalButton.click();
   const globalAnalysis=page.getByRole('dialog',{name:'全局分析',exact:true});
   await expect(globalAnalysis.getByRole('button',{name:'概览',exact:true})).toBeVisible();
   await globalAnalysis.getByRole('button',{name:'关闭全局分析'}).click();
+  const endpoint='**/api/agent-management/upstreams/insights?**';
+  await page.route(endpoint, async route=>{
+    const metrics=(requests:number)=>({requests,priced:requests,input:requests*9000,output:requests*1000,total:requests*10000,
+      cost:requests*.01,hit:92,rpm:requests/1440,tools:requests*2});
+    const at=Date.UTC(2027,0,1,0);
+    const points=[32,48,115,77,69,91,145,215,78,130].map((n,i)=>({...metrics(n),at:at+i*3600000,until:at+(i+1)*3600000,hit:80+n%20}));
+    const groups=[['Atlas',560],['Nova',255],['Orbit',125],['Spark',60]].map(([name,n])=>({id:name,name,...metrics(Number(n))}));
+    await route.fulfill({json:{points,summary:metrics(1000),options:{model:groups.map(g=>g.id)},groups,
+      keys:[],rows:[],count:1000,page:1,interval:'hour',timezone:'Asia/Shanghai'}});
+  });
+  await globalButton.click();
+  const themes=globalAnalysis.getByRole('group',{name:'分析主题'});
+  await themes.getByRole('button',{name:'请求次数'}).click();
+  const trend=globalAnalysis.getByRole('slider');
+  await expect(trend.locator('rect')).toHaveCount(10);
+  await expect(globalAnalysis).toContainText('峰值 15:00 · 215 次');
+  const shares=globalAnalysis.getByRole('region',{name:'模型 · 请求占比'});
+  await expect(shares.getByRole('button').first()).toContainText('56%');
+  await expect(globalAnalysis.getByRole('table').getByRole('row').nth(1)).toContainText('Atlas');
+  for (const width of [1366,390,320,900]) {
+    await page.setViewportSize({width,height:850});
+    await expect(themes.getByRole('button',{name:'吞吐'})).toBeInViewport({ratio:1});
+    await expect(globalAnalysis.getByRole('button',{name:'关闭全局分析'})).toBeInViewport({ratio:1});
+    expect(await globalAnalysis.locator('header').evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+    const headerCells=globalAnalysis.getByRole('columnheader');
+    await expect(headerCells.nth(2)).toHaveText('请求占比');
+    if (width===390) {
+      await expect(headerCells.nth(2)).toBeInViewport({ratio:1});
+      const refresh=await globalAnalysis.getByRole('button',{name:'刷新',exact:true}).boundingBox();
+      const range=await globalAnalysis.getByRole('button',{name:/^时间范围/}).boundingBox();
+      expect(Math.abs(refresh!.y-range!.y)).toBeLessThan(2);
+    }
+    await globalAnalysis.screenshot({path:test.info().outputPath(`requests-${width}.png`)});
+  }
+  await themes.getByRole('button',{name:'Token'}).click();
+  await expect(trend.locator('rect')).toHaveCount(20);
+  await themes.getByRole('button',{name:'缓存'}).click();
+  await expect(trend.locator('path')).toHaveCount(1);
+  await expect(globalAnalysis.locator('.ri-shares')).toHaveCount(0);
+  await themes.getByRole('button',{name:'请求次数'}).click();
+  await shares.getByRole('button').first().click();
+  await expect(globalAnalysis.getByRole('button',{name:'移除模型'})).toBeVisible();
+  await globalAnalysis.getByRole('button',{name:'关闭全局分析'}).click();
+  await page.unroute(endpoint);
   await expect(dialog.getByRole('tab')).toHaveCount(names.length + 2);
   expect(listRequests).toBe(1);
   await expect(dialog.getByRole('tab', {name: names[0] + ' (63.17)', exact: true})).toBeVisible();

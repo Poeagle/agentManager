@@ -226,6 +226,65 @@ function bucket(at: number, interval: InsightReport['interval'], beijing: boolea
   else d.setDate(d.getDate() + (interval === 'week' ? 7 : 1));
   return [start, d.getTime()];
 }
+// Name the activity visible in this window, not the start time of the original conversation.
+function activityNames(
+  query: InsightQuery,
+  selected: Fact[],
+  available: Fact[],
+  options: InsightReport['options'],
+  groups: InsightReport['groups'],
+  names: InsightReport['names'],
+) {
+  const clock = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: query.timezone,
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
+  for (const field of ['turn', 'session'] as const) {
+    const ids = new Set(options[field]);
+    if (query[field]) ids.add(query[field]);
+    if (query.group === field) for (const group of groups) ids.add(group.id);
+    if (!ids.size) continue;
+    const activity = new Map<string, { first: Fact; last: number; agent?: string; model?: string }>();
+    for (const row of selected) {
+      const id = row[field];
+      if (!id || !ids.has(id)) continue;
+      const item = activity.get(id);
+      if (!item) activity.set(id, { first: row, last: row.at, agent: row.agent, model: row.model });
+      else {
+        item.last = row.at;
+        if (item.agent !== row.agent) item.agent = undefined;
+        if (item.model !== row.model) item.model = undefined;
+      }
+    }
+    // Alternative options still need readable names when a filter excludes their rows.
+    const visible = new Set(activity.keys());
+    for (const row of available) {
+      const id = row[field];
+      if (!id || visible.has(id) || !ids.has(id)) continue;
+      const entry = activity.get(id);
+      if (!entry || row.at < entry.first.at) activity.set(id, { first: row, last: row.at });
+    }
+    const labels = new Map<string, string>();
+    const counts = new Map<string, number>();
+    for (const [id, { first, last, agent, model }] of activity) {
+      const start = clock.format(first.at),
+        end = clock.format(last);
+      const range = start === end ? start : start + '–' + (start.slice(0, 5) === end.slice(0, 5) ? end.slice(-8) : end);
+      const name = agent && names.agent && Object.hasOwn(names.agent, agent) ? names.agent[agent] : undefined;
+      const label = [range, name || model].filter(Boolean).join(' · ');
+      const n = (counts.get(label) ?? 0) + 1;
+      counts.set(label, n);
+      labels.set(id, n === 1 ? label : `${label} (${n})`);
+    }
+    names[field] = { ...names[field], ...Object.fromEntries(labels) };
+    if (query.group === field) for (const group of groups) group.name = labels.get(group.id) ?? group.name;
+  }
+}
 export function summarizeInsights(
   query: InsightQuery,
   keys: InsightReport['keys'],
@@ -235,6 +294,7 @@ export function summarizeInsights(
 ): InsightReport {
   const keyInfo = new Map(keys.map((k) => [k.id, k]));
   const sets = new Map(facets.map((k) => [k, new Set<string>()]));
+  const available: Fact[] = [];
   const selected = facts
     .filter((f) => {
       if (f.at < query.from || f.at >= query.until) return false;
@@ -247,6 +307,7 @@ export function summarizeInsights(
       if (input != null) f.context = input < 32000 ? '<32K' : input < 128000 ? '32K–128K' : '≥128K';
       if (f.tokens.cached_input_tokens != null) f.cacheState = f.tokens.cached_input_tokens ? '命中' : '未命中';
       f.status = f.timing?.status ?? 'unknown';
+      available.push(f);
       for (const k of facets) if (f[k]) sets.get(k)!.add(f[k]!);
       return facets.every((k) => !query[k] || query[k] === f[k]);
     })
@@ -317,6 +378,20 @@ export function summarizeInsights(
         ...aggregate([f], 0),
       };
     });
+  const ranked = [...distribution]
+    .map(([id, records]) => {
+      const name =
+        query.group === 'key'
+          ? keyInfo.get(id)?.name
+          : query.group && query.group !== 'upstream'
+            ? names[query.group]?.[id]
+            : id;
+      return { id, name: id ? (name ?? id) : '未归属', ...aggregate(records, span) };
+    })
+    .sort((a, b) => (b.cost ?? 0) - (a.cost ?? 0) || b.requests - a.requests)
+    .slice(0, 500);
+  names = { ...names };
+  activityNames(query, selected, available, options, ranked, names);
   return {
     timezone: query.timezone,
     interval,
@@ -325,18 +400,7 @@ export function summarizeInsights(
     truncated: partial,
     settled: selected.some((f) => f.settled),
     moreGroups: distribution.size > 500,
-    groups: [...distribution]
-      .map(([id, records]) => {
-        const name =
-          query.group === 'key'
-            ? keyInfo.get(id)?.name
-            : query.group && query.group !== 'upstream'
-              ? names[query.group]?.[id]
-              : id;
-        return { id, name: id ? (name ?? id) : '未归属', ...aggregate(records, span) };
-      })
-      .sort((a, b) => (b.cost ?? 0) - (a.cost ?? 0) || b.requests - a.requests)
-      .slice(0, 500),
+    groups: ranked,
     points,
     comparison,
     keys,

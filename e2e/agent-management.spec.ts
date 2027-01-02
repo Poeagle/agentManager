@@ -259,7 +259,7 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     const plotArea=analysis.getByRole('slider');
     await expect(plotArea).toBeVisible();
     await expect(analysis.getByLabel('原生会话')).toHaveCount(0);
-    await analysis.getByRole('button',{name:/筛选/}).click();
+    await analysis.getByRole('button',{name:/^筛选/}).click();
     await analysis.getByRole('searchbox').fill('session-A');
     await analysis.getByLabel('原生会话').selectOption('session-A');
     await analysis.getByRole('button',{name:'应用筛选'}).click();
@@ -269,7 +269,8 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     await plotArea.click({position:{x:insightBounds.width/7,y:30}});
     await expect(analysis.locator('tbody tr')).toHaveCount(1);
     await analysis.locator('tbody tr').first().click();
-    await expect(analysis.locator('tbody')).toContainText(String(at+10000));
+    await expect(analysis.locator('tbody button').first()).toHaveAttribute('aria-expanded','true');
+    await expect(analysis.locator('tbody')).not.toContainText(String(at+10000));
     await analysis.getByRole('button',{name:'费用',exact:true}).click();
     await expect(analysis.locator('tbody')).toContainText('<0.01');
     await expect(analysis.getByText('按自然日对账')).toHaveCount(0);

@@ -2097,6 +2097,8 @@ it('discovers personal analytics via platform_api without inheriting the upstrea
  try{
   await client.connect(new StreamableHTTPClientTransport(new URL(base+'/api/agent-docs/mcp'),{requestInit:{headers:{authorization:'Bearer '+memberToken}}}));
   const call=(args:Record<string,unknown>)=>client.callTool({name:'platform_api',arguments:args});
+  const counts=await call({action:'search',query_text:'模型请求次数',limit:1});
+  expect(counts.structuredContent).toMatchObject({endpoints:[{endpoint_id:'GET /api/agent-management/upstreams/insights',invoke:true}]});
   const search=await call({action:'search',query_text:'个人用量分析',limit:1});
   expect(search.structuredContent).toMatchObject({endpoints:[{endpoint_id:'GET /api/agent-management/upstreams/insights',invoke:true}]});
   const query={action:'call',resource:'upstream',operation:'insights'};

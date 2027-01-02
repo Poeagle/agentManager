@@ -67,14 +67,48 @@ it('bounds queries and rejects undeclared dimensions', () => {
     expect(parseInsights(p)).toBeNull();
 });
 
-it('compares whole groups before pagination and reports per-metric gaps, not an invented failure',()=>{
- const a={...row(1000,20),model:'fast',tools:2},b={...row(1500,60),model:'slow',tools:3};
- delete a.timing;
- const params=parseInsights({group:'model',limit:1,from:1000,until:61000});
- expect(params).toBeTruthy();
- const result=summarizeInsights(params!,[],[a,b]);
- expect(result.rows).toHaveLength(1);
- expect(result.summary).toMatchObject({tools:5,timed:1,unknown:1});
- expect(result.groups).toEqual(expect.arrayContaining([expect.objectContaining({id:'fast',successRate:null,tools:2}),expect.objectContaining({id:'slow',successRate:100})]));
- expect(parseInsights({group:'constructor'})).toBeNull();
+it('compares whole groups before pagination and reports per-metric gaps, not an invented failure', () => {
+  const a = { ...row(1000, 20), model: 'fast', tools: 2 },
+    b = { ...row(1500, 60), model: 'slow', tools: 3 };
+  delete a.timing;
+  const params = parseInsights({ group: 'model', limit: 1, from: 1000, until: 61000 });
+  expect(params).toBeTruthy();
+  const result = summarizeInsights(params!, [], [a, b]);
+  expect(result.rows).toHaveLength(1);
+  expect(result.summary).toMatchObject({ tools: 5, timed: 1, unknown: 1 });
+  expect(result.groups).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: 'fast', successRate: null, tools: 2 }),
+      expect.objectContaining({ id: 'slow', successRate: 100 }),
+    ]),
+  );
+  expect(parseInsights({ group: 'constructor' })).toBeNull();
+});
+
+it('labels turns and sessions with visible activity before paging, not a raw identifier or a made-up turn number', () => {
+  const sample = { ...row(1000, 20), turn: 'opaque-turn', agent: 'a', model: 'sample' };
+  const facts = [{ ...sample, at: 50000, id: 'later' }, sample, { ...sample, at: 65000, id: 'outside' }];
+  for (const group of ['turn', 'session'] as const) {
+    const result = summarizeInsights({ ...query, timezone: 'UTC', group, limit: 1 }, [], facts, false, {
+      agent: { a: '报表校对' },
+    });
+    const name = result.groups[0].name;
+    expect(name).toContain('00:00:01');
+    expect(name).toContain('00:00:50');
+    expect(name).toContain('报表校对');
+    expect(result.names[group]?.[sample[group]!]).toEqual(name);
+  }
+});
+
+it('counts model requests independently of receipts and labels alternate turn filters', () => {
+  const a = { ...row(1000, 10), requests: 372, tools: 371, model: 'A', turn: 'opaque-a', settled: true };
+  delete a.timing;
+  const b = { ...row(3000, 12), requests: 2, model: 'B', turn: 'opaque-b' };
+  const result = summarizeInsights({ ...query, timezone: 'UTC', group: 'model', limit: 1 }, [], [b, a]);
+  expect(result.summary.requests).toBe(374);
+  expect(result.groups.find((g) => g.id === 'A')?.requests).toBe(372);
+  expect(result.points.map((p) => p.requests)).toEqual([372, 2]);
+  const filtered = summarizeInsights({ ...query, timezone: 'UTC', model: 'A', group: 'turn' }, [], [b, a]);
+  expect(filtered.names.turn?.['opaque-b']).toContain('00:00:03');
+  expect(filtered.groups).toHaveLength(1);
 });

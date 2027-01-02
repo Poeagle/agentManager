@@ -168,9 +168,17 @@ test('daily use groups in a centered dialog and updates from another project', a
   await expect(engines.getByRole('row',{name:`${nativeName} Pro (66%)`})).toBeVisible();
   await expect(engines.locator('time')).toHaveCount(0);
   const analysis=page.getByRole('dialog',{name:'我的用量分析'});
+  expect(await dialog.getByRole('button',{name:'分析',exact:true}).evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
   await dialog.getByRole('button',{name:'分析',exact:true}).click();
   await expect(analysis.locator('.ri-kpis')).toContainText('97.88%');
   await analysis.screenshot({path:test.info().outputPath('overview.png')});
+  const themes=analysis.getByRole('group',{name:'分析主题'});
+  await themes.getByRole('button',{name:'请求次数',exact:true}).click();
+  const ranking=analysis.getByRole('table',{name:'用量分布'});
+  await expect(ranking.getByRole('columnheader').first()).toHaveText('模型');
+  await expect(ranking).toContainText('请求占比');
+  await expect(ranking).toContainText('100%');
+  await themes.getByRole('button',{name:'概览'}).click();
   await expect(analysis.getByRole('table',{name:'请求明细'})).toHaveCount(0);
   await analysis.getByRole('button',{name:'模型',exact:true}).click();
   await analysis.getByRole('button',{name:/gpt-6.2-sol/}).first().click();
@@ -188,7 +196,7 @@ test('daily use groups in a centered dialog and updates from another project', a
     // Loading rows can recenter the modal between separate boundingBox calls.
     const header = dialog.locator('header').first();
     await expect(header.getByRole('heading')).toHaveCount(0);
-    for (const name of ['按模型','按项目','按 Engine','关闭今日用量']) {
+    for (const name of ['按模型','按项目','按 Engine','分析','关闭今日用量']) {
       const control = header.getByRole('button',{name,exact:true});
       await expect(control).toBeInViewport({ratio:1});
       const offset=await control.evaluate(node=>{
@@ -378,6 +386,7 @@ test('daily use groups in a centered dialog and updates from another project', a
     await channelTrigger.click();
     await expect(byEngine).toHaveAttribute('aria-pressed','true');
     await expect(channelTable.getByRole('row',{name:/Backup Engine/})).toBeVisible();
+    expect(await dialog.getByRole('button',{name:'分析',exact:true}).evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
     await dialog.getByRole('button',{name:'分析',exact:true}).click();
     await expect(analysis.getByRole('table',{name:'用量分布'})).toBeVisible();
     await analysis.screenshot({path:test.info().outputPath('overview-'+width+'.png')});

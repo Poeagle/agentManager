@@ -2,11 +2,20 @@ import { useState } from 'react';
 import type { Group, InsightReport } from '../../../server/src/shared/request-insights';
 import { labels } from './insight-metrics';
 export type Filters = Partial<Record<Group, string>>;
+const statuses: Record<string, string> = {
+  success: '成功',
+  failed: '失败',
+  interrupted: '中断',
+  unknown: '未记录状态',
+};
 export function caption(report: InsightReport | undefined, k: Group, id: string) {
+  if (k === 'status' && Object.hasOwn(statuses, id)) return statuses[id];
   if (k === 'key') return report?.keys.find((key) => key.id === id)?.name ?? id;
   if (k === 'upstream') return id;
   const map = report?.names?.[k];
-  return map && Object.hasOwn(map, id) ? map[id] : id;
+  if (map && Object.hasOwn(map, id) && map[id]) return map[id];
+  if (k === 'turn' || k === 'session') return report ? '无匹配记录' : '…';
+  return id;
 }
 const sections: [string, Group[]][] = [
   ['资源', ['upstream', 'key', 'account', 'engine', 'model']],
