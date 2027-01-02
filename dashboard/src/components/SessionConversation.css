@@ -686,7 +686,7 @@
   .daily-usage-row-name[data-dimension="agent"] {width:max-content;}
 }
 .daily-usage-row-name[data-dimension="agent"] .daily-usage-row-label {white-space:normal;overflow-wrap:anywhere;}
-.daily-usage-balance,.daily-usage-row-name .daily-usage-account-type {flex:none;color:var(--text-secondary);font-size:var(--text-ui-12);font-weight:400;}
+.daily-usage-row-name .daily-usage-account-type {flex:none;color:var(--text-secondary);font-size:var(--text-ui-12);font-weight:400;}
 @media (max-width:760px) {
   .daily-usage-pages {order:2;flex-basis:100%;}
   .daily-usage-pages:not(:empty) + time {margin-inline-start:auto;}
@@ -708,7 +708,7 @@
   }
   .daily-usage-table :is(th,td) {padding-inline:5px;}
   .daily-usage-table thead th:not(:first-child) {scroll-snap-align:end;}
-  .daily-usage-table thead th:nth-child(2) {min-width:calc(100cqw - var(--usage-name-width) - 10px);}
+  .daily-usage-table:not(:has(.daily-usage-balance)) thead th:nth-child(2) {min-width:calc(100cqw - var(--usage-name-width) - 10px);}
   .daily-usage-row-name {width:var(--usage-name-width);gap:4px;align-items:flex-start;}
   .daily-usage-table tbody th:first-child {border-right:1px solid var(--table-rule);}
   .daily-usage-account {flex-wrap:wrap;column-gap:4px;}

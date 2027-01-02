@@ -165,7 +165,7 @@ test('daily use groups in a centered dialog and updates from another project', a
   const byEngine = dialog.getByRole('button',{name:'按 Engine',exact:true});
   await expect(byEngine).toHaveAttribute('aria-pressed','true');
   await expect(engines.getByRole('columnheader',{name:'Engine 账号',exact:true})).toBeVisible();
-  await expect(engines.getByRole('row',{name:`${nativeName} Pro (66%)`})).toBeVisible();
+  await expect(engines.getByRole('row',{name:`${nativeName} Pro`}).getByRole('cell',{name:'66%',exact:true})).toBeVisible();
   await expect(engines.locator('time')).toHaveCount(0);
   const analysis=page.getByRole('dialog',{name:'我的用量分析'});
   expect(await dialog.getByRole('button',{name:'分析',exact:true}).evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
@@ -225,7 +225,7 @@ test('daily use groups in a centered dialog and updates from another project', a
   await checkHeader();
   await engines.getByRole('button',{name:'展开 gpt-6.2-sol',exact:true}).click();
   await engines.getByRole('button',{name:'展开 Current work',exact:true}).click();
-  await expect(engines.getByRole('row',{name:`${nativeName} Pro (66%)`})).toBeVisible();
+  await expect(engines.getByRole('row',{name:`${nativeName} Pro`}).getByRole('cell',{name:'66%',exact:true})).toBeVisible();
   const desktopBounds = (await dialog.boundingBox())!;
   expect(desktopBounds.x + desktopBounds.width/2).toBeCloseTo(800);
   expect(desktopBounds.y + desktopBounds.height/2).toBeCloseTo(450);
@@ -235,7 +235,7 @@ test('daily use groups in a centered dialog and updates from another project', a
   await expect(engines.getByRole('row',{name:/gpt-6.2-sol/})).toBeVisible();
   await dialog.getByRole('button',{name:'按 Engine',exact:true}).click();
   await expect(engines.getByRole('columnheader',{name:'Engine 账号'})).toBeVisible();
-  for (const heading of ['Engine 账号','输入 | 缓存率','输出','总量','轮次','工具调用','预计费用']) {
+  for (const heading of ['Engine 账号','余额','输入 | 缓存率','输出','总量','轮次','工具调用','预计费用']) {
     await expect(engines.getByRole('button',{name:`${heading}排序`,exact:true})).toBeVisible();
     await expect(engines.getByRole('button',{name:`筛选${heading}`,exact:true})).toBeVisible();
   }
@@ -400,6 +400,10 @@ test('daily use groups in a centered dialog and updates from another project', a
     expect(await analysis.locator('.ri-body').evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
     await analysis.getByRole('button',{name:'关闭我的用量分析'}).click();
     await checkHeader();
+    const balanceCell=channelTable.getByRole('row',{name:nativeName}).getByRole('cell',{name:'66%',exact:true});
+    await expect(balanceCell).toBeInViewport({ratio:1});
+    await expect(balanceCell).toHaveCSS('text-align','end');
+    await expect(channelTable.locator('tbody')).not.toContainText('余额');
     await expect(dialog.getByRole('button',{name:'关闭今日用量'})).toBeInViewport({ratio:1});
     await expect(channelTable.getByRole('row',{name:/Metered API/}).getByRole('cell',{name:'0.03 · 0.02',exact:true})).toBeVisible();
     const claude = channelTable.getByRole('row',{name:/Claude Gateway/});

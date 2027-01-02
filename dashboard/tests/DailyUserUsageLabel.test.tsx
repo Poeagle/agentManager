@@ -65,8 +65,12 @@ it.each(['admin','member'] as const)('identifies plans and shows balances only f
     expect(within(table).getByRole('row',{name:/gpt API/})).toBeVisible();
     expect(within(dialog).queryByLabelText('平台用量对账')).not.toBeInTheDocument();
     expect(dialog).not.toHaveTextContent(/全平台请求|项目金额核对|待确认 0.75/);
+    expect(within(table).getByRole('columnheader',{name:'余额'})).toBeVisible();
+    expect(within(table).getByText(reading('95%')).closest('td')).toBeVisible();
+    expect(within(table).getByRole('rowheader',{name:/account one/})).not.toHaveTextContent('%');
     if (role==='admin') {
-      expect(await within(table).findByText(reading('余额 12.34'))).toBeVisible();
+      const amount = await within(table).findByRole('cell',{name:'12.34'});
+      expect(amount.closest('tr')?.querySelector('th')).not.toHaveTextContent('12.34');
       expect(api.auth.dailyUsage).toHaveBeenCalledWith('Asia/Shanghai',expect.any(AbortSignal),'engine','personal');
       await user.click(within(table).getByRole('button',{name:'展开 account one'}));
       const project=within(table).getByRole('row',{name:/Alpha/});
@@ -77,7 +81,8 @@ it.each(['admin','member'] as const)('identifies plans and shows balances only f
       expect(fetchJSON).toHaveBeenCalledWith('/codex/environments/provider%3Agpt/balance');
     } else {
       expect(within(dialog).queryByLabelText('平台用量对账')).not.toBeInTheDocument();
-      expect(within(table).queryByText(/余额/)).not.toBeInTheDocument();
+      expect(within(table).getByRole('row',{name:/gpt API/}).querySelector('td')).toBeEmptyDOMElement();
+      expect(table.querySelector('tbody')).not.toHaveTextContent(/余额|12\.34/);
       expect(fetchJSON).not.toHaveBeenCalled();
     }
 
@@ -340,4 +345,25 @@ it('uses compact counts for all daily dimensions including partial totals and ex
       expect(row).toHaveTextContent('999');
     }
   } finally {view.unmount();client.clear();}
+});
+
+it.each([null,0])('keeps unavailable balances blank and preserves zero (%s)',async amount=>{
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[
+    {id:apiEngine.key!,name:'gpt',kind:'provider',enabled:true,auth_mode:'api',allowed_user_ids:null},
+  ]});
+  vi.mocked(fetchJSON).mockResolvedValue({status:'available',auth_mode:'api',amount,currency:'USD'});
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  client.setQueryData(['auth-status'],{user:{role:'admin'}});
+  const view=render(<QueryClientProvider client={client}><DailyUserUsageLabel userId="fixture"/></QueryClientProvider>);
+  try {
+    await userEvent.click(screen.getByRole('button',{name:'查看今日 Token 用量'}));
+    const table=await screen.findByRole('table',{name:'今日用量明细'});
+    await within(table).findByRole('rowheader',{name:'gpt API'});
+    await waitFor(()=>expect(fetchJSON).toHaveBeenCalled());
+    if(amount==null) expect(within(table).queryByRole('columnheader',{name:'余额'})).toBeNull();
+    else {
+      await within(table).findByRole('columnheader',{name:'余额'});
+      expect(within(table).getByRole('row',{name:/gpt API/}).querySelector('td')).toHaveTextContent(/^0$/);
+    }
+  }finally{view.unmount();client.clear();}
 });

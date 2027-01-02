@@ -1,5 +1,5 @@
 import { AnalysisButton } from './RequestInsights';
-import { formatUsageTokens, usagePercent as formatPercent } from './usage-report-data';
+import { numeric, formatUsageTokens, usagePercent as formatPercent } from './usage-report-data';
 import {metricText} from './metric-text';
 import {metricColor} from '../lib/usage-color';
 import { dailyBreakdown, useDailyUserUsage, usePrepareDailyBreakdown } from '../lib/use-daily-user-usage';
@@ -59,14 +59,9 @@ function DailyUsageDialog({queryKey, timezone, day, connected, onClose}: {
     const status = codexProviderStatus(provider.name, quota, balance);
     const apiMode = provider.auth_mode === 'api';
     const type = codexProviderPlan(provider, quota?.data?.quota);
-    let value = status.value;
-    if (apiMode && balance) {
-      if (value) {
-        value = `余额 ${value}`;
-      } else value = balance.isPending ? '余额读取中' : '余额暂不可用';
-    }
-    const color = status.color;
-    return [provider.id,{type,value,color,title:status.title}] as const;
+    const amount = apiMode ? balance?.data?.amount : quota?.data?.quota?.remainingPercent;
+    const value = amount == null ? undefined : apiMode ? numeric(amount) : formatPercent(amount);
+    return [provider.id,{type,amount,value,color:status.color,title:status.title}] as const;
   }));
   const {data, isError, refetch} = useQuery({
     ...dailyBreakdown(queryKey,timezone,groupBy),
@@ -98,6 +93,7 @@ function DailyUsageDialog({queryKey, timezone, day, connected, onClose}: {
 }
 
 interface EnginePresentation {
+  amount?:number|null;
   type?: string;
   value?: string;
   color?: string;
@@ -211,12 +207,15 @@ function DailyUsageTable({id, breakdown, engines, pagerHost}: {
     visit(breakdown.rows,null,[],breakdown.dimensions);
     return result;
   },[breakdown]);
+  const showBalance = rows.some(row=>row.engineKey && engines.get(row.engineKey)?.amount != null);
   const columns = useMemo<TableColumn<DailyUsageRow>[]>(() => [
     {key:'name',title:dimensions[breakdown.dimensions[0]],filterMode:'text',
       value:row=>{
         const engine=row.engineKey ? engines.get(row.engineKey) : undefined;
-        return [row.name,engine?.type,engine?.value].filter(Boolean).join(' ');
+        return [row.name,engine?.type].filter(Boolean).join(' ');
       }},
+    ...(showBalance ? [{key:'balance',title:'余额',kind:'number' as const,filterMode:'range' as const,
+      value:(row:DailyUsageRow)=>row.engineKey ? engines.get(row.engineKey)?.amount ?? null : null}] : []),
     ...metrics.map(metric=>({
       ...metric, kind:'number' as const, filterMode:'range' as const, value:(row: DailyUsageRow)=>row.metrics[metric.key],
     })),
@@ -224,7 +223,7 @@ function DailyUsageTable({id, breakdown, engines, pagerHost}: {
       value:row=>row.fee.text || null,filterMode:'text',
       compare:(left,right)=>Number(!left.fee.unit)-Number(!right.fee.unit)
         || (left.fee.unit ?? '').localeCompare(right.fee.unit ?? '') || left.fee.amount-right.fee.amount},
-  ],[breakdown.dimensions,engines]);
+  ],[breakdown.dimensions,engines,showBalance]);
   const table = useTableModel(rows,columns,undefined,usageParent);
   const filtering = Object.keys(table.filters).length > 0;
   const headers = <TableHeaders model={{...table, setFilter(key, filter) {
@@ -248,8 +247,8 @@ function DailyUsageTable({id, breakdown, engines, pagerHost}: {
       const open = expanded[row.id] ?? (filtering || children?.[0]?.dimension === 'agent');
       return <Fragment key={row.id}>
         <tr className={row.metrics.requests === 0 ? 'daily-usage-idle' : undefined}>
-          <th scope="row" title={engine?.title ?? `${dimensions[row.dimension]} · ${row.name}`}
-            aria-label={engine ? [row.name,engine.type,engine.value && `(${engine.value})`].filter(Boolean).join(' ') : undefined}>
+          <th scope="row" title={`${dimensions[row.dimension]} · ${row.name}`}
+            aria-label={engine ? [row.name,engine.type].filter(Boolean).join(' ') : undefined}>
             <div className="daily-usage-row-name" data-dimension={row.dimension} style={{paddingInlineStart:row.depth*12}}>
               {children ? <button type="button" aria-label={`${open ? '收起' : '展开'} ${row.name}`}
                 aria-expanded={open} onClick={() => setExpanded(current => ({...current,[row.id]:!open}))}>
@@ -258,12 +257,12 @@ function DailyUsageTable({id, breakdown, engines, pagerHost}: {
               <div className="daily-usage-account">
                 {row.engineKey?<AnalysisButton scope="mine" account={row.engineKey} name={row.name} className="daily-usage-row-label ri-inline">{row.name}</AnalysisButton>:<span className="daily-usage-row-label">{row.name}</span>}
                 {engine?.type && <span className="daily-usage-account-type">{engine.type}</span>}
-                {engine?.value && <span className="daily-usage-balance">
-                  {metricText(engine.value, engine.color)}
-                </span>}
               </div>
             </div>
           </th>
+          {showBalance && <td className="daily-usage-balance" title={engine?.value ? engine.title : undefined}>
+            {engine?.value ? metricText(engine.value,engine.color) : null}
+          </td>}
           {metrics.map(({key}) => {
             const value = row.metrics[key];
             const counter = key !== 'requests' && key !== 'tool_calls';
