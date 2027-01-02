@@ -781,6 +781,8 @@
 :root[data-theme="light"] .conversation-markdown blockquote {color:#744632;}
 .conversation-markdown hr {margin:14px 0;opacity:.7;}
 .conversation-markdown img {max-width:min(100%,320px);max-height:220px;object-fit:contain;border-radius:8px;}
+.conversation-markdown .conversation-table-scroll img {display:block;max-width:min(100%,144px);max-height:96px;border-radius:6px;}
+.conversation-markdown .conversation-table-scroll .conversation-inline-image {vertical-align:middle;}
 /* A percentage on the image refers to its shrink-to-fit button. During
    intrinsic flex sizing that can reserve the original file width. */
 .conversation-linked-images {container-type:inline-size;}

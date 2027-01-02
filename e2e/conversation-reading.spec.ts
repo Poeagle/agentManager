@@ -2,7 +2,7 @@ import {seedConversation} from './session-fixture';
 import {touchScreen} from './phone-touch';
 import {expect,test,type Locator} from '@playwright/test';
 import {xlsxFixture} from '../server/tests/helpers/office-fixtures';
-import {appendFileSync,readFileSync,mkdirSync,writeFileSync,existsSync} from 'node:fs';
+import {appendFileSync,readFileSync,mkdirSync,writeFileSync,existsSync,mkdtempSync,rmSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
 
@@ -885,6 +885,56 @@ test('conversation controls share the project toolbar and rich content remains n
   } finally {
     await page.request.delete(`/api/sessions/${session.id}`);
     await page.request.delete(`/api/projects/${project.id}`);
+  }
+});
+
+test('conversation tables keep compact thumbnails and open the full image', async ({page}) => {
+  const root = join(process.cwd(), 'dashboard/.test-data');
+  mkdirSync(root, {recursive:true});
+  const dir = mkdtempSync(join(root, 'table-thumbnails-'));
+  const fixture = join(dir, 'table.tsx');
+  const content = [
+    '| 图片 | 简介 | 时长 | 链接 |', '| --- | --- | --- | --- |',
+    '| ![横图](https://image.invalid/900x600) | 山间日出 | 5 分 | [打开](https://example.invalid) |',
+    '| ![竖图](https://image.invalid/600x900) | 林间小径 | 3 分 | 详情 |',
+    '| ![小图](https://image.invalid/60x40) | 湖面 | 2 分 | 详情 |',
+    '| ![宽图](https://image.invalid/1600x600) | 全景 | 8 分 | 详情 |',
+    '', '![正文](https://image.invalid/960x640)',
+  ].join('\n');
+  try {
+    writeFileSync(fixture, `import React from 'react';import {createRoot} from 'react-dom/client';
+      import {ConversationMarkdown} from '../../src/components/ConversationMarkdown';
+      import '../../src/index.css';import '../../src/components/SessionConversation.css';
+      createRoot(document.getElementById('root')).render(<ConversationMarkdown content={${JSON.stringify(content)}}
+        messageId="table" projectId={null} onNavigate={()=>{}}/>);`);
+    await page.route('https://image.invalid/**',route=>{
+      const [width,height] = new URL(route.request().url()).pathname.slice(1).split('x');
+      return route.fulfill({contentType:'image/svg+xml',body:`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="teal"/></svg>`});
+    });
+    await page.route('**/table-thumbnails',route=>route.fulfill({contentType:'text/html',body:`<!doctype html>
+      <script type="module">import RefreshRuntime from '/@react-refresh';RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;</script>
+      <div id="root" class="session-chat"></div><script type="module" src="/@fs${fixture}"></script>`}));
+    await page.setViewportSize({width:1630,height:920});
+    await page.goto('/table-thumbnails');
+    const images=page.getByRole('img');
+    await expect(images).toHaveCount(5);
+    await images.evaluateAll(nodes=>Promise.all(nodes.map(img=>(img as HTMLImageElement).decode())));
+    const sizes=()=>images.evaluateAll(nodes=>nodes.map(img=>[img.clientWidth,img.clientHeight]));
+    const desktop = await sizes();
+    expect(desktop.slice(0,4)).toEqual([[144,96],[64,96],[60,40],[144,54]]);
+    expect(desktop[4][0]).toBeGreaterThan(144);
+    const trigger=page.getByRole('button',{name:'预览图片 横图'});
+    expect((await page.getByRole('row').filter({has:trigger}).boundingBox())!.height).toBeLessThanOrEqual(125);
+    await trigger.click();
+    const dialog=page.getByRole('dialog',{name:/横图/});
+    await expect(dialog.getByText('900 × 600')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    await page.setViewportSize({width:390,height:844});
+    expect((await sizes()).every(([width,height])=>width<=104 && height<=104)).toBe(true);
+    await expect(page.getByRole('link',{name:'打开'})).toBeVisible();
+  } finally {
+    rmSync(dir,{recursive:true,force:true});
   }
 });
 
