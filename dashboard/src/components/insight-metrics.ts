@@ -98,6 +98,12 @@ export function tableAmount(amount: number, phone = false) {
   if (amount >= 10000) return formatUsageTokens(amount);
   return numeric(amount).replace(/(\d),(?=\d{3}\b)/g, '$1');
 }
+export function tableValue(row: InsightMetrics, k: Metric, phone = false) {
+  const text = value(row, k, phone);
+  if (k !== 'cost' || row.weeklyQuota == null || row.weeklyQuotaMixed) return text;
+  return `${text}${phone ? '\n' : ''}(${value(row, 'weeklyQuota')})`;
+}
+
 function value(row: InsightMetrics, k: Metric, phone = false) {
   if (k === 'weeklyQuota' && row.weeklyQuotaMixed) return '分账号查看';
   const v = row[k];

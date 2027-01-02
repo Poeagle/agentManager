@@ -5,7 +5,7 @@ import type { AuthStatus, DailyUsageGroup } from '../lib/api';
 import { dailyBreakdown, useDailyUsageScope } from '../lib/use-daily-user-usage';
 import { codexProviderPlan, codexProviderStatus, useCodexProviderStatuses } from './codex-provider-status';
 import { metricText } from './metric-text';
-import { value, type Series } from './insight-metrics';
+import { tableValue, type Series } from './insight-metrics';
 import { numeric } from './usage-report-data';
 
 type Row = InsightReport['groups'][number];
@@ -92,7 +92,7 @@ function Rows({
           )}
         </td>
         {!phone && accounts && <td><AccountBalance id={id} accounts={accounts} /></td>}
-        {columns.map((k) => <td key={k}>{value(row, k, phone)}</td>)}
+        {columns.map((k) => <td key={k}>{tableValue(row, k, phone)}</td>)}
         {!phone && <td>{total ? Number(((row.requests * 100) / total).toFixed(2)) + '%' : '—'}</td>}
       </tr>
     );

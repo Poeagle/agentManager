@@ -877,6 +877,7 @@ button.ri-inline {
  width:32%;min-width:0;text-align:left;padding-left:4px;overflow:hidden;text-overflow:ellipsis;
 }
 .ri-dialog .ri-phone-grid :is(th,td):nth-child(2) {width:21%}
+.ri-dialog .ri-phone-grid td:nth-child(2) {white-space:pre-line;line-height:1.1;font-size:min(1em,3.25cqw)}
 .ri-dialog .ri-phone-grid :is(th,td):nth-child(3) {width:25%}
 .ri-dialog .ri-phone-grid :is(th,td):nth-child(4) {width:22%;padding-right:4px}
 .ri-dialog .ri-phone-grid tr[data-index] td:first-child span {display:block;white-space:pre-line;line-height:1.12;font-size:0.94em}

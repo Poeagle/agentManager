@@ -3,7 +3,7 @@ import { render, screen, within, waitFor, fireEvent } from '@testing-library/rea
 import { beforeEach, expect, it, vi } from 'vitest';
 import { RequestInsights } from '../src/components/RequestInsights';
 import { fetchJSON } from '../src/lib/api';
-import { clock, midnight } from '../src/components/insight-metrics';
+import { clock, midnight, tableValue } from '../src/components/insight-metrics';
 import type { ComponentProps } from 'react';
 vi.mock('../src/lib/api', async (original) => ({
   ...(await original<typeof import('../src/lib/api')>()),
@@ -168,15 +168,21 @@ it('shows estimated weekly points only for subscription usage and marks incomple
     page: 1,
     points: [{ ...metric, at: 1000, until: 2000, weeklyQuota: 0.001, tools: 0 },
       { ...metric, at: 2000, until: 3000, tools: null },
-      { ...metric, at: 3000, until: 4000, weeklyQuota: null, tools: 1 }],
+      { ...metric, at: 3000, until: 4000, weeklyQuota: null, tools: 1 },
+      { ...metric, at: 4000, until: 5000, cost: 90.44, weeklyQuota: 3.44 },
+      { ...metric, at: 5000, until: 6000, weeklyQuota: 0 },
+      { ...metric, at: 6000, until: 7000, weeklyQuotaMixed: true }],
   });
   await open({ scope: 'platform' });
   const grid = screen.getByRole('table', { name: '用量分布' });
-  expect(grid).toHaveTextContent('预估周额度');
-  expect(grid).toHaveTextContent('≈0.35%');
-  expect(grid).toHaveTextContent('<0.01%');
-  expect(grid).toHaveTextContent('不适用');
-  expect(grid).toHaveTextContent('缺样本');
+  expect(grid).not.toHaveTextContent('预估周额度');
+  expect(grid).toHaveTextContent('1(≈0.35%)');
+  expect(grid).toHaveTextContent('1(<0.01%)');
+  expect(grid).toHaveTextContent('90.44(3.44%)');
+  expect(grid).toHaveTextContent('1(0.00%)');
+  expect(grid).not.toHaveTextContent(/不适用|缺样本|分账号查看/);
+  expect(within(grid).getAllByRole('cell', {name:'1'}).length).toBeGreaterThanOrEqual(3);
+  expect(screen.getByRole('slider')).toHaveTextContent('预估周额度');
   expect(grid).toHaveTextContent('未记录');
   expect(within(grid).getByText('0')).toBeVisible();
 });
@@ -387,4 +393,11 @@ it('uses the plot for calendar time and plots total tokens by default', async ()
   fireEvent.click(total);
   expect(plot.querySelector('[data-series="total"]')).toBeNull();
   expect(within(plot).queryByRole('button', {name:'工具调用'})).toBeNull();
+});
+
+it('keeps weekly estimates in the same narrow amount cell without changing its numeric value', () => {
+  const row = { ...metric, cost: 90.44, weeklyQuota: 3.44 } as Parameters<typeof tableValue>[0];
+  expect(tableValue(row, 'cost', true)).toBe('90.44\n(3.44%)');
+  expect(tableValue({ ...row, weeklyQuotaMixed: true }, 'cost')).toBe('90.44');
+  expect(tableValue({ ...row, weeklyQuota: null }, 'cost')).toBe('90.44');
 });

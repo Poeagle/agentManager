@@ -39,6 +39,7 @@ import {
   type Series,
   labels,
   value,
+  tableValue,
   clock,
   midnight,
   type Bounds,
@@ -155,7 +156,7 @@ function AnalysisGrid(props: AnalysisProps) {
     report.breakdowns && options.includes(local) ? local : options.includes(initial) ? initial : options[0];
   const [index, hover] = useState<number | null>(null);
   const locate = useRef<((i: number | null) => void) | null>(null);
-  const columns = useMemo(
+  const chartMetrics = useMemo(
     () =>
       (Object.keys(series) as Series[]).filter((k) =>
         k === 'weeklyQuota'
@@ -164,11 +165,12 @@ function AnalysisGrid(props: AnalysisProps) {
       ),
     [report],
   );
+  const columns = useMemo(() => chartMetrics.filter((k) => k !== 'weeklyQuota'), [chartMetrics]);
   const [only, showOnly] = useState<Dimension>();
   const picked = group === 'time' ? [] : (props.filters[group] ?? []);
   const available = useMemo(
-    () => columns.filter((k) => report.points.some((p) => p[k] != null)),
-    [columns, report.points],
+    () => chartMetrics.filter((k) => report.points.some((p) => p[k] != null)),
+    [chartMetrics, report.points],
   );
   const active = useMemo(() => {
     const visible = available.filter((k) => lines.includes(k));
@@ -503,8 +505,8 @@ const DistributionTable = memo(function DistributionTable({
                     <>
                       <span
                         title={
-                          m === 'weeklyQuota'
-                            ? '按账号所选时段覆盖的整小时总费用占比分摊周额度，多个账号分别查看。≈ 仅含可估部分，缺样本表示无法估算，不适用表示无对应周额度'
+                          m === 'cost'
+                            ? '预估费用（预估周额度）。≈ 仅含可估部分，多个账号的周额度不相加。'
                             : m === 'tools'
                               ? '仅累加有记录的工具调用，未记录不代表零次'
                               : metrics[m]
@@ -532,7 +534,7 @@ const DistributionTable = memo(function DistributionTable({
               {daily && !phone && group === 'account' && <td />}
               {columns.map((m) => (
                 <td key={m}>
-                  {value(total, m, phone)}
+                  {tableValue(total, m, phone)}
                   {prior && !focused && <Delta current={total} prior={prior.summary} k={m} />}
                 </td>
               ))}
@@ -544,7 +546,7 @@ const DistributionTable = memo(function DistributionTable({
             <tr className="ri-unplaced">
               <td>{report.interval === 'turn' ? '未归属轮次' : '仅整轮结算'}</td>
               {columns.map((m) => (
-                <td key={m}>{value(report.unplaced!, m, phone)}</td>
+                <td key={m}>{tableValue(report.unplaced!, m, phone)}</td>
               ))}
             </tr>
           )}
@@ -616,8 +618,8 @@ const DistributionTable = memo(function DistributionTable({
                   )}
                 </td>
                 {columns.map((m) => (
-                  <td key={m} title={phone ? value(g, m) : undefined}>
-                    {value(g, m, phone)}
+                  <td key={m} title={phone ? tableValue(g, m) : undefined}>
+                    {tableValue(g, m, phone)}
                   </td>
                 ))}
                 {!byTime && !phone && <td>{share(g.requests)}</td>}
@@ -639,8 +641,6 @@ function RequestRows({ table }: { table: InsightReport }) {
   const columns: Metric[] = phone
     ? phoneColumns
     : ['requests', 'input', 'read', 'fresh', 'output', 'hit', 'total', 'cost', 'tools'];
-  if (!phone && table.summary.weeklyQuota !== undefined)
-    columns.splice(columns.indexOf('cost') + 1, 0, 'weeklyQuota');
   const stamp = clock(table.timezone);
   return (
     <div className={phone ? 'ri-scroll ri-phone-grid' : 'ri-scroll'}>
@@ -682,7 +682,7 @@ function RequestRows({ table }: { table: InsightReport }) {
               )}
               {columns.map((k) => (
                 <td key={k} title={String(r[k] ?? '—')}>
-                  {value(r, k, phone)}
+                  {tableValue(r, k, phone)}
                 </td>
               ))}
             </tr>
@@ -723,7 +723,7 @@ function RequestRows({ table }: { table: InsightReport }) {
                       (k) =>
                         r[k] != null && (
                           <span key={k}>
-                            {metrics[k]} {value(r, k)}
+                            {metrics[k]} {tableValue(r, k)}
                           </span>
                         ),
                     )}
