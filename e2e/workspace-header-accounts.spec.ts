@@ -68,8 +68,7 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
     publish = type => socket.send(JSON.stringify({ type }));
   });
   await page.route('**/api/codex/balance-groups/{shared,solo}/insights**', route=>route.fulfill({
-    json:{usage:{initialized:true,timezone:'UTC',rows:[{date:'2026-12-30',cwd:'/demo',tokens:{total_tokens:100},
-      models:[{model:'model-a',tokens:{total_tokens:60}},{model:'model-b',tokens:{total_tokens:40}}]}]}},
+    json:{usage:{initialized:true,timezone:'UTC',rows:[]}},
   }));
   const balanceRequests: string[] = [];
   await page.route('**/api/codex/environments', async route => {
@@ -122,11 +121,8 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
     ? route.fulfill({json:{status:'available',amount:44.72,currency:'CNY',todayActualCost:1.05}})
     : route.fulfill({status:503,json:{error:'余额暂不可用'}}));
   await page.route('**/api/claude/environments/*/insights*',route=>{
-    const tokens={input_tokens:100,cached_input_tokens:70,output_tokens:30,reasoning_output_tokens:null,total_tokens:130};
     const api_cost={amount:5.56,coverage:{covered:1,total:1}};
-    const project_name=route.request().url().includes('/team/')?'Team history':'Other history';
-    return route.fulfill({json:{usage:{timezone:'Asia/Shanghai',api_pricing:{currency:'USD',today:{...api_cost,date:'2026-12-01'}},
-      rows:[{date:'2026-12-01',cwd:'/fixture',project_name,tokens,models:[{model:'claude-test',tokens,api_cost}]}]}}});
+    return route.fulfill({json:{usage:{timezone:'Asia/Shanghai',api_pricing:{currency:'USD',today:{...api_cost,date:'2026-12-01'}},rows:[]}}});
   });
   await page.route('**/api/agent-management/claude', route => route.fulfill({
     json: { state: { authentication: { status: 'authenticated', method: 'oauth_token' },
@@ -182,7 +178,10 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   expect(gaps).toHaveLength(3);
   expect(Math.min(...gaps)).toBeGreaterThanOrEqual(0);
   expect(Math.abs(gaps[1]-gaps[2])).toBeLessThan(1);
+  const globalAnalysis=page.getByRole('dialog',{name:'全局分析',exact:true});
+  const manage=globalAnalysis.getByRole('button',{name:'账号管理',exact:true});
   await usage.click();
+  await manage.click();
   await page.getByRole('tab',{name:/Team Provider/}).click();
   await expect(page.getByRole('dialog', { name: 'Usage' })).toContainText('Claude Code 原生账号已登录');
   await expect(page.getByRole('dialog',{name:'Usage'})).toContainText('Team Provider');
@@ -202,34 +201,28 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   await expect(providerName).toBeFocused();
   await expect(claudeWallet.getByRole('columnheader',{name:'今日预估费用'})).toBeVisible({timeout:3000});
   await expect(claudeWallet.getByRole('cell',{name:'5.56'})).toBeVisible();
-  const walletBox = (await claudeWallet.boundingBox())!;
-  const filtersBox = (await claudeDialog.getByLabel('统计维度').boundingBox())!;
-  expect(filtersBox.y - walletBox.y - walletBox.height).toBeLessThanOrEqual(10);
-  await expect(claudeDialog.getByRole('table',{name:'用量统计'})).toContainText('Team history');
+  await expect(claudeDialog.getByRole('table',{name:'用量统计'})).toHaveCount(0);
+  await expect(claudeDialog.getByRole('button',{name:'分析',exact:true})).toBeVisible();
   await expect(claudeDialog).not.toContainText(/CNY|USD|[$¥]/);
   await expect(claudeDialog.locator('[title*="USD"], [title*="CNY"]')).toHaveCount(0);
   const refresh = claudeDialog.getByRole('button',{name:'刷新 Claude 状态'});
   walletAvailable = false;
   await refresh.click();
   await expect(claudeDialog.getByText('读取失败',{exact:true})).toBeVisible();
-  await expect(claudeDialog.getByText('Team history')).toBeVisible();
+  await expect(claudeDialog.getByRole('button',{name:'分析',exact:true})).toBeEnabled();
   walletAvailable = true;
   await refresh.click();
   await expect(claudeDialog.getByRole('tab',{name:'Team Provider (44.72)'})).toBeVisible();
-  await claudeDialog.getByRole('button',{name:'展开本页'}).click();
-  await expect(claudeDialog.getByRole('row').filter({hasText:'Team history'})).toContainText('130');
-  await expect(claudeDialog.getByText('claude-test',{exact:true})).toHaveCount(0);
-  await expect(claudeDialog.getByRole('option',{name:'模型'})).toHaveCount(0);
-  await claudeDialog.getByLabel('搜索项目或目录').fill('missing');
-  await expect(claudeDialog.getByText('所选范围暂无用量记录')).toBeVisible();
   await claudeDialog.getByRole('tab',{name:/Other/}).click();
-  await expect(claudeDialog.getByText('Other history')).toBeVisible();
+  await expect(claudeDialog.getByRole('button',{name:'查看 Other 上游用量'})).toBeVisible();
   for(const width of [1600,390,320,900]) {
     await page.setViewportSize({width,height:900});
     await expect(claudeDialog).toBeInViewport({ratio:1});
     expect(Math.round((await claudeDialog.boundingBox())!.width)).toBe(Math.min(1450,width-32));
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
   }
+  await page.keyboard.press('Escape');
+  await expect(manage).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(usage).toBeFocused();
   await expect.poll(() => balanceRequests.length).toBe(names.length);
@@ -238,19 +231,12 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   const initialRailWidth = (await providers.boundingBox())!.width;
   await usage.click();
   const dialog = page.getByRole('dialog', { name: 'Usage' });
-  await expect(dialog.getByRole('tab',{name:'内部转发'})).toHaveCount(1);
-  const globalButton=dialog.getByRole('button',{name:'全局分析',exact:true});
   for (const width of [320,390,1366,900]) {
     await page.setViewportSize({width,height:900});
-    await expect(globalButton).toBeInViewport({ratio:1});
-    const close=dialog.getByRole('button',{name:'关闭Usage',exact:true});
-    const b=await globalButton.boundingBox();
-    expect(b!.x+b!.width).toBeLessThan((await close.boundingBox())!.x);
-    await globalButton.click({trial:true});
-    await close.click({trial:true});
+    await expect(manage).toBeInViewport({ratio:1});
+    await manage.click({trial:true});
+    await globalAnalysis.getByRole('button',{name:'关闭全局分析'}).click({trial:true});
   }
-  await globalButton.click();
-  const globalAnalysis=page.getByRole('dialog',{name:'全局分析',exact:true});
   await expect(globalAnalysis.getByRole('button',{name:'刷新',exact:true})).toBeVisible();
   await globalAnalysis.getByRole('button',{name:'关闭全局分析'}).click();
   const endpoint='**/api/agent-management/upstreams/insights?**';
@@ -272,7 +258,7 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
       groups:dimension==='project'?many:fees?[{...metrics(1000),...mixed,id:'low',name:'low'}]:dimension==='agent'?[{...metrics(1000),id:'tab',name:'UI'}]:groups,
       keys:[],rows:[],count:1000,page:1,interval:'hour',timezone:'Asia/Shanghai'}});
   });
-  await globalButton.click();
+  await usage.click();
   const grid=globalAnalysis.getByRole('table',{name:'用量分布'});
   const trend=globalAnalysis.getByRole('slider',{name:'多指标趋势'});
   const metric=(name:string)=>grid.getByRole('checkbox',{name,exact:true});
@@ -352,46 +338,41 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   await globalAnalysis.getByRole('button',{name:'UI 全周期'}).click();
   await expect(page.getByRole('dialog',{name:'agent 用量分析'}).getByRole('button',{name:"全周期",exact:true})).toBeVisible();
   await page.getByRole('button',{name:'关闭agent 用量分析'}).click();
-  await globalAnalysis.getByRole('button',{name:'关闭全局分析'}).click();
+  await manage.click();
+  await expect(dialog.getByRole('tab',{name:'内部转发'})).toHaveCount(1);
   await page.unroute(endpoint);
   await expect(dialog.getByRole('tab')).toHaveCount(names.length + 2);
   expect(listRequests).toBe(1);
   await expect(dialog.getByRole('tab', {name: names[0] + ' (63.17)', exact: true})).toBeVisible();
   const wallet = dialog.getByRole('table', {name:'Provider 钱包与实际扣费'});
   await expect(wallet.getByRole('row')).toHaveCount(2);
-  await expect(dialog.getByRole('button',{name:'用量分析'})).toBeVisible();
+  await expect(dialog.getByRole('button',{name:'分析',exact:true})).toBeVisible();
   await expect(wallet.getByText('63.17', {exact:true})).toHaveCount(1);
   await expect(wallet.getByText('2/3 读取成功')).toHaveAttribute('title', /xindu.*没有余额查询权限/);
   await expect.poll(() => [...balanceRequests].sort()).toEqual(names.map((_, index) => 'provider:' + index));
   const keyPicker = dialog.getByRole('combobox',{name:'按 Key 查看用量'});
-  const dayCell = dialog.locator('.ci-usage-table .ci-day td').first();
-  await expect(dayCell).toBeVisible();
-  await page.mouse.move(0,0);
-  for (const theme of ['midnight','light']) {
-    await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
-    await expect.poll(() => dayCell.evaluate(cell => {
-      const swatch = document.createElement('span');
-      cell.append(swatch);
-      const matches = (node:Element, background:string) => {
-        swatch.style.backgroundColor = background;
-        return getComputedStyle(node).backgroundColor === getComputedStyle(swatch).backgroundColor;
-      };
-      const colors = {
-        row: matches(cell, 'var(--bg-primary)'),
-        expanded: matches(cell.querySelector('.ci-model-toggle')!, 'var(--bg-secondary)'),
-      };
-      swatch.remove();
-      return colors;
-    }), {timeout:1500}).toEqual({row:true, expanded:true});
-  }
-  await dialog.getByRole('button',{name:'展开 demo'}).click();
-  await expect(dialog.getByText('model-a',{exact:true})).toBeVisible();
-  await expect(dialog.getByText('model-b',{exact:true})).toBeVisible();
+  await expect(dialog.getByText(/每日项目用量|用量分析/)).toHaveCount(0);
+  const inspectWallet=async(ids:string[])=>{
+    const request=page.waitForRequest(req=>{
+      const url=new URL(req.url());
+      return url.pathname.endsWith('/upstreams/insights') && (url.searchParams.has('account')||url.searchParams.has('multi'));
+    });
+    const button=dialog.getByRole('button',{name:'分析',exact:true});
+    await button.click();
+    const filters=new URL((await request).url()).searchParams;
+    expect(filters.get('scope')).toBe('platform');
+    expect(filters.get('account')).toBe(ids.length===1?ids[0]:null);
+    expect(JSON.parse(filters.get('multi')??'{}').account).toEqual(ids.length===1?undefined:ids);
+    await page.keyboard.press('Escape');
+    await expect(button).toBeFocused();
+  };
+  await inspectWallet(['provider:0','provider:1','provider:2']);
   await keyPicker.selectOption('provider:0');
-  await expect(dialog.getByText('model-a',{exact:true})).toHaveCount(0);
   await expect(wallet).toContainText('没有余额查询权限');
   await expect(wallet).not.toContainText('63.17');
   await keyPicker.selectOption('provider:1');
+  await inspectWallet(['provider:1']);
+  await expect(keyPicker).toHaveValue('provider:1');
   await page.setViewportSize({width:1492,height:940});
   await expect(dialog.getByRole('region',{name:'ds 上游用量'})).toHaveCount(0);
   const statusGap = await wallet.getByRole('columnheader',{name:'用量查询'}).evaluate(status=>{
@@ -450,7 +431,7 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   await dialog.getByRole('tab',{name:'deepseek (24.68)'}).click();
   const single = wallet.getByRole('button',{name:'查看 '+names[3]+' 上游用量'});
   await expect(single).toHaveText(names[3]);
-  await expect(dialog.getByRole('button',{name:'展开 demo'})).toBeVisible();
+  await inspectWallet(['provider:3']);
   await single.click();
   const singleDetails = page.getByRole('dialog',{name:names[3]+' 上游用量'});
   await expect(singleDetails).toContainText('24.68');
@@ -515,15 +496,15 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
     await page.keyboard.press('ArrowLeft');
     await page.keyboard.press('ArrowLeft');
     await expect(subscription).toBeFocused();
-    await expect(dialog.getByRole('button',{name:'用量分析'})).toBeInViewport();
-    await expect(summary.getByRole('group', {name: 'Token 用量'})).toBeVisible();
+    await expect(dialog.getByRole('button',{name:'分析',exact:true})).toBeInViewport();
+    await expect(summary.getByRole('button', {name:'刷新缓存'})).toBeVisible();
     await expect(dialog.getByRole('table',{name:'Codex 账号总览'}).getByText('75%')).toBeVisible();
     expect(await dialog.boundingBox()).toEqual(bounds);
 
     await page.keyboard.press('ArrowLeft');
     await expect(longProvider).toBeFocused();
     await expect(longProvider).toBeInViewport();
-    await expect(dialog.getByRole('button',{name:'用量分析'})).toBeVisible();
+    await expect(dialog.getByRole('button',{name:'分析',exact:true})).toBeVisible();
     await expect(dialog.getByRole('table', {name: 'Provider 钱包与实际扣费'})).toBeVisible();
     expect(await dialog.boundingBox()).toEqual(bounds);
 
@@ -532,8 +513,7 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   }
 
   await subscription.click();
-  await dialog.getByRole('button',{name:'用量分析'}).click();
-  await expect(dialog.getByRole('region',{name:'用量分析'})).toContainText('所选范围暂无用量记录');
+  await inspectWallet(['account:fixture']);
   await dialog.getByText('采集详情').click();
   const collected = page.getByRole('dialog',{name:'采集详情'}).getByText(/用量报表采集：/);
   await expect(collected).toContainText('2026/01/01');
@@ -549,15 +529,18 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   await page.keyboard.press('Escape');
   await expect(dialog.getByRole('button',{name:'采集详情'})).toBeFocused();
 
-  await expect(page.getByRole('dialog')).toHaveCount(1);
+  await expect(dialog).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
+  await expect(manage).toBeFocused();
+  await page.keyboard.press('Escape');
   await expect(usage).toBeFocused();
 
   await page.route('**/api/claude/environments', route => route.fulfill({json:{environments:[
     {id:'shared', name:'Shared', enabled:true, can_control:false},
   ]}}));
   await usage.click();
+  await manage.click();
   await page.getByRole('tab',{name:/Team Provider/}).click();
   await page.getByRole('button', {name:'刷新 Claude 状态'}).click();
   await expect(claudeDialog.getByRole('tab',{name:/Team Provider/})).toHaveCount(0);
@@ -597,12 +580,7 @@ test('redeems one Codex reset and refreshes quota in the Provider page', async (
     })),
   } }));
   const isResearch = (url:string) => url.includes('team-1/');
-  await page.route('**/api/codex/environments/*/insights*', route => {
-    const project_name = isResearch(route.request().url()) ? 'Research Lab' : 'Studio Docs';
-    const tokens = {input_tokens:12000,cached_input_tokens:8000,output_tokens:3000,total_tokens:15000};
-    const rows = [{date:'2027-01-01',cwd:'/demo',project_name,tokens,estimated_usd:0.32}];
-    return route.fulfill({json:{usage:{rows,timezone:'UTC',initialized:true}}});
-  });
+  await page.route('**/api/codex/environments/*/insights*',route=>route.fulfill({json:{usage:{rows:[],timezone:'UTC',initialized:true}}}));
   await page.route('**/api/codex/environments/*/quota', route => route.fulfill({ json: {
     quota: route.request().url().includes('team-') ? null : hasQuotaSnapshot ? {
       remainingPercent: redemptions ? 100 : 0, usedPercent: redemptions ? 0 : 100, checkedAt: '2026-01-01T00:00:00.000Z',
@@ -628,6 +606,7 @@ test('redeems one Codex reset and refreshes quota in the Provider page', async (
   await page.goto('/');
   await page.getByRole('button', {name: '工作区工具'}).click();
   await page.locator('.workspace-header').getByRole('button', {name: 'Usage', exact: true}).click();
+  await page.getByRole('dialog',{name:'全局分析'}).getByRole('button',{name:'账号管理'}).click();
   const dialog = page.getByRole('dialog', {name: 'Usage'});
   const overview = dialog.getByRole('table',{name:'Codex 账号总览'});
   await expect(overview.getByRole('columnheader').first()).toHaveText('账号名称');
@@ -637,17 +616,16 @@ test('redeems one Codex reset and refreshes quota in the Provider page', async (
   await expect(overview.locator('tbody td').first()).toHaveCSS('line-height','22px');
   await expect(overview.getByText('0%',{exact:true})).toBeVisible();
   await expect(overview.getByText(email)).toBeVisible();
-  await expect(dialog.getByText('Studio Docs',{exact:true}).first()).toBeVisible();
+  await expect(dialog.getByRole('button',{name:'重置卡 (2)'})).toBeVisible();
   await overview.getByText('lab@example.invalid').click();
   const research = overview.getByRole('button',{name:'Research'});
   await expect(research).toHaveAttribute('aria-pressed','true');
   await expect(overview.getByRole('row',{name:/Research.*Plus.*78.00%.*2030.*0.00/})).toBeVisible();
-  await expect(dialog.getByText('Research Lab',{exact:true}).first()).toBeVisible();
-  await expect(dialog.getByText('Studio Docs',{exact:true})).toHaveCount(0);
+  await expect(dialog.getByRole('button',{name:'重置卡',exact:true})).toBeVisible();
   for (const width of [1512,390]) {
     await page.setViewportSize({width,height:900});
     await expect(research).toBeInViewport({ratio:1});
-    await expect(dialog.getByRole('button',{name:'每日项目用量'})).toBeInViewport();
+    await expect(dialog.getByRole('button',{name:'分析',exact:true})).toBeInViewport();
     expect(await overview.locator('tbody tr').evaluateAll(rows=>rows.every(row=>row.clientHeight<=36))).toBe(true);
     await dialog.screenshot({path:info.outputPath('overview-'+width+'.png')});
     await overview.evaluate(node=>{node.parentElement!.scrollLeft=node.scrollWidth;});
@@ -655,7 +633,7 @@ test('redeems one Codex reset and refreshes quota in the Provider page', async (
   }
   await page.setViewportSize({width:1512,height:900});
   await overview.getByRole('button',{name:'Studio'}).press('Enter');
-  await expect(dialog.getByText('Studio Docs',{exact:true}).first()).toBeVisible();
+  await expect(dialog.getByRole('button',{name:'重置卡 (2)'})).toBeVisible();
   const initialBounds = await dialog.boundingBox();
   await dialog.getByRole('button', { name: '重置卡 (2)' }).click();
   const reset = dialog.getByRole('button', { name: '重置额度' });

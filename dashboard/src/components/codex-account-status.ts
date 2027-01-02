@@ -2,8 +2,7 @@ import {estimatedTokenAmount} from './estimated-token-cost';
 import {metricColor} from '../lib/usage-color';
 import {queryOptions,useQuery} from '@tanstack/react-query';
 import {useEffect,useReducer} from 'react';
-import type {AccountRankingRow} from '../../../server/src/shared/account-metrics';
-import type {UsageResponse} from './ProviderUsageReport';
+import type {AccountRankingRow,AccountCycle} from '../../../server/src/shared/account-metrics';
 import {quotaDollars,usdPerQuotaPoint} from './usage-report-data';
 import {estimatedServerNow} from '../lib/display-clock';
 import {api,fetchJSON,type AgentWeeklyQuota} from '../lib/api';
@@ -52,7 +51,7 @@ export function useCyclePointAmount(id:string, userId:string|undefined, quota?:A
     queryKey:['codex-insights',id,'cycle-point',userId,reset],
     // The server allocates before pagination. Every positive share has the
     // same USD/point ratio, so a single flat row suffices even for large accounts.
-    queryFn:({signal})=>fetchJSON<UsageResponse<AccountRankingRow>>(
+    queryFn:({signal})=>fetchJSON<{usage:{rows:AccountRankingRow[];cycle?:AccountCycle|null;error?:string|null;report_pending?:boolean}}>(
       '/codex/environments/'+encodeURIComponent(id)+'/insights?view=cycle&limit=1',{signal}),
     enabled, retry:false, staleTime:300_000, refetchInterval:300_000,
   });

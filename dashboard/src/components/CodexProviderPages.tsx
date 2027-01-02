@@ -1,7 +1,8 @@
 import type {UseQueryResult} from '@tanstack/react-query';
 import type {AgentQuotaResponse, CodexEnvironment, GrokAllowanceResponse} from '../lib/api';
 import {formatDisplayTimestamp} from '../lib/display-clock';
-import {CodexAccountInsights} from './CodexAccountInsights';
+import {AnalysisButton} from './RequestInsights';
+import {SubscriptionManagement} from './SubscriptionManagement';
 import {CodexEngineBalanceGroupPage, CodexEngineBalancePage} from './CodexEngineBalance';
 
 export function AccountQuotaTime({checkedAt}: {checkedAt?:string|null}) {
@@ -18,10 +19,10 @@ export function CodexProviderPage({provider, providers, quotaQuery, allowance}: 
   quotaQuery?: UseQueryResult<AgentQuotaResponse>;
 }) {
   if (provider.auth_mode === 'account') {
-    return <CodexAccountInsights inOverview id={provider.id} name={provider.name} quotaQuery={quotaQuery} canRebuild />;
+    return <SubscriptionManagement id={provider.id} name={provider.name} quotaQuery={quotaQuery} />;
   }
-  if (provider.auth_mode === 'grok') return <CodexAccountInsights inOverview id={provider.id} name={provider.name} canRebuild supportsResetCards={false} allowanceQuery={allowance} />;
-  if (provider.auth_mode === 'gemini') return <p role="status">Gemini 订阅已登录。额度由 Google 账号决定，这里不显示钱包余额。</p>;
+  if (provider.auth_mode === 'grok') return <SubscriptionManagement id={provider.id} name={provider.name} supportsResetCards={false} quotaQuery={allowance} />;
+  if (provider.auth_mode === 'gemini') return <div className="ci-toolbar"><AnalysisButton scope="platform" account={provider.id} name={provider.name}/><p role="status">Gemini 订阅已登录。额度由 Google 账号决定，这里不显示钱包余额。</p></div>;
   if (provider.auth_mode !== 'api') return <p role="status">等待确认认证方式。</p>;
 
   const group = provider.balance_group;

@@ -7,7 +7,7 @@ import {hasPermission} from '../lib/permissions';
 import {formatWalletBalance} from './CodexEngineBalance';
 import {boundEnvironment, useClaudeEnvironments, useClaudeProviderList} from './provider-lists';
 import type {ProviderPage} from './ProviderDialog';
-import {ClaudeReport} from './ClaudeReport';
+import {ClaudeWallet} from './ClaudeWallet';
 
 const base = (id:string) => '/claude/environments/' + encodeURIComponent(id);
 export type Wallet = Omit<CodexEngineBalance,'auth_mode'>&{stale?:boolean;lastSuccessAt?:string};
@@ -97,7 +97,7 @@ export function useMessagePages(list: ReturnType<typeof useClaudeProviderList>, 
     const wallet = wallets.get(id);
     const url=row.provider?.fields?.find(field=>field.key==='baseUrl')?.value;
     return {id, name, upstreamName:environment?.upstream_name, keyName:environment?.key_name, origin:wallet?.data?.origin??(typeof url==='string'?url:undefined), account:wallet?.data?.accountName, summary:summary(row), status:{title:displayName, value:walletAmount(wallet),color:wallet?.isError?undefined:metricColor('balance',wallet?.data?.amount)},
-      content: wallet ? <ClaudeReport id={id} url={base(id)+'/insights'} name={displayName} wallet={wallet} actions={refreshButton(id)}/>
+      content: wallet ? <ClaudeWallet id={id} name={displayName} wallet={wallet} actions={refreshButton(id)}/>
         : <p className="ci-observation">余额与用量仅管理员可查看。</p>};
   });
 }

@@ -7,7 +7,9 @@ import {formatDisplayTimestamp} from '../lib/display-clock';
 import {queryOptions,useQuery,useQueries,type UseQueryResult} from '@tanstack/react-query';
 import {fetchJSON,type CodexEngineBalance as Balance} from '../lib/api';
 import {TableFrame} from './table/DataTable';
-import {CodexAccountInsights} from './CodexAccountInsights';
+import {AnalysisButton} from './RequestInsights';
+import {CollectionStatus,WalletEstimate} from './ProviderDiagnostics';
+import {useCollectionStatus,type CollectionSnapshot} from './use-collection-status';
 import './CodexAccountInsights.css';
 
 const errors:Record<string,string>={missing_key:'未配置 API Key',unauthorized:'API Key 无效或没有余额查询权限',unsupported:'该 Provider 未声明余额接口',invalid_response:'余额接口响应无法识别',timeout:'余额查询超时',network:'余额服务连接失败',too_large:'余额接口响应过大',auth_unknown:'认证方式尚未确认'};
@@ -77,10 +79,17 @@ function walletCallStatus(data?: WalletReading) {
 }
 
 type WalletField = [string,React.ReactNode,string?];
-export function walletFields(query:WalletQuery):WalletField[]{
+function walletEstimate(usage:UseQueryResult<CollectionSnapshot>,live=false):WalletField{
+  const pricing=usage.isError?undefined:usage.data?.usage.api_pricing;
+  const value=pricing?<WalletEstimate pricing={pricing} initialized={usage.data?.usage.initialized} live={live}/>
+    :usage.isPending?'读取中…':'未提供';
+  return ['今日预估费用',value];
+}
+export function walletFields(query:WalletQuery,liveUsage?:UseQueryResult<CollectionSnapshot>):WalletField[]{
   const data=query.isError?undefined:query.data;
   const limits=walletRateLimits(data);
   const fields:WalletField[]=[['用量查询',walletReadStatus(query)],['调用状态',walletCallStatus(data)]];
+  if(liveUsage)fields.unshift(walletEstimate(liveUsage,true));
   if(limits)fields.push(['滚动额度（剩余 / 上限）',limits]);
   return fields;
 }
@@ -130,25 +139,30 @@ export function WalletOverview({fields,minWidth}:{fields:[string,React.ReactNode
 export function CodexEngineBalancePage({id, name}: Provider) {
   const query = useEngineBalance(id);
   const data = query.data;
-  const displayName = name;
-  const overview=()=> <section className="ci-api-overview">
-    <p className="ci-observation">
-      <span>当前上游余额 <WalletValue metric="balance" amount={data?.amount} currency={data?.currency}/></span>
-      <span>{query.isPending ? '读取中…' : query.isError ? '读取失败'
-        : data?.status === 'stale' ? '上次成功数据 · 已过期'
-        : data?.status === 'available' ? '已更新' : '暂不可用'}</span>
-    </p>
-    <section className="ci-section">
-      <WalletOverview minWidth={850} fields={[
-        ['Provider',<WalletUsageButton name={displayName} data={data}/>],
-        ['URL',<ProviderUrl value={data?.origin}/>],
-        ['今日实际扣费',data?.todayActualCost==null ? '未提供' : <WalletValue metric="amount" amount={data.todayActualCost} currency={data.currency}/>],
-        ...walletFields(query),
-        ['读取时间',balanceTime(data)],
-      ]}/>
+  const usage=useCollectionStatus('codex',id);
+  return <div className="codex-insights">
+    <section className="ci-api-overview">
+      <p className="ci-observation">
+        <span>当前上游余额 <WalletValue metric="balance" amount={data?.amount} currency={data?.currency}/></span>
+        <span>{query.isPending ? '读取中…' : query.isError ? '读取失败'
+          : data?.status === 'stale' ? '上次成功数据 · 已过期'
+          : data?.status === 'available' ? '已更新' : '暂不可用'}</span>
+      </p>
+      <section className="ci-section">
+        <WalletOverview minWidth={850} fields={[
+          ['Provider',<WalletUsageButton name={name} data={data}/>],
+          ['URL',<ProviderUrl value={data?.origin}/>],
+          ['今日实际扣费',data?.todayActualCost==null ? '未提供' : <WalletValue metric="amount" amount={data.todayActualCost} currency={data.currency}/>],
+          ...walletFields(query),
+          ['读取时间',balanceTime(data)],
+        ]}/>
+      </section>
     </section>
-  </section>;
-  return <CodexAccountInsights id={id} name={displayName} apiOverview={overview}/>;
+    <div className="ci-toolbar">
+      <AnalysisButton scope="platform" account={id} name={name}/>
+      <CollectionStatus usage={usage} apiMode/>
+    </div>
+  </div>;
 }
 
 export function CodexEngineBalanceGroupPage({group, provider, members}: {
@@ -187,16 +201,25 @@ export function CodexEngineBalanceGroupPage({group, provider, members}: {
   </select>
     {key && <WalletUsageButton name={memberName(key)} data={data} compact/>}
   </div> : <WalletUsageButton name={displayName} data={data}/>;
-  const overview = (estimate:React.ReactNode) => <section className="ci-section ci-api-overview">
-    <WalletOverview minWidth={960} fields={[
-      [multiple ? '统计范围' : 'Provider',selector,title],
-      ['URL',<ProviderUrl value={data?.origin ?? snapshots.find(query => query.data?.origin)?.data?.origin}/>],
-      ['钱包余额',(perKey ? '按 Key 查看' : data?.amount == null ? (wallet.isPending ? '读取中…' : walletAmountText(data)) : <WalletValue metric="balance" amount={data.amount} currency={data.currency} stale={wallet.isError || data.status === 'stale'}/>)],
-      ['今日实际扣费',perKey ? '未提供' : multiple && !key ? '按 Key 查看' : data?.todayActualCost==null ? '未提供' : <WalletValue metric="amount" amount={data.todayActualCost} currency={data.currency}/>],
-      ['今日预估费用',estimate],
-      ...fields,
-      ['读取时间',balanceTime(data)],
-    ]}/>
-  </section>;
-  return <CodexAccountInsights key={key?.id ?? group} id={key?.id ?? provider.id} name={displayName} groupId={key ? undefined : group} apiOverview={overview} />;
+  const usage=useCollectionStatus(key?'codex':'codex-group',key?.id??group);
+  const grouped=multiple&&!key;
+  return <div className="codex-insights">
+    <section className="ci-section ci-api-overview">
+      <WalletOverview minWidth={960} fields={[
+        [multiple ? '统计范围' : 'Provider',selector,title],
+        ['URL',<ProviderUrl value={data?.origin ?? snapshots.find(query => query.data?.origin)?.data?.origin}/>],
+        ['钱包余额',(perKey ? '按 Key 查看' : data?.amount == null ? (wallet.isPending ? '读取中…' : walletAmountText(data)) : <WalletValue metric="balance" amount={data.amount} currency={data.currency} stale={wallet.isError || data.status === 'stale'}/>)],
+        ['今日实际扣费',perKey ? '未提供' : multiple && !key ? '按 Key 查看' : data?.todayActualCost==null ? '未提供' : <WalletValue metric="amount" amount={data.todayActualCost} currency={data.currency}/>],
+        walletEstimate(usage),
+        ...fields,
+        ['读取时间',balanceTime(data)],
+      ]}/>
+    </section>
+    <div className="ci-toolbar">
+      {grouped
+        ? <AnalysisButton scope="platform" accounts={members.map(member=>member.id)} name={data?.accountName||provider.upstream_name||'上游汇总'}/>
+        : <AnalysisButton scope="platform" account={key?.id??provider.id} name={key?memberName(key):displayName}/>}
+      <CollectionStatus usage={usage} apiMode/>
+    </div>
+  </div>;
 }
