@@ -1,11 +1,12 @@
 import { reading } from './metric-reading';
-import { PhoneDailyUsage, AccountRankingButton } from '../src/components/PhoneUsage';
+import { PhoneDailyUsage } from '../src/components/PhoneUsage';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { DailyUserUsageLabel } from '../src/components/DailyUserUsageLabel';
-import { api, fetchJSON, type DailyUsageGroup } from '../src/lib/api';
+import { ActiveSessionAccountStatus } from '../src/components/SessionAccountStatus';
+import { api, fetchJSON, type DailyUsageGroup, type Session } from '../src/lib/api';
 
 vi.mock('../src/lib/api', async (original) => {
   const actual = await original<typeof import('../src/lib/api')>();
@@ -97,6 +98,7 @@ beforeEach(() => {
       },
       {
         id: free.key!,
+        binding_aliases: ['provider:legacy'],
         name: free.name,
         kind: 'account',
         enabled: true,
@@ -134,7 +136,7 @@ beforeEach(() => {
         points: [{ ...summary, at: 1, until: 2 }],
         rows: [],
         count: 1,
-        keys: [],
+        keys: [{ id: 'key', name: 'Test', upstream: 'upstream' }],
       };
     }
     return {
@@ -147,43 +149,42 @@ beforeEach(() => {
   });
 });
 
-it.each([false, true])(
-  'limits non-admin account rankings to personal usage for the selected account (alias=%s)',
-  async (alias) => {
-    const client = new QueryClient();
-    const other = { ...apiEngine, children: [group('other', '其他账号项目', 54)] };
-    const current = {
-      ...free,
-      binding_aliases: ['provider:legacy'],
-      children: [{ ...group('a', '本人项目', 4), estimated_quota_percent: 11.75 }],
-    };
-    vi.mocked(api.auth.dailyUsage).mockResolvedValue({
-      ...report,
-      breakdown: { dimensions: ['engine', 'project', 'model'], rows: [other, current] },
-    });
-    const view = render(
-      <QueryClientProvider client={client}>
-        <AccountRankingButton
-          name="测试账号"
-          userId="member"
-          amount="53%"
-          isAdmin={false}
-          account={{ mode: 'quota', id: alias ? 'provider:legacy' : free.key!, path: '/unavailable' }}
-        />
-      </QueryClientProvider>,
-    );
-    try {
-      await userEvent.click(screen.getByRole('button'));
-      await screen.findByText('本人项目');
-      expect(screen.getByText(reading('11.75%'))).toBeVisible();
-      expect(screen.queryByText('其他账号项目')).toBeNull();
-      expect(fetchJSON).not.toHaveBeenCalled();
-    } finally {
-      view.unmount();
-      client.clear();
-    }
-  },
-);
+it.each([
+  { role: 'member', settings: true, phone: true, scope: 'mine' },
+  { role: 'admin', settings: false, phone: false, scope: 'mine' },
+  { role: 'admin', settings: true, phone: true, scope: 'platform' },
+  { role: 'admin', settings: true, phone: false, scope: 'platform' },
+])('opens $scope analysis for the resolved account ($role, settings=$settings, phone=$phone)', async ({ role, settings, phone, scope }) => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(['auth-status'], { user: { id: 'test', role } });
+  client.setQueryData(['rbac-me'], { permissions: { agent_api: 'read', ...(settings && { settings: 'read' }) } });
+  const session = { cli_type: 'codex', agent_environment_id: 'provider:legacy', agent_account_label: '历史账号' } as Session;
+  const view = render(
+    <QueryClientProvider client={client}>
+      <ActiveSessionAccountStatus phone={phone} session={session} />
+    </QueryClientProvider>,
+  );
+  try {
+    const button = await screen.findByRole('button', { name: /95%/ });
+    await userEvent.click(button);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveAccessibleName(scope === 'mine' ? '我的用量分析' : '全局分析');
+    expect(within(dialog).getByText(phone ? 'account one' : '历史账号')).toBeVisible();
+    expect(within(dialog).getByRole('button', { name: /时间范围/ })).toBeVisible();
+    expect(await within(dialog).findByText('今天合计')).toBeVisible();
+    expect(within(dialog).queryAllByRole('button', { name: /^(Key|上游|Engine 账号)(筛选)?$/ })).toHaveLength(0);
+    const paths = vi.mocked(fetchJSON).mock.calls.map(([path]) => path).filter(path => path.includes('/insights?'));
+    expect(paths).toHaveLength(1);
+    const url = new URL(paths[0], 'http://test');
+    expect(url.pathname).toBe('/agent-management/upstreams/insights');
+    expect(url.searchParams.get('account')).toBe(free.key);
+    expect(url.searchParams.get('scope')).toBe(scope);
+    expect(api.auth.dailyUsage).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
 
 it('shows one amount across API and account on Today and opens locked analysis without focusing granularity', async () => {
   vi.mocked(api.auth.dailyUsage).mockResolvedValue({
@@ -208,7 +209,7 @@ it('shows one amount across API and account on Today and opens locked analysis w
   await userEvent.click(button);
   const dialog = screen.getByRole('dialog', { name: '我的用量分析' });
   expect(within(dialog).getByLabelText('统计粒度')).not.toHaveFocus();
-  expect(within(dialog).getByRole('button', { name: /时间范围/ })).toBeVisible();
+  expect(within(dialog).queryByRole('button', { name: /时间范围/ })).toBeNull();
 });
 it.each(['admin', 'member'])('opens one personal analysis with account details, role %s', async (role) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -234,7 +235,7 @@ it.each(['admin', 'member'])('opens one personal analysis with account details, 
     client.clear();
   }
 });
-it('opens mobile Today directly, leaving the picker closed', async () => {
+it('opens mobile Today directly without a date picker', async () => {
   const client = new QueryClient();
   const view = render(
     <QueryClientProvider client={client}>
@@ -244,6 +245,7 @@ it('opens mobile Today directly, leaving the picker closed', async () => {
   await userEvent.click(screen.getByRole('button', { name: '查看今日 Token 用量' }));
   expect(await screen.findByText('今天合计')).toBeVisible();
   expect(screen.getByLabelText('统计粒度')).not.toHaveFocus();
+  expect(screen.queryByRole('button', { name: /时间范围/ })).toBeNull();
   view.unmount();
   client.clear();
 });
