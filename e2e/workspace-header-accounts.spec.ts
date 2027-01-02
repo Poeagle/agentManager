@@ -243,7 +243,7 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   let resume!:()=>void;
   const pending = new Promise<void>(resolve=>{resume=resolve;});
   await page.route(endpoint, async route=>{
-    const metrics=(requests:number)=>({requests,priced:requests,input:requests*9000,read:requests*8000,fresh:requests*1000,output:requests*1000,total:requests*10000,
+    const metrics=(requests:number)=>({requests,priced:requests,input:requests*9000,read:requests*8000,fresh:requests*1000,output:requests*1000,write:requests*2,total:requests*10000,
       cost:requests*.01,perMillion:1,costPerRequest:0.01,hit:92,rpm:requests/1440,tools:requests*2});
     const at=Date.UTC(2027,0,1,0);
     const points=[32,48,115,77,69,91,145,215,78,130].map((n,i)=>({...metrics(n),at:at+i*3600000,until:at+(i+1)*3600000,hit:80+n%20}));
@@ -268,12 +268,16 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   await expect(globalAnalysis.locator('.ri-sum')).toContainText('1,000');
   await expect(globalAnalysis.locator('.ri-sum')).toContainText('10');
   await expect(trend.locator('.ri-combo')).toHaveCount(1);
-  const paneMenu=trend.locator('.ri-pane-tools summary');
-  await expect(trend.locator('.ri-pane')).toHaveCount(4);
-  await paneMenu.click();
-  for(const k of ['输出','缓存读取','未缓存输入'])await metric(k).click();
+  const field=trend.locator('.ri-field');
+  await expect(field.locator('[data-series]')).toHaveCount(4);
+  const plotHeight=(await field.boundingBox())!.height;
+  expect(plotHeight).toBeLessThanOrEqual(220);
+  for(const k of ['输出','缓存读取','未缓存输入','输入','缓存写入','工具调用'])await metric(k).click();
+  await expect(field.locator('[data-series]')).toHaveCount(10);
+  expect((await field.boundingBox())!.height).toBe(plotHeight);
+  await expect(grid.locator('tbody tr').first()).toBeInViewport();
+  await field.hover();
   await expect(metric('输出')).toHaveAttribute('aria-pressed','true');
-  await paneMenu.click();
   await expect(trend.locator('[data-series="read"]')).toBeVisible();
   await page.setViewportSize({width:1366,height:900});
   await trend.press('ArrowRight');
@@ -282,6 +286,7 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   await expect(trend.locator('[data-series="output"]')).toBeVisible();
   await trend.press('ArrowRight');
   for(const text of ['09:00','请求次数 48','缓存读取 384K','未缓存输入 48K','输出 48K','缓存率 88%','预估费用 0.48']) await expect(trend).toHaveAttribute('aria-valuetext',new RegExp(text));
+  await expect(metric('缓存读取')).toContainText('384K');
   const line=grid.locator('tr.ri-linked');
   await expect(line).toContainText('09:00');
   await expect(line).toContainText('432K');
@@ -289,14 +294,12 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   await expect(line).toContainText('88%');
   await expect(trend.locator('.ri-cursor')).toHaveCount(1);
   await globalAnalysis.screenshot({path:test.info().outputPath('combined.png')});
-  await paneMenu.click();
-  for(const k of ['输出','请求次数','缓存读取','未缓存输入'])await metric(k).click();
+  for(const k of ['输出','请求次数','缓存读取','未缓存输入','输入','缓存写入','工具调用'])await metric(k).click();
   await expect(trend.locator('.ri-combo')).toHaveCount(1);
   await expect(trend.locator('[data-series="requests"]')).toHaveCount(0);
   await expect(grid.getByRole('columnheader',{name:/请求次数/})).toBeVisible();
   for(const k of ['请求次数','缓存读取','未缓存输入'])await metric(k).click();
   await expect(metric('请求次数')).toHaveAttribute('aria-pressed','true');
-  await paneMenu.click();
   await grid.getByRole('button',{name:'请求次数排序'}).click();
   await expect(grid.locator('tbody tr').first()).toContainText('215');
   await globalAnalysis.getByRole('button',{name:'模型',exact:true}).click();

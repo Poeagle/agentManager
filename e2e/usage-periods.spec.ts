@@ -208,24 +208,18 @@ test('last month, user ranking, sampled requests and adjacent detail pages share
  }
  await page.setViewportSize(before);
  await expect(dims.getByRole('button',{name:'时间'})).toHaveCount(0);
- const menu=dialog.locator('.ri-pane-tools summary');
- await menu.click();
  const totalLine=dialog.getByRole('slider',{name:'多指标趋势'}).getByRole('button',{name:'总 Token',exact:true});
  await expect(totalLine).toHaveAttribute('aria-pressed','true');
  await expect(dialog.locator('[data-series=total] path:first-child')).toHaveAttribute('d',/^M[^M]+L[^M]+M[^L]+$/);
- await menu.click();
  const field=dialog.locator('.ri-field');
  const box=await field.boundingBox();
  await field.hover({position:{x:box!.width/2,y:box!.height/2}});
  await expect(field.locator('.ri-cursor')).toHaveCount(0);
- await menu.click();
  await totalLine.click();
  await expect(dialog.locator('[data-series=total]')).toHaveCount(0);
  await totalLine.click();
  await expect(dialog.locator('[data-series=total]')).toBeVisible();
- await menu.click();
- await dialog.getByRole('button',{name:'主图切换为总 Token'}).click();
- await expect(field.locator('.ri-pane').first().locator('[data-series=total]')).toBeVisible();
+ await expect(field.locator('.ri-trace-area')).toHaveCount(1);
  await dialog.getByRole('button',{name:'活跃时段'}).click();
  await expect(field.locator('.ri-gap')).toContainText('省略');
  await dialog.getByRole('button',{name:'连续时间'}).click();

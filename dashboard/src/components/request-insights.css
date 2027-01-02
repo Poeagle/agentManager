@@ -493,9 +493,9 @@ button.ri-inline {
   transform: translate(-50%, 50%);
 }
 .ri-trace-area i.ri-node {
-  width: 11px;
-  height: 11px;
-  border-width: 2px;
+  width: 8px;
+  height: 8px;
+  border-width: 1px;
   z-index: 1;
 }
 .ri-axis {
@@ -866,67 +866,55 @@ button.ri-inline {
  .ri-dialog .ri-toolbar .ri-tabs button {min-width:28px;padding-inline:3px}
 }
 
-/* All panes use the same horizontal coordinate system and right gutter. */
+/* Keep legends and the shared time axis in view regardless of the number of selected series. */
 .ri-dialog .ri-body:has(.ri-dual) {overflow:auto}
-.ri-dual {--grid-line:color-mix(in srgb,var(--text-primary) 8%,transparent);--gutter:84px;line-height:1.25}
-.ri-legends,.ri-totals,.ri-pane-tools,.ri-period {display:flex;align-items:center;cursor:default}
-.ri-legends {border-bottom:1px solid var(--border);position:relative;z-index:4}
-.ri-totals {flex:1;min-width:0}
-.ri-body .ri-totals button {position:relative;flex:1;min-width:0;max-width:none;padding:7px 12px;text-align:left;border:0;border-radius:0;color:var(--text-secondary);background:none;font-size:12px}
-.ri-totals button + button:before {content:'';position:absolute;left:0;top:20%;bottom:20%;border-left:1px solid var(--border)}
-.ri-body .ri-totals button:hover {background:var(--grid-line)}
-.ri-totals button[aria-pressed=true]:after {content:'';position:absolute;inset:auto 0 0;border-bottom:2px solid;border-color:inherit}
-.ri-totals b {display:block;font-weight:600;color:var(--text-primary);font-size:21px;letter-spacing:-.02em;margin-top:3px;text-overflow:ellipsis;overflow:hidden}
-.ri-legends i,.ri-pane-label i {display:inline-block;width:7px;height:7px;margin-right:5px;border-radius:2px;vertical-align:1px}
-.ri-pane-tools {gap:10px;margin-left:8px}
+.ri-dialog .ri-pages[inert] {visibility:hidden}
+.ri-dialog .ri-toolbar:focus {outline:none}
+.ri-dual {--grid-line:color-mix(in srgb,var(--text-primary) 9%,transparent);line-height:1.25}
+.ri-legends,.ri-keys,.ri-tools,.ri-period {display:flex;align-items:center;cursor:default}
+.ri-legends {gap:8px;margin-bottom:10px}
+.ri-keys {flex:1;display:grid;grid-template-columns:repeat(auto-fit,minmax(129px,1fr));gap:2px 6px;min-width:0}
+.ri-body .ri-keys button {display:flex;align-items:center;gap:5px;padding:4px 2px;min-width:0;border:0;background:none;color:var(--text-secondary);font-size:12px}
+.ri-body .ri-keys button:hover {background:var(--grid-line)}
+.ri-keys button b {font-weight:600;overflow:hidden;text-overflow:ellipsis}
+.ri-keys button[aria-pressed=true] b {color:var(--text-primary)}
+.ri-keys i {flex:none;width:8px;height:8px;border-radius:2px}
+.ri-keys button[aria-pressed=false] i {background:transparent!important;outline:1px solid currentColor}
+.ri-tools {flex-direction:column;gap:4px;align-items:flex-end;width:178px;flex:none}
+.ri-tools small {white-space:nowrap;font-size:11px}
 .ri-period {padding:2px;border-radius:6px;background:var(--grid-line)}
 .ri-body .ri-period button {border:0;border-radius:4px;color:var(--text-secondary)}
 .ri-body .ri-period button[aria-pressed=true] {color:var(--text-primary);background:var(--bg-primary);box-shadow:0 1px 3px #0002}
-.ri-pane-tools summary {cursor:pointer;border-radius:5px;border:1px solid var(--border);padding:5px 8px}
-.ri-pane-tools details>div {position:absolute;right:0;top:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:min(358px,100%);border:1px solid var(--border);background:var(--bg-primary);padding:6px;gap:4px;box-shadow:0 5px 18px #0002;border-radius:8px}
-.ri-pane-tools details button {text-align:left;min-height:30px;padding:4px}
-.ri-pane-tools details button b {float:right}
-.ri-pane-tools button[aria-pressed=false] i {opacity:.35}
-.ri-field {position:relative;margin:0 var(--gutter) 0 5px;border-right:1px solid var(--border)}
+.ri-field {position:relative;margin-inline:6px;height:clamp(120px,23dvh,220px)}
+.ri-field[data-left=true] {margin-left:57px}
+.ri-field[data-right=true] {margin-right:60px}
+.ri-trace-area,.ri-layer {position:absolute;inset:0;pointer-events:none}
+.ri-field[data-right=true][data-rate=true] {margin-right:104px}
 .ri-vline,.ri-gap,.ri-cursor {position:absolute;inset:0 auto 0 0;border-left:1px solid var(--grid-line);pointer-events:none}
 .ri-gap {background:color-mix(in srgb,var(--text-primary) 3%,transparent);border:0;color:var(--text-secondary);font-size:11px;text-align:center;white-space:nowrap}
 .ri-gap.compressed {border-left:1px dashed var(--border)}
-.ri-gap span {position:absolute;top:42px;left:50%;transform:translateX(-50%)}
-.ri-cursor {border-left:1px dashed var(--text-secondary);z-index:1}
-.ri-pane {position:relative;height:clamp(64px,8dvh,86px);border-bottom:1px solid var(--border)}
-.ri-pane[data-primary=true] {height:clamp(114px,17dvh,175px)}
-.ri-pane-label,.ri-peak {position:absolute;font-size:12px;font-weight:550;white-space:nowrap}
-.ri-pane-label {left:3px;top:4px;color:var(--text-primary)}
-.ri-peak {background:var(--bg-primary);z-index:1;transform:translateX(-50%);margin-bottom:5px;padding-inline:3px;font-size:11px}
-.ri-trace-area {position:absolute;inset:23px 0 11px}
-.ri-level,.ri-guide-y {position:absolute;left:0;right:0;border-top:1px solid var(--grid-line)}
-.ri-guide-y {border-top:1px dashed var(--text-secondary)}
-.ri-level span,.ri-price {position:absolute;left:100%;transform:translateY(50%);font-size:11px;white-space:nowrap}
-.ri-level span {color:var(--text-secondary);padding-left:9px;bottom:0}
-.ri-price {margin-left:3px;width:calc(var(--gutter) - 5px);color:var(--bg-primary);text-align:center;border-radius:3px;padding:3px 0;font-weight:600;overflow:hidden;text-overflow:ellipsis}
-.ri-field .ri-node {pointer-events:none}
-.ri-dialog .ri-pages[inert] {visibility:hidden}
-.ri-dialog .ri-toolbar:focus {outline:none}
-.ri-dialog:has(.ri-pages + .ri-scroll) .ri-pane {height:60px}
-.ri-dialog:has(.ri-pages + .ri-scroll) .ri-pane[data-primary=true] {height:110px}
+.ri-gap span {position:absolute;top:10%;left:50%;transform:translateX(-50%)}
+.ri-cursor {border-left:1px dashed var(--text-secondary)}
+.ri-level {position:absolute;left:0;right:0;border-top:1px solid var(--grid-line)}
+.ri-level>div {position:absolute;bottom:0;transform:translateY(50%);font-size:11px;white-space:nowrap;display:flex;gap:8px}
+.ri-left-scale {right:calc(100% + 7px)}
+.ri-right-scale {left:calc(100% + 7px)}
+.ri-right-scale span:first-child {min-width:50px}
+.ri-dialog:has(.ri-pages + .ri-scroll) .ri-field {height:clamp(100px,17dvh,165px)}
 @media(max-width:767px){
- .ri-dual {--gutter:62px;font-size:10px}
- .ri-legends {flex-wrap:wrap}
- .ri-totals {flex-basis:100%}
- .ri-body .ri-totals button {padding:5px 3px;font-size:10px}
- .ri-totals b {font-size:16px}
- .ri-pane-tools {width:100%;margin:0;justify-content:flex-end;padding:3px 0}
- .ri-pane-tools details button b {font-weight:500}
- .ri-pane-label,.ri-level span,.ri-price,.ri-gap {font-size:10px}
- .ri-legends i {margin-right:3px;width:5px;height:5px}
- .ri-legends:not(:has(.ri-period)) .ri-totals {flex-basis:0}
- .ri-legends:not(:has(.ri-period)) .ri-pane-tools {width:auto;margin-left:3px}
- .ri-pane-tools summary {padding:6px 3px}
- .ri-dialog:has(.ri-pages + .ri-scroll) .ri-pane {height:39px}
- .ri-dialog:has(.ri-pages + .ri-scroll) .ri-pane[data-primary=true] {height:74px}
- .ri-dialog:has(.ri-pages + .ri-scroll) .ri-trace-area {inset:15px 0 6px}
- .ri-dialog:has(.ri-pages + .ri-scroll) .ri-pane-label {top:1px}
- .ri-dialog:has(.ri-pages + .ri-scroll) .ri-level span {display:none}
+ .ri-legends {display:block;margin-bottom:10px}
+ .ri-keys {grid-template-columns:repeat(3,minmax(0,1fr));gap:0 2px}
+ .ri-body .ri-keys button {font-size:10px;padding:5px 0;gap:3px;min-height:26px}
+ .ri-keys i {width:5px;height:5px}
+ .ri-tools {width:auto;flex-direction:row;justify-content:space-between;align-items:center;min-height:18px;flex-wrap:wrap}
+ .ri-tools small,.ri-body .ri-period button,.ri-level>div {font-size:10px}
+ .ri-field {height:clamp(110px,18dvh,155px)}
+ .ri-field[data-left=true] {margin-left:34px}
+ .ri-field[data-right=true],.ri-field[data-right=true][data-rate=true] {margin-right:35px}
+ .ri-right-scale {left:calc(100% + 3px)}
+ .ri-right-scale span:first-child {min-width:0}
+ .ri-left-scale {right:calc(100% + 3px)}
+ .ri-dialog:has(.ri-pages + .ri-scroll) .ri-field {height:clamp(95px,15dvh,145px)}
  .ri-dialog:has(.ri-pages + .ri-scroll) .ri-pages + .ri-scroll {max-height:14dvh}
 }
 .ri-share {min-width:122px}

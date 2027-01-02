@@ -1,10 +1,10 @@
 import { usePhoneTable } from './use-phone-table';
 import { useInsightBrush } from './use-insight-brush';
-import { memo, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { InsightReport, InsightPoint } from '../../../server/src/shared/request-insights';
 import {
   type Bounds,
-  defaultLines,
+  axisNumber,
   clock,
   metrics,
   pointLabel,
@@ -21,24 +21,15 @@ function ceiling(n: number) {
   const unit = 10 ** Math.floor(Math.log10(n / 4));
   return Math.ceil(n / 4 / unit) * 4 * unit;
 }
-function scale(points: InsightPoint[], k: Series) {
-  let peak = -1,
-    low = 100;
-  for (let i = 0; i < points.length; i++) {
-    const v = points[i][k];
-    if (v == null) continue;
-    if (peak < 0 || v > points[peak][k]!) peak = i;
-    low = Math.min(low, v);
+function scale(points: InsightPoint[], keys: Series[]) {
+  let high = 0;
+  for (const point of points) {
+    for (const k of keys) high = Math.max(high, point[k] ?? 0);
   }
-  const high = peak < 0 ? 0 : points[peak][k]!;
-  const min = k === 'hit' ? Math.min(90, Math.floor(low / 10) * 10) : 0;
-  const max =
-    k === 'hit'
-      ? 100
-      : k === 'requests' || k === 'tools'
-        ? Math.max(4, Math.ceil(high / 4) * 4)
-        : ceiling(high);
-  return { k, min, max, peak: high > 0 ? peak : -1 };
+  const k = keys[0];
+  if (k === 'hit') return 100;
+  if (k === 'requests' || k === 'tools') return Math.max(4, Math.ceil(high / 4) * 4);
+  return ceiling(high);
 }
 function tick(k: Series, n: number) {
   if (k === 'hit' || k === 'weeklyQuota') return numeric(n) + '%';
@@ -53,7 +44,6 @@ const Traces = memo(function Traces({
   points,
   k,
   x,
-  minimum,
   maximum,
   width,
   calendar,
@@ -61,13 +51,10 @@ const Traces = memo(function Traces({
   points: InsightPoint[];
   k: Series;
   x: number[];
-  minimum: number;
   maximum: number;
   width: number;
   calendar: boolean;
 }) {
-  const gradient = useId();
-  const area: string[] = [];
   const bar = k === 'requests';
   const dots: number[] = [];
   // A missing calendar bucket is not a measurement. Ordinal events are adjacent by definition.
@@ -79,7 +66,7 @@ const Traces = memo(function Traces({
   const path = points
     .map((p, i) => {
       if (p[k] == null) return '';
-      const height = (100 * (p[k] - minimum)) / (maximum - minimum);
+      const height = (100 * p[k]) / maximum;
       if (bar) {
         const base = 100;
         return `M${x[i] - width / 2} ${base}v${-height}h${width}v${height}Z`;
@@ -87,8 +74,6 @@ const Traces = memo(function Traces({
       const connected = joins(i);
       const next = joins(i + 1);
       if (!connected && !next) dots.push(i);
-      else
-        area.push(`${connected ? '' : `M${x[i]} 100`}L${x[i]} ${100 - height}${next ? '' : `L${x[i]} 100Z`}`);
       return `${connected ? 'L' : 'M'}${x[i]} ${100 - height}`;
     })
     .join('');
@@ -99,29 +84,19 @@ const Traces = memo(function Traces({
           d={path}
           vectorEffect="non-scaling-stroke"
           fill={bar ? 'currentColor' : 'none'}
-          opacity={bar ? 0.7 : 1}
+          opacity={bar ? 0.38 : 1}
+          strokeDasharray={k === 'read' ? '5 3' : k === 'input' ? '2 3' : undefined}
           stroke={bar ? 'none' : 'currentColor'}
           strokeWidth={points.length > 600 ? 1.15 : 1.8}
           strokeLinejoin="round"
         />
-        {!bar && (
-          <>
-            <defs>
-              <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
-                <stop stopColor="currentColor" stopOpacity=".21" />
-                <stop offset="1" stopColor="currentColor" stopOpacity=".01" />
-              </linearGradient>
-            </defs>
-            <path d={area.join('')} fill={`url(#${gradient})`} />
-          </>
-        )}
       </svg>
       {dots.map((i) => (
         <i
           key={i}
           style={{
             left: x[i] / 10 + '%',
-            bottom: (100 * (points[i][k]! - minimum)) / (maximum - minimum) + '%',
+            bottom: (100 * points[i][k]!) / maximum + '%',
           }}
         />
       ))}
@@ -154,7 +129,7 @@ export function Plot({
   const phone = usePhoneTable();
   const { points, interval } = report;
   const stamp = useMemo(() => clock(report.timezone), [report.timezone]);
-  const menu = useRef<HTMLDetailsElement>(null);
+
   const plot = useRef<HTMLDivElement>(null);
   const [pixels, resize] = useState(600);
   const last = points.length - 1;
@@ -165,12 +140,21 @@ export function Plot({
     observer.observe(plot.current);
     return () => observer.disconnect();
   }, [visible]);
-  const [primary, promote] = useState<Series>('cost');
+  const [highlight, emphasize] = useState<Series>();
   const [compact, compress] = useState(false);
-  const axes = useMemo(() => {
-    const order = lines.includes(primary) ? [primary, ...lines.filter((k) => k !== primary)] : lines;
-    return order.map((k) => scale(points, k));
-  }, [lines, points, primary]);
+  const traces = useMemo(() => {
+    const tokens = lines.filter((k) => tokenKeys.includes(k));
+    const tokenMax = scale(points, tokens);
+    const counts: Series[] = lines.filter((k) => k === 'requests' || k === 'tools');
+    const countMax = scale(points, counts);
+    const mixed = lines.length > counts.length;
+    return lines.map((k) => {
+      const count = counts.includes(k);
+      const max = tokens.includes(k) ? tokenMax : count ? countMax : scale(points, [k]);
+      // Counts occupy the bottom quarter when overlaid with other units.
+      return { k, max: count && mixed ? max * 4 : max };
+    });
+  }, [lines, points]);
   const ordinal = interval === 'request' || interval === 'turn';
   const gaps = useMemo(
     () => (ordinal ? [] : points.flatMap((p, i) => (i && points[i - 1].until < p.at ? [i] : []))),
@@ -271,12 +255,30 @@ export function Plot({
     if (tickX(i) - tickX(ticks.at(-1)!) >= tickGap && (i === last || tickX(last) - tickX(i) >= tickGap))
       ticks.push(i);
   }
-  const summaryKeys = [
-    ...defaultLines.filter((k) => available.includes(k)),
-    ...available.filter((k) => !defaultLines.includes(k)),
-  ].slice(0, 4);
-  const first = axes[0].k;
-  const sample = current ?? points[last];
+  const focus = traces.find((t) => t.k === highlight);
+  const left = traces.find((t) => t.k === 'total') ?? traces.find((t) => tokenKeys.includes(t.k));
+  const right =
+    focus && !tokenKeys.includes(focus.k)
+      ? focus
+      : (traces.find((t) => t.k === 'cost') ?? traces.find((t) => !tokenKeys.includes(t.k)));
+  const rate = traces.find((t) => t.k === 'hit' && t !== right);
+  const sample = current ?? report.summary;
+  function legendValue(k: Series) {
+    return phone && k === 'requests' && sample.requests >= 10000
+      ? formatUsageTokens(sample.requests)
+      : value(sample, k, phone);
+  }
+  function axis(trace: typeof left, t: number) {
+    if (!trace) return null;
+    const { k, max } = trace;
+    const n = (max * t) / 100;
+    const unit = tokenKeys.includes(k) ? 'Token' : metrics[k];
+    return (
+      <span title={unit + ' ' + tick(k, n)} style={{ color: series[k] }}>
+        {phone && k !== 'hit' ? axisNumber(n) + (k === 'weeklyQuota' ? '%' : '') : tick(k, n)}
+      </span>
+    );
+  }
   return (
     <div
       className="ri-dual"
@@ -326,32 +328,30 @@ export function Plot({
           onPointerDown={(e) => e.stopPropagation()}
           onPointerMove={(e) => e.stopPropagation()}
         >
-          <div className="ri-totals">
-            {summaryKeys.map((k) => (
+          <div className="ri-keys">
+            {available.map((k) => (
               <button
                 key={k}
                 type="button"
-                aria-label={'主图切换为' + metrics[k]}
-                aria-pressed={k === first}
-                style={{ borderColor: series[k] }}
-                onClick={() => {
-                  if (!lines.includes(k)) toggle?.(k);
-                  promote(k);
-                }}
+                aria-label={metrics[k]}
+                aria-pressed={lines.includes(k)}
+                disabled={lines.length === 1 && lines.includes(k)}
+                onClick={() => toggle?.(k)}
+                onPointerEnter={() => emphasize(k)}
+                onPointerLeave={() => emphasize(undefined)}
+                onFocus={() => emphasize(k)}
+                onBlur={() => emphasize(undefined)}
               >
-                <span>
-                  <i style={{ background: series[k] }} />
-                  {metrics[k]}
-                </span>
-                <b>
-                  {phone && k === 'requests' && report.summary.requests >= 10000
-                    ? formatUsageTokens(report.summary.requests)
-                    : value(report.summary, k, phone)}
-                </b>
+                <i style={{ background: series[k] }} />
+                {metrics[k]} <b>{legendValue(k)}</b>
               </button>
             ))}
           </div>
-          <div className="ri-pane-tools">
+          <div className="ri-tools">
+            <small>
+              {locked ? '已锁定 · ' : ''}
+              {current ? pointLabel(report, stamp, current, true) : '合计'}
+            </small>
             {!!gaps.length && (
               <div className="ri-period">
                 {['活跃时段', '连续时间'].map((name, i) => (
@@ -366,45 +366,9 @@ export function Plot({
                 ))}
               </div>
             )}
-            <details
-              ref={menu}
-              onBlur={(e) => {
-                if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false;
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape' && e.currentTarget.open) {
-                  e.stopPropagation();
-                  e.currentTarget.open = false;
-                  e.currentTarget.querySelector('summary')?.focus();
-                }
-              }}
-            >
-              <summary>指标</summary>
-              <div>
-                {available.map((k) => (
-                  <button
-                    type="button"
-                    key={k}
-                    aria-label={metrics[k]}
-                    aria-pressed={lines.includes(k)}
-                    disabled={lines.length === 1 && lines.includes(k)}
-                    onClick={() => toggle?.(k)}
-                  >
-                    <i style={{ background: series[k] }} />
-                    {metrics[k]} <b>{value(current ?? report.summary, k)}</b>
-                  </button>
-                ))}
-              </div>
-            </details>
           </div>
         </div>
-        <div
-          className="ri-field"
-          ref={plot}
-          onPointerDown={() => {
-            if (menu.current) menu.current.open = false;
-          }}
-        >
+        <div className="ri-field" ref={plot} data-left={!!left} data-right={!!right} data-rate={!!rate && !phone}>
           {ticks.map((i) => (
             <div key={i} className="ri-vline" style={{ left: x[i] / 10 + '%' }} />
           ))}
@@ -419,75 +383,38 @@ export function Plot({
               }}
             />
           )}
-          {axes.map(({ k, min, max, peak }, j) => {
-            const y = (n: number) => (100 * (n - min)) / (max - min);
-
-            const reading = sample[k];
-            const bottom = reading == null ? null : y(reading);
-            const color = series[k];
-            const peakX = peak < 0 ? 0 : x[peak] / 10;
-            return (
-              <div key={k} className="ri-pane" data-primary={j === 0}>
-                <div className="ri-pane-label">
-                  <i style={{ background: color }} />
-                  {metrics[k]}
-                  {reading == null && ' · ' + value(sample, k)}
-                  {j === 0 && locked && ' · 已锁定'}
-                </div>
-                <div className="ri-trace-area">
-                  {(j === 0 ? [0, 25, 50, 75, 100] : [0, 50, 100]).map((t) => (
-                    <div className="ri-level" key={t} style={{ bottom: t + '%' }}>
-                      {(bottom == null || Math.abs(t - bottom) > (j === 0 ? 21 : 48)) && (
-                        <span>{tick(k, min + ((max - min) * t) / 100)}</span>
-                      )}
-                    </div>
-                  ))}
-                  <Traces
-                    k={k}
-                    minimum={min}
-                    maximum={max}
-                    points={points}
-                    x={x}
-                    width={width}
-                    calendar={!ordinal}
-                  />
-                  {peak >= 0 &&
-                    (j === 0 || k === 'total' || k === 'cost') &&
-                    (peakX * pixels) / 100 > 185 &&
-                    !phone && (
-                      <b
-                        className="ri-peak"
-                        style={{
-                          color,
-                          left: `min(${peakX}%, calc(100% - 76px))`,
-                          bottom: y(points[peak][k]!) + '%',
-                        }}
-                      >
-                        {label(peak)}&ensp;{value(points[peak], k)}
-                      </b>
-                    )}
-                  {bottom != null && (
-                    <>
-                      {current && j === 0 && <div className="ri-guide-y" style={{ bottom: bottom + '%' }} />}
-                      <i
-                        className="ri-node"
-                        style={{ color, left: (current ? pos : x[last] / 10) + '%', bottom: bottom + '%' }}
-                      />
-                      <b
-                        className="ri-price"
-                        style={{ background: color, bottom: bottom + '%' }}
-                        title={metrics[k] + ' ' + value(sample, k)}
-                      >
-                        {k === 'requests' && phone && sample.requests >= 10000
-                          ? formatUsageTokens(sample.requests)
-                          : value(sample, k, phone)}
-                      </b>
-                    </>
+          {[0, 25, 50, 75, 100].map((t) => (
+            <div className="ri-level" key={t} style={{ bottom: t + '%' }}>
+              <div className="ri-left-scale">{axis(left, t)}</div>
+              <div className="ri-right-scale">
+                {axis(right, t)}
+                {!phone && pixels > 480 && axis(rate, t)}
+              </div>
+            </div>
+          ))}
+          <div className="ri-trace-area">
+            {traces.map(({ k, max }) => {
+              const reading = current?.[k];
+              return (
+                <div
+                  key={k}
+                  className="ri-layer"
+                  style={{
+                    opacity: focus && focus.k !== k ? 0.15 : 1,
+                    zIndex: focus?.k === k ? 2 : k === 'requests' ? 0 : 1,
+                  }}
+                >
+                  <Traces k={k} maximum={max} points={points} x={x} width={width} calendar={!ordinal} />
+                  {reading != null && (
+                    <i
+                      className="ri-node"
+                      style={{ color: series[k], left: pos + '%', bottom: (100 * reading) / max + '%' }}
+                    />
                   )}
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
           <div className="ri-axis">
             {ticks.map((i) => (
               <span
