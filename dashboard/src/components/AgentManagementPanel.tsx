@@ -35,11 +35,15 @@ function storedApiModels(current?:AgentProviderState): Array<DetectedAgentModel 
 }
 
 function UpstreamKeyForm({editor,readOnly}:{editor:KeyEditor;readOnly:boolean}) {
-  const {current,upstream,engines,onEditingChange,onBusyChange}=editor;
+  const {current,upstream,upstreams,engines,onEditingChange,onBusyChange}=editor;
+  const endpoints = upstreams.length ? upstreams : [upstream];
+  const endpointValue = (item: typeof upstream) => item.id || item.baseUrl;
+  const [endpointId, setEndpointId] = useState(endpointValue(upstream));
+  const selectedUpstream = endpoints.find((item) => endpointValue(item) === endpointId) ?? upstream;
   const queryClient = useQueryClient();
   const field = (key:string)=>current?.fields.find(f=>f.key===key);
-  const baseUrl=upstream.baseUrl;
-  const parent=upstream.id?{upstreamId:upstream.id}:{baseUrl};
+  const baseUrl=selectedUpstream.baseUrl;
+  const parent=selectedUpstream.id?{upstreamId:selectedUpstream.id}:{baseUrl};
   const reported=current?.enabled&&!readOnly?upstreamBalance(queryClient,current.id):undefined;
   const [account,setAccount]=useState(valueText(field('account')?.value));
   const [group,setGroup]=useState(valueText(field('group')?.value));
@@ -149,6 +153,26 @@ function UpstreamKeyForm({editor,readOnly}:{editor:KeyEditor;readOnly:boolean}) 
       event.preventDefault();
       if (canCreate) create.mutate();
     }}>
+      {!current && endpoints.length > 1 && (
+        <label className="agent-management-field key-endpoint-field">
+          <span>接入地址</span>
+          <select
+            aria-label="接入地址"
+            disabled={readOnly || busy}
+            value={endpointId}
+            onChange={(event) => {
+              setEndpointId(event.target.value);
+              clearProbe();
+              setModelDirty(true);
+            }}
+          >
+            {endpoints.map((endpoint) => {
+              const value = endpointValue(endpoint);
+              return <option key={value} value={value}>{endpoint.baseUrl}</option>;
+            })}
+          </select>
+        </label>
+      )}
       <div className="agent-management-section-title"><h4>{baseUrl}</h4>
         <select aria-label="Key 协议" disabled={busy||readOnly||field('protocol')?.readOnly} value={requested}
           onChange={e=>{setRequested(e.target.value as typeof requested);clearProbe();setModelDirty(true);}}>
@@ -166,7 +190,7 @@ function UpstreamKeyForm({editor,readOnly}:{editor:KeyEditor;readOnly:boolean}) 
       <div className="provider-connection-fields library-fields">
         <label className="agent-management-field"><span>Key 名称</span><input required maxLength={80} placeholder="例如 日常开发" disabled={readOnly||busy} value={name} onChange={e=>setName(e.target.value)}/></label>
         <label className="agent-management-field"><span>账号</span><input list="upstream-accounts" placeholder={reported?.accountName?'上游 · '+reported.accountName:'可选'} maxLength={80} value={account} disabled={readOnly||busy} onChange={e=>setAccount(e.target.value)}/></label>
-        <datalist id="upstream-accounts">{[...new Set(upstream.keys.map(p=>valueText(p.fields.find(f=>f.key==='account')?.value)).filter(Boolean))].map(v=><option key={v}>{v}</option>)}</datalist>
+        <datalist id="upstream-accounts">{[...new Set(endpoints.flatMap(item=>item.keys.map(p=>valueText(p.fields.find(f=>f.key==='account')?.value))).filter(Boolean))].map(v=><option key={v}>{v}</option>)}</datalist>
         <label className="agent-management-field"><span>分组</span><input placeholder={reported?.groupName?'上游 · '+reported.groupName:'上游分组'} maxLength={80} value={group} disabled={readOnly||busy} onChange={e=>setGroup(e.target.value)}/></label>
         <label className="agent-management-field"><span>API Key</span><input type="password" autoComplete="new-password" value={apiKey} disabled={readOnly||create.isPending}
           placeholder={configured?'留空保持不变':'粘贴 API Key'} onChange={e=>{setApiKey(e.target.value);if(!current)clearProbe();else invalidateProbe();}}/></label>

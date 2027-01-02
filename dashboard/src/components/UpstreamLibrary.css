@@ -309,6 +309,13 @@
 .key-details dd {
   overflow-wrap: anywhere;
 }
+.library-endpoint-count {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.key-endpoint-field {
+  margin-bottom: 10px;
+}
 .key-balance button {
   cursor: pointer;
   display: inline-flex;

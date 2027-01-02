@@ -306,9 +306,10 @@ it('separates upstream summaries from Key columns and keeps optional account nam
  expect(parent.getByText(upstream.baseUrl)).toBeVisible();
  expect(parent.getByText('1 / 1 启用')).toBeVisible();
  expect(table.queryByText('billing-team')).toBeNull();
- fireEvent.click(table.getByRole('button',{name:'展开Fixture API 用量与详情'}));
- expect(table.getByText('billing-team')).toBeVisible();
- expect(table.getByText('reported-owner')).toBeVisible();
+ fireEvent.click(table.getByRole('button',{name:'查看 Fixture API 上游用量'}));
+ const details=within(screen.getByRole('dialog',{name:'Fixture API 上游用量'}));
+ expect(details.getByText('billing-team')).toBeVisible();
+ expect(details.getByText('reported-owner')).toBeVisible();
 });
 
 it('sorts and filters upstream keys by the displayed costs and keeps the usage rows with their Key',async()=>{
@@ -327,11 +328,11 @@ it('sorts and filters upstream keys by the displayed costs and keeps the usage r
  expect(table.getAllByRole('row')[1]).toHaveTextContent('fixture');
  expect(table.getByRole('columnheader',{name:/协议/})).toBeVisible();
  expect(table.getAllByText('查看')).toHaveLength(2);
- fireEvent.click(table.getByRole('button',{name:'展开Small API 用量与详情'}));
- expect(table.queryByRole('table')).toBeNull();
- fireEvent.click(table.getByRole('button',{name:'每日用量 · 1 天'}));
+ fireEvent.click(table.getByRole('button',{name:'查看 Small API 上游用量'}));
  const usage=within(screen.getByRole('dialog',{name:'Small API 上游用量'}));
- expect(usage.getByRole('tab',{name:'每日用量',selected:true})).toHaveFocus();
+ expect(usage.getByText(reading('9.98 秒'))).toBeVisible();
+ fireEvent.click(usage.getByRole('tab',{name:'每日用量'}));
+ expect(usage.getByRole('tab',{name:'每日用量',selected:true})).toBeVisible();
  expect(usage.getByRole('table')).toHaveTextContent('2026-12-31');
  expect(usage.queryByText(reading('9.98 秒'))).toBeNull();
  fireEvent.click(usage.getByRole('tab',{name:'模型用量'}));
@@ -339,18 +340,18 @@ it('sorts and filters upstream keys by the displayed costs and keeps the usage r
  fireEvent.click(usage.getByRole('button',{name:/关闭/}));
  fireEvent.click(table.getByRole('button',{name:'今日费用排序'}));
  expect(table.getAllByRole('row')[2]).toHaveTextContent('Small API');
- const overview=within(table.getAllByRole('row')[3]).getByRole('button',{name:'用量概览'});
- fireEvent.click(overview);
- expect(screen.getByText(reading('9.98 秒'))).toBeVisible();
- const today=within(screen.getByRole('table',{name:'Small API 用量'})).getAllByRole('row')[1];
+ fireEvent.click(table.getByRole('button',{name:'查看 Small API 上游用量'}));
+ const overview=within(screen.getByRole('dialog',{name:'Small API 上游用量'}));
+ expect(overview.getByText(reading('9.98 秒'))).toBeVisible();
+ const today=within(overview.getByRole('table',{name:'Small API 用量'})).getAllByRole('row')[1];
  expect(within(today).getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['今日','0','—','$2.00']);
- fireEvent.click(screen.getByRole('button',{name:'关闭Small API 上游用量'}));
+ fireEvent.click(overview.getByRole('button',{name:'关闭Small API 上游用量'}));
  fireEvent.click(table.getByRole('button',{name:'筛选今日费用'}));
  const popup=within(screen.getByRole('dialog',{name:'今日费用筛选'}));
  fireEvent.change(popup.getByLabelText('最小值'),{target:{value:'10'}});
  fireEvent.submit(screen.getByRole('dialog',{name:'今日费用筛选'}));
  expect(table.queryByText('Small API')).toBeNull();
- expect(overview).not.toBeInTheDocument();
+ expect(screen.queryByRole('dialog',{name:'Small API 上游用量'})).toBeNull();
  expect(table.getByText(reading('$12.00'))).toBeVisible();
 });
 
@@ -455,4 +456,29 @@ it.each([false,true])('uses only the upstream inventory, not engine configuratio
  expect(screen.queryByRole('button',{name:'Anthropic Messages'})).toBeNull();
  expect(api.agentManagement.provider).not.toHaveBeenCalled();
  expect(api.codexEnvironments.management).not.toHaveBeenCalled();
+});
+
+it('groups protocol endpoints without mixing tenants or ports and lets a new Key choose its endpoint',async()=>{
+ const make=(id:string,path:string,host='example.invalid')=>({id,name:id,baseUrl:'https://'+host+path,initialize:[],keys:[{...provider,id:'key-'+id,name:'key-'+id}]});
+ const upstreams=[make('primary','/v1'),make('legacy','/'),make('messages','/anthropic'),make('other','/tenant/v1'),make('port','','example.invalid:8443')];
+ vi.mocked(api.agentManagement.list).mockResolvedValue({agents:[],upstreams});
+ const save=vi.spyOn(api.agentManagement,'saveUpstream').mockResolvedValue({upstreams,initialization:[]});
+ mount();
+ const table=within(await screen.findByRole('table',{name:'上游与 Key'}));
+ expect(table.getAllByRole('button',{name:'添加 Key'})).toHaveLength(3);
+ expect(table.getByText('3 / 3 启用')).toBeVisible();
+ fireEvent.click(table.getByRole('button',{name:'编辑 Key key-messages'}));
+ const dialog=within(screen.getByRole('dialog',{name:/编辑 Key/}));
+ expect(dialog.getByText('https://example.invalid/anthropic')).toBeVisible();
+ fireEvent.change(dialog.getByLabelText('Key 名称'),{target:{value:'new-name'}});
+ fireEvent.click(dialog.getByRole('button',{name:'保存 Key'}));
+ await waitFor(()=>expect(save).toHaveBeenCalledWith(expect.objectContaining({id:'key-messages',upstreamId:'messages'})));
+ await waitFor(()=>expect(screen.queryByRole('dialog',{name:/编辑 Key/})).toBeNull());
+ fireEvent.click(table.getAllByRole('button',{name:'添加 Key'})[0]);
+ const add=within(screen.getByRole('dialog',{name:/添加 Key/}));
+ fireEvent.change(add.getByLabelText('接入地址'),{target:{value:'messages'}});
+ fireEvent.change(add.getByLabelText('Key 协议'),{target:{value:'anthropic_messages'}});
+ fireEvent.change(add.getByLabelText('API Key'),{target:{value:'sample'}});
+ fireEvent.click(add.getByRole('button',{name:'探测模型'}));
+ await waitFor(()=>expect(api.agentManagement.detectKey).toHaveBeenCalledWith(expect.objectContaining({upstreamId:'messages',protocol:'anthropic_messages'})));
 });

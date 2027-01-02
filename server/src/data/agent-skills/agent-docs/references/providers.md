@@ -6,7 +6,7 @@
 
 ## 一个上游使用多个 Key
 
-在「Agent 配置 → API 上游」按 URL 找到网关，再添加 Key。官方订阅和登录走「官方账号」。账号是该上游内可复用的名称，分组、计费倍率、模型和密钥按 Key 管理。敏感值由用户在浏览器填写，不在对话中索要、显示或记录。同址同凭据只显示一个 Key，原授权和会话绑定保持有效。用 `agent_config.list` 的 `upstreams[].keys` 查看旧绑定 `sources` 和历史名称 `aliases`。若 `sources` 含 `codex:native`，通过 `upstream.update` 的 `save_key` 编辑共享记录，沿用返回的 `id`、`upstreamId`、`initialize` 和各引擎 `defaults`，保留原凭据时省略 `apiKey`。原生引用在用时须保留 Responses 协议，停用、删除及从旧入口直接编辑会返回 409。同名但凭据不同的记录归入同一行的 `variants`，先确认目标 ID 并分别改名。改名、轮换、停用或删除会影响同一地址同一凭据的全部绑定。网页添加 Key 时自动初始化全部支持的引擎。探测后用「批量」设置所有匹配模型的启用状态或图片输入，保存时至少启用一个模型。编辑已有 Key 保留初始化配置，改名、修改分组和计费不会重启引擎。
+在「Agent 配置 → API 上游」按 URL 找到网关，再添加 Key。管理页将同一来源、共享基础路径的协议入口归在一个上游行内，例如根路径与 `/v1`、`/anthropic`；端口、租户路径与基础路径不同则保留为不同行。每个 Key 仍保存自己的精确接入地址，添加 Key 时可在合并组内选择已有接入地址并选择 Responses、Chat Completions、Claude Messages 或 Gemini 协议。桌面点击「查看」直接打开居中的用量窗口，概览包含 Key 计价标准和明细，并可切换模型与每日用量；手机端在行内展开。官方订阅和登录走「官方账号」。账号是该上游内可复用的名称，分组、计费倍率、模型和密钥按 Key 管理。敏感值由用户在浏览器填写，不在对话中索要、显示或记录。同址同凭据只显示一个 Key，原授权和会话绑定保持有效。用 `agent_config.list` 的 `upstreams[].keys` 查看旧绑定 `sources` 和历史名称 `aliases`。若 `sources` 含 `codex:native`，通过 `upstream.update` 的 `save_key` 编辑共享记录，沿用返回的 `id`、`upstreamId`、`initialize` 和各引擎 `defaults`，保留原凭据时省略 `apiKey`。原生引用在用时须保留 Responses 协议，停用、删除及从旧入口直接编辑会返回 409。同名但凭据不同的记录归入同一行的 `variants`，先确认目标 ID 并分别改名。改名、轮换、停用或删除会影响同一地址同一凭据的全部绑定。网页添加 Key 时自动初始化全部支持的引擎。探测后用「批量」设置所有匹配模型的启用状态或图片输入，保存时至少启用一个模型。编辑已有 Key 保留初始化配置，改名、修改分组和计费不会重启引擎。
 
 用当前用户调用 `platform_api`，读取需要设置读权限，探测和保存需要写权限。先查 `agent_config.list`，确认地址尚不存在再创建。
 
@@ -87,7 +87,7 @@ Freehand、Pi、OpenCode 和 dsh 通过 API Key 直连 xindu.xyz 的 Responses �
 
 ## 客户模型 API
 
-管理员在「Agent 配置 → 模型 API」管理手动 Key，按行复制固定 Base URL。有连接时点「内部连接」查看当前 agent，历史在「Usage → 内部转发」。`customer_key.list` 的 `keys` 只含手动 Key，`internal_keys` 只含当前有连接的账号、模型和 `agents`。查询内部转发历史用 `internal_usage`，按 `account` 对应 `accounts[].id`，包括已断开的账号。`requests` 为累计请求数，`today` 按 UTC 日计算，`cached_tokens` 缺失时命中率未知。同一上游同一凭据的历史引擎绑定合并计数，原生直连不计入。手动 Key 共用 `/api/v1` 地址，按 Key 确定上游和模型。旧的带账号路径已移除，请用列表的完整 Base URL 替换，沿用原 Key。需要代理时，Freehand、Pi、OpenCode、DeepSeek Harness 和 Claude Code 共用账号地址和内部 Key，由平台管理本机会话授权，不能复制内部密钥或手动作废。Codex 使用本账号时直连，不计入这里的连接数。
+管理员在「Agent 配置 → 模型 API」管理手动 Key，按行复制固定 Base URL。有连接时点「内部连接」查看当前 agent，历史在「Usage → 内部转发」。`customer_key.list` 的 `keys` 只含手动 Key，`internal_keys` 只含当前有连接的账号、模型和 `agents`。查询内部转发历史用 `internal_usage`，按 `account` 对应 `accounts[].id`，包括已断开的账号。`requests` 为累计请求数，`today` 按 UTC 日计算，`cached_tokens` 缺失时命中率未知。这些计数只表示 Agent 经平台网关转发到上游这一种方向。同一上游同一凭据的历史引擎绑定合并计数，原生直连不计入。手动 Key 共用 `/api/v1` 地址，按 Key 确定上游和模型。旧的带账号路径已移除，请用列表的完整 Base URL 替换，沿用原 Key。需要代理时，Freehand、Pi、OpenCode、DeepSeek Harness 和 Claude Code 共用账号地址和内部 Key，由平台管理本机会话授权，不能复制内部密钥或手动作废。Codex 使用本账号时直连，不计入这里的连接数。
 
 管理员可直接为能管理的 API 上游或已登录的订阅账号创建独立 Key。通过 `platform_api.call` 查询 `customer_key.list`，用 `accounts[].id` 定位账号，检查 `enabled`、`models[].protocol`、`base_url` 和 `local_only`。创建 Key 不会开启外网访问。`network` 为 `local` 时仅限本机，`lan` 为可信局域网 HTTP 入口，`https` 为 HTTPS 代理。直接使用返回的完整 Base URL，不能把回环地址直接改为服务器 IP。模型探测报端口拒绝连接时，先核对监听地址和端口。
 

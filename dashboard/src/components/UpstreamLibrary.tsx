@@ -26,6 +26,7 @@ import './UpstreamLibrary.css';
 export type EngineOption = { id: string; label: string };
 export type KeyEditor = {
   upstream: ApiUpstream;
+  upstreams: ApiUpstream[];
   engines: EngineOption[];
   current?: AgentProviderState;
   onSaved: (result: UpstreamResult) => void;
@@ -36,12 +37,14 @@ type Entry = {
   id: string;
   provider: UpstreamKey;
   duplicate?: number;
+  endpoint: ApiUpstream;
 };
-type Group = ApiUpstream & { entries: Entry[] };
+type Group = ApiUpstream & { groupKey: string; endpoints: ApiUpstream[]; entries: Entry[] };
 type Editor =
-  | { type: 'upstream' | 'key'; group: Group; current?: AgentProviderState }
+  | { type: 'upstream'; group: Group }
+  | { type: 'key'; group: Group; endpoint: ApiUpstream; current?: AgentProviderState }
   | { type: 'delete'; group: Group; current: UpstreamKey };
-const blank: Group = { id: '', baseUrl: '', name: '', keys: [], initialize: [], entries: [] };
+const blank: Group = { id: '', baseUrl: '', name: '', keys: [], initialize: [], groupKey: '', endpoints: [], entries: [] };
 function normalize(raw: string) {
   try {
     return new URL(raw).href.replace(/\/+$/, '');
@@ -50,26 +53,93 @@ function normalize(raw: string) {
   }
 }
 const field = (p: AgentProviderState, key: string) => String(p.fields.find((f) => f.key === key)?.value ?? '');
-function groupByUrl(upstreams: ApiUpstream[]) {
-  const groups = new Map<string, Group>();
+
+// Protocol-specific paths belong to the same provider, while tenant prefixes
+// and ports remain distinct. Keep the original endpoint on every Key so edits
+// and new requests keep using the exact URL that was configured.
+const endpointSuffixes = [
+  '/v1beta/openai/chat/completions',
+  '/v1beta/openai/responses',
+  '/v1/chat/completions',
+  '/v1/responses',
+  '/v1/messages',
+  '/v1beta/models',
+  '/chat/completions',
+  '/anthropic/v1',
+  '/v1/models',
+  '/responses',
+  '/messages',
+  '/models',
+  '/v1beta/openai',
+  '/v1beta',
+  '/anthropic',
+  '/openai',
+  '/gemini',
+  '/v1',
+];
+function upstreamGroup(raw: string) {
+  const normalized = normalize(raw);
+  try {
+    const url = new URL(normalized);
+    let path = url.pathname.replace(/\/+$/, '');
+    for (let changed = true; changed; ) {
+      changed = false;
+      const lower = path.toLowerCase();
+      const suffix = endpointSuffixes.find((item) => lower.endsWith(item));
+      if (suffix) {
+        path = path.slice(0, -suffix.length);
+        changed = true;
+      }
+    }
+    path = path.replace(/\/+$/, '');
+    const root = url.origin + path;
+    return { key: root, root };
+  } catch {
+    return { key: normalized, root: normalized };
+  }
+}
+function mergeEndpoint(previous: ApiUpstream, next: ApiUpstream): ApiUpstream {
+  const parent = previous.id ? previous : next.id ? next : previous;
+  const keys = [...new Map([...previous.keys, ...next.keys].map((key) => [key.id, key])).values()];
+  return { ...parent, keys };
+}
+function groupUpstreams(upstreams: ApiUpstream[]): Group[] {
+  const buckets = new Map<string, { root: string; endpoints: Map<string, ApiUpstream> }>();
   for (const upstream of upstreams) {
     const url = normalize(upstream.baseUrl);
-    const previous = groups.get(url);
-    const parent = previous?.id ? previous : upstream;
-    const keys = [...new Map([...(previous?.keys ?? []), ...upstream.keys].map((key) => [key.id, key])).values()];
-    groups.set(url, {
-      ...parent,
-      keys,
-      entries: keys.flatMap((key) =>
-        [key, ...(key.variants ?? [])].map((provider, i) => ({
-          id: provider.id,
-          provider,
-          duplicate: key.variants?.length ? i + 1 : undefined,
-        })),
-      ),
-    });
+    const group = upstreamGroup(upstream.baseUrl);
+    const bucket = buckets.get(group.key) ?? { root: group.root, endpoints: new Map<string, ApiUpstream>() };
+    const previous = bucket.endpoints.get(url);
+    bucket.endpoints.set(url, previous ? mergeEndpoint(previous, upstream) : upstream);
+    buckets.set(group.key, bucket);
   }
-  return [...groups.values()];
+  return [...buckets].map(([groupKey, bucket]) => {
+    const endpoints = [...bucket.endpoints.values()];
+    const entries = new Map<string, Entry>();
+    for (const endpoint of endpoints) {
+      for (const key of endpoint.keys) {
+        [key, ...(key.variants ?? [])].forEach((provider, i) => {
+          if (!entries.has(provider.id))
+            entries.set(provider.id, {
+              id: provider.id,
+              provider,
+              duplicate: key.variants?.length ? i + 1 : undefined,
+              endpoint,
+            });
+        });
+      }
+    }
+    const values = [...entries.values()];
+    const first = endpoints[0];
+    return {
+      ...first,
+      groupKey,
+      baseUrl: endpoints.length > 1 ? bucket.root : first.baseUrl,
+      endpoints,
+      entries: values,
+      keys: values.map((entry) => entry.provider),
+    };
+  });
 }
 
 export function EngineDefaults({
@@ -126,22 +196,53 @@ function UpstreamForm({
   error?: string;
   dirty: (value: boolean) => void;
 }) {
-  const [name, setName] = useState(group.name);
-  const [url, setUrl] = useState(group.baseUrl);
-  const initialize = group.id ? group.initialize : engines.map(({ id }) => id);
+  const endpoints = group.endpoints.length ? group.endpoints : [group];
+  const newUpstream = group.endpoints.length === 0;
+  const endpointValue = (endpoint: ApiUpstream) => endpoint.id || endpoint.baseUrl;
+  const [endpointId, setEndpointId] = useState(endpointValue(endpoints[0]));
+  const endpoint = endpoints.find((item) => endpointValue(item) === endpointId) ?? endpoints[0];
+  const [name, setName] = useState(endpoint.name);
+  const [url, setUrl] = useState(endpoint.baseUrl);
+  const initialize = endpoint.id ? endpoint.initialize : engines.map(({ id }) => id);
   const [confirm, setConfirm] = useState(false);
-  const locked = !!group.entries.length;
+  const locked = !!endpoint.keys.length;
   const submit = (add: boolean) =>
-    save({ action: 'save_upstream', id: group.id || undefined, name, baseUrl: url, initialize }, add);
+    save({ action: 'save_upstream', id: endpoint.id || undefined, name, baseUrl: url, initialize }, add);
+  function chooseEndpoint(value: string) {
+    const next = endpoints.find((item) => endpointValue(item) === value);
+    if (!next) return;
+    setEndpointId(value);
+    setName(next.name);
+    setUrl(next.baseUrl);
+    setConfirm(false);
+    dirty(true);
+  }
   return (
     <form
       className="upstream-form"
       onChange={() => dirty(true)}
       onSubmit={(e) => {
         e.preventDefault();
-        submit(!group.id && !locked);
+        submit(newUpstream && !locked);
       }}
     >
+      {endpoints.length > 1 && (
+        <label className="agent-management-field">
+          <span>接入地址</span>
+          <select
+            aria-label="编辑接入地址"
+            disabled={busy}
+            value={endpointId}
+            onChange={(e) => chooseEndpoint(e.target.value)}
+          >
+            {endpoints.map((item) => (
+              <option key={endpointValue(item)} value={endpointValue(item)}>
+                {item.baseUrl}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <label className="agent-management-field">
         <span>上游名称</span>
         <input
@@ -173,18 +274,18 @@ function UpstreamForm({
         </p>
       )}
       <div className="agent-management-actions">
-        {group.id && !locked && (
+        {endpoint.id && !locked && (
           <button
             type="button"
             className="agent-management-button agent-management-button-danger"
             disabled={busy}
-            onClick={() => (confirm ? save({ action: 'delete_upstream', id: group.id }, false) : setConfirm(true))}
+            onClick={() => (confirm ? save({ action: 'delete_upstream', id: endpoint.id }, false) : setConfirm(true))}
           >
             <Trash2 size={14} />
             {confirm ? '确认删除' : '删除上游'}
           </button>
         )}
-        {!group.id && !locked && (
+        {!endpoint.id && !locked && (
           <button
             type="button"
             className="agent-management-button"
@@ -199,7 +300,7 @@ function UpstreamForm({
           className="agent-management-button agent-management-button-primary"
           disabled={busy || !name.trim() || !url.trim()}
         >
-          {busy ? '正在保存…' : group.id || locked ? '保存上游' : '保存并添加 Key'}
+          {busy ? '正在保存…' : endpoint.id || locked ? '保存上游' : '保存并添加 Key'}
         </button>
       </div>
     </form>
@@ -235,7 +336,7 @@ export function UpstreamLibrary({
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<UpstreamResult>();
   const failures = receipt?.initialization.filter((item) => item.status === 'failed') ?? [];
-  const groups = groupByUrl(upstreams);
+  const groups = groupUpstreams(upstreams);
   const labels = [...new Set(groups.flatMap((g) => g.entries.map((e) => field(e.provider, 'group'))).filter(Boolean))];
   const filter = labels.includes(groupFilter) ? groupFilter : '';
   const save = useMutation({
@@ -244,7 +345,10 @@ export function UpstreamLibrary({
     onSuccess: (result, { input, add }) => {
       saved(result);
       const upstream = result.upstreams.find((p) => p.name === String(input.name).trim());
-      if (add && upstream) setEditor({ type: 'key', group: { ...upstream, entries: [] } });
+      if (add && upstream) {
+        const group = groupUpstreams([upstream])[0];
+        setEditor({ type: 'key', group, endpoint: group.endpoints[0] });
+      }
     },
   });
   function saved(result: UpstreamResult) {
@@ -290,7 +394,7 @@ export function UpstreamLibrary({
   const term = search.trim().toLowerCase();
   const matches = (values: string[]) => values.some((v) => v.toLowerCase().includes(term));
   const visible = groups.flatMap((g) => {
-    const all = matches([g.name, g.baseUrl]);
+    const all = matches([g.name, g.baseUrl, ...g.endpoints.flatMap((endpoint) => [endpoint.name, endpoint.baseUrl])]);
     const entries = g.entries.filter(
       ({ provider: p }) =>
         (!filter || field(p, 'group') === filter) &&
@@ -422,7 +526,7 @@ export function UpstreamLibrary({
 
           open={open}
           closed={closed}
-          toggle={(url) => setClosed((old) => (old.includes(url) ? old.filter((item) => item !== url) : [...old, url]))}
+          toggle={(key) => setClosed((old) => (old.includes(key) ? old.filter((item) => item !== key) : [...old, key]))}
         />
       )}
       {editor?.type === 'delete' ? (
@@ -473,7 +577,8 @@ export function UpstreamLibrary({
             <div className="agent-provider-dialog-content">
               {editor.type === 'key' ? (
                 renderKey({
-                  upstream: editor.group,
+                  upstream: editor.endpoint,
+                  upstreams: editor.group.endpoints.length ? editor.group.endpoints : [editor.endpoint],
                   engines,
                   current: editor.current,
                   onSaved: saved,
@@ -600,7 +705,7 @@ function KeyTable({
   }, [phone]);
   const bindings = entries.map((entry) => {
     const p = entry.provider;
-    if (readOnly || !p.enabled || closed.includes(entry.parent.baseUrl)) return undefined;
+    if (readOnly || !p.enabled || closed.includes(entry.parent.groupKey)) return undefined;
     return 'provider:' + p.id;
   });
   const ids = [...new Set(bindings.filter((id): id is string => !!id))];
@@ -615,12 +720,12 @@ function KeyTable({
   // Sort/filter Key values once, then put the children back under their own parent.
   const children = new Map<string, typeof table.rows>();
   for (const row of table.rows) {
-    const url = row.entry.parent.baseUrl;
-    if (!children.has(url)) children.set(url, []);
-    children.get(url)!.push(row);
+    const key = row.entry.parent.groupKey;
+    if (!children.has(key)) children.set(key, []);
+    children.get(key)!.push(row);
   }
   const filtering = Object.keys(table.filters).length > 0;
-  const visible = groups.filter((g) => !filtering || children.has(g.baseUrl));
+  const visible = groups.filter((g) => !filtering || children.has(g.groupKey));
   return (
     <>
       {table.active && (
@@ -654,28 +759,35 @@ function KeyTable({
       >
         {!visible.length && <TableDetailRow columnCount={columnCount}>没有符合筛选条件的 Key</TableDetailRow>}
         {visible.map((g) => {
-          const expanded = !closed.includes(g.baseUrl);
+          const expanded = !closed.includes(g.groupKey);
           const used = g.entries.filter((e) => e.provider.enabled).length;
           const name = upstreamName(g.baseUrl, g.name);
           const count = used + ' / ' + g.entries.length;
-          const items = children.get(g.baseUrl) ?? [];
+          const items = children.get(g.groupKey) ?? [];
+          const endpointCount = new Set(g.endpoints.map((endpoint) => endpoint.baseUrl)).size;
+          const groupTitle = [g.name, g.baseUrl, ...(endpointCount > 1 ? g.endpoints.map((endpoint) => endpoint.baseUrl) : [])].join(' · ');
           return (
-            <Fragment key={g.baseUrl}>
+            <Fragment key={g.groupKey}>
               <tr className="library-parent">
                 <TableSpanningCell columnCount={columnCount}>
                   <div className="library-summary">
                     <button
                       type="button"
                       className="library-toggle"
-                      title={g.name + ' · ' + g.baseUrl}
+                      title={groupTitle}
                       aria-label={(expanded ? '收起' : '展开') + '上游 ' + g.name}
                       aria-expanded={expanded}
-                      onClick={() => toggle(g.baseUrl)}
+                      onClick={() => toggle(g.groupKey)}
                     >
                       <ChevronDown size={15} />
                       <span>{name}</span>
                     </button>
-                    {g.baseUrl && !phone && <span className="library-address" title={g.baseUrl}>{g.baseUrl}</span>}
+                    {g.baseUrl && !phone && (
+                      <span className="library-address" title={g.endpoints.map((endpoint) => endpoint.baseUrl).join('\n')}>
+                        {g.baseUrl}
+                        {endpointCount > 1 && <span className="library-endpoint-count"> · {endpointCount} 个地址</span>}
+                      </span>
+                    )}
                     {g.baseUrl && <span className="library-enabled">{phone ? count : count + ' 启用'}</span>}
                     {!readOnly && g.baseUrl && (
                       <TableActions>
@@ -685,7 +797,7 @@ function KeyTable({
                         >
                           {phone ? <Pencil size={15} /> : '编辑'}
                         </TableActionButton>
-                        <TableActionButton aria-label="添加 Key" onClick={() => open({ type: 'key', group: g })}>
+                        <TableActionButton aria-label="添加 Key" onClick={() => open({ type: 'key', group: g, endpoint: g.endpoints[0] })}>
                           {phone ? (
                             <>
                               <Plus size={14} />
@@ -710,7 +822,7 @@ function KeyTable({
                       phone={phone}
                       readOnly={readOnly}
 
-                      edit={(current) => open({ type: 'key', group: g, current })}
+                      edit={(current) => open({ type: 'key', group: g, endpoint: entry.endpoint, current })}
                       remove={(current) => open({ type: 'delete', group: g, current })}
                     />
                   );

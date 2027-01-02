@@ -101,7 +101,7 @@ test('customer model key works outside an agent and is revoked from the narrow v
     const panel = page.getByRole('region', { name: '模型 API 服务' });
     await panel.getByRole('button', { name: '创建 API Key' }).click();
     const form = page.getByRole('dialog', { name: '创建 API Key' });
-    const label = await form.getByRole('option', { name: /Routing fixture/ }).textContent();
+    const label = await form.getByRole('option', { name: /Customer fixture/ }).textContent();
     await form.getByLabel('上游账号').selectOption({ label: label! });
     await expect(form.getByLabel('转发方式')).toHaveCount(0);
     await form.getByText('使用限制').click();
@@ -597,6 +597,8 @@ test('manual keys stay separate from active connections and forwarding history o
   await page.getByRole('tab',{name:'内部转发'}).click();
   const history=page.getByRole('table',{name:'内部转发用量'});
   await expect(history.locator('tbody tr')).toHaveCount(3);
+  await expect(history.getByRole('columnheader',{name:'方向'})).toBeVisible();
+  await expect(history.getByRole('cell',{name:'Agent → 上游'})).toHaveCount(3);
   await expect(history).toContainText('Grok · 示例账号');
   await expect(history).not.toContainText('开放平台');
   await expect(history).toContainText('77.90%');
