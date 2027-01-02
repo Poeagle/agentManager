@@ -63,7 +63,7 @@ export function FontPreview({family}: {family: string}) {
   return <div className="rounded-xl border p-3" style={{overflowWrap:'anywhere', borderColor:'var(--border)',background:'var(--bg-secondary)'}}>
     <FontStatus key={family} family={family} />
     {family === HUMANIST_FONT && <HumanistHeading/>}
-    <div aria-label="字体预览" style={{font:'var(--prose-text)'}}>项目、对话与任务进展 · Agent 0123</div>
+    <div aria-label="字体预览" style={{font:'var(--prose-text)'}}>项目、对话与<strong className="reading-emphasis">任务进展</strong> · Agent 0123</div>
     <div style={{font:'var(--user-message-text)'}}>输入框 · Agent 0123</div>
     <code style={{fontFamily:'var(--code-font-family)',fontSize:'var(--code-font-size)'}}>const count = 123</code>
   </div>;

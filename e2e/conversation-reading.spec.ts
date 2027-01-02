@@ -24,7 +24,7 @@ test('conversation controls share the project toolbar and rich content remains n
   const revisions = [
     '| 序号 | ID | revision |',
     '| ---: | --- | --- |',
-    '| 76 | `a26e9270-3ad2-4c0c-857e-396bd9477c83` | `' + revision + '` |',
+    '| **76** | `a26e9270-3ad2-4c0c-857e-396bd9477c83` | `' + revision + '` |',
     '| 89 | `d71a9062-e06f-48de-bc37-8b31475283c1` | `22964ce2920faf8157c3ff3e04784bc8c513ff247fd56fcb722e189e293ffbf4` |',
   ].join('\n');
   const wideTable=`| ${Array.from({length:9},(_,i)=>`配置列${i}`).join(' | ')} |\n| ${Array.from({length:9},()=>'---').join(' | ')} |\n| ${Array.from({length:9},()=> '项目配置内容需要独立水平滚动'.repeat(3)).join(' | ')} |`;
@@ -660,7 +660,14 @@ test('conversation controls share the project toolbar and rich content remains n
     (await import(modulePath)).applyAppFont(name);
   }, font);
   const firstHeading = feed.locator('h2').first();
+  const emphasis = feed.locator('.conversation-markdown p strong').filter({hasText:'重点说明'}).first();
+  const emphasizedNumber = feed.locator('table td strong').filter({hasText:'76'}).first();
   await setFont('人文阅读');
+  for (const bold of [emphasis,emphasizedNumber]) {
+    await expect(bold).toHaveCSS('font-family', /Newsreader Variable.*Noto Serif SC Variable/);
+    await expect(bold).toHaveCSS('font-weight', '600');
+  }
+  await expect(tableHeader).toHaveCSS('font-family', /Inter Variable.*Noto Sans SC Variable/);
   await expect(firstHeading).toHaveCSS('font-family', /Newsreader Variable.*Noto Serif SC Variable/);
   for (const text of [prose, feed.locator('.session-chat-user-text').first(), editor]) {
     await expect(text).toHaveCSS('font-family', /Inter Variable.*, "Noto Sans SC Variable", sans-serif/);
@@ -670,6 +677,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(prose).toHaveCSS('line-height', '28px');
   await expect(feed.locator('pre code').first()).toHaveCSS('font-family', /JetBrains Mono Variable/);
   await setFont('Arial');
+  await expect(emphasis).toHaveCSS('font-family', await prose.evaluate(el=>getComputedStyle(el).fontFamily));
   await expect(firstHeading).toHaveCSS('font-family', /^"?Arial"?,/);
   await expect(prose).toHaveCSS('font-family', /^"?Arial"?,/);
   await setFont('');

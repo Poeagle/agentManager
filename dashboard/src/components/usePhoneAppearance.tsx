@@ -112,7 +112,7 @@ export function usePhoneAppearance(handset: boolean, user: string, desktopTheme?
         <div className="phone-font-preview" role="group" aria-label="字体预览">
           <p>今天有哪些安排？</p>
           {family === HUMANIST_FONT && <HumanistHeading/>}
-          <p>上午整理 Agent 项目资料，下午 3 点开会。会后我会把讨论结果发给你。</p>
+          <p>上午整理 Agent 项目资料，<strong className="reading-emphasis">下午 3 点开会</strong>。会后我会把讨论结果发给你。</p>
         </div>
       </section>
     ),

@@ -411,6 +411,7 @@ describe('settings', () => {
     const view = await mount(true);
     fireEvent.click(screen.getByRole('button',{name:'外观'}));
     chooseFont(/人文阅读/);
+    expect(screen.getByLabelText('字体预览').querySelector('strong')).toHaveTextContent('任务进展');
     expect(screen.getByText('下一步 · What’s next')).toBeVisible();
     fireEvent.click(screen.getByRole('button',{name:'保存设置'}));
     await screen.findByText('已保存');
