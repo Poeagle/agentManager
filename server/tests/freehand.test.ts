@@ -494,10 +494,11 @@ for history in ([], [{'role': 'user', 'content': 'original task'}, {'role': 'ass
   const notes = result.stdout.trim().split('\n');
   expect(notes).toHaveLength(4);
   expect(new Set(notes).size).toBe(1);
-  expect(notes[0].match(/prefix caching/gi)).toHaveLength(1);
-  expect(notes[0]).toMatch(/system and developer instructions.*user requirements.*key decisions/i);
-  expect(notes[0]).toMatch(/tool outputs.*end/i);
-  expect(notes[0]).toMatch(/cache misses.*remaining work.*retriev/i);
+  expect(notes[0].match(/prompt caching/gi)).toHaveLength(1);
+  expect(notes[0]).toMatch(/modifying, deleting, or reordering.*invalidate the cache for everything that follows/i);
+  expect(notes[0]).toContain('The earlier the change, the greater the potential cost.');
+  expect(notes[0]).toContain('prefer preserving the longest possible unchanged prefix');
+  expect(notes[0]).not.toMatch(/tool outputs|when context space is ample|remaining work/i);
 });
 
 it('delivers streamed and JSON replies exactly once across model calls', () => {

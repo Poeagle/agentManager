@@ -573,12 +573,10 @@ async def relay(reader, writer):
 
 
 CONTEXT_GUIDANCE = (
-    "Prefix caching makes repeated input cheaper. Editing, deleting or reordering an earlier item can invalidate "
-    "the cache for everything that follows. Prefer appending to the transcript. Preserve system and developer "
-    "instructions, user requirements and key decisions. When context space is ample, avoid trimming just to "
-    "shorten the transcript. If you need space, first shorten large, low-value tool outputs near the end. "
-    "Keep the longest useful prefix unchanged and avoid rewriting the entire history. Weigh the cost of cache "
-    "misses against the savings over the remaining work and the cost of retrieving discarded information."
+    "Prompt caching reduces input costs by reusing unchanged prefixes. "
+    "Modifying, deleting, or reordering any part of the context can invalidate the cache for everything that follows. "
+    "The earlier the change, the greater the potential cost. "
+    "When managing your context, prefer preserving the longest possible unchanged prefix."
 )
 
 
