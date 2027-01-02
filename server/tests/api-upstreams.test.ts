@@ -107,7 +107,11 @@ it('stores one URL and multiple group keys, with a common grant and no engine se
   const claude = getAgent('claude').environment!;
   const environment = 'claude-provider:_codex_' + id;
   expect(claude.canUse!(environment,user)).toBe(true);
-  expect(allCodexEnvironments().find((e) => e.id === binding)?.name).toBe('Gateway · dev · day · A');
+  const sharedEnv=allCodexEnvironments().find((e) => e.id === binding);
+  expect(sharedEnv?.name).toBe('Gateway · dev · day · A');
+  expect(sharedEnv).toMatchObject({upstreamName:'Gateway', keyName:'day'});
+  const {describeCodexEnvironment}=await import('../src/services/agents/codex/session-environment.js');
+  expect(describeCodexEnvironment(sharedEnv!)).toMatchObject({upstream_name:'Gateway', key_name:'day'});
   expect(visibleClaudeEnvironments(user).filter((e) => e.name.includes('Gateway'))).toHaveLength(2);
   for (const agent of ['pi', 'opencode', 'deepseek', 'freehand']) {
     expect(choices(agent).map((p) => p.id)).toContain(binding);
@@ -223,6 +227,8 @@ it('syncs group billing without duplicating the parent URL', async () => {
   const { fields } = readAgentManagement(library).providers[0];
   expect(fields.providerRateMultiplier).toBe('0.25');
   expect(fields.baseUrl).toBeUndefined();
+  const single = allCodexEnvironments().find((e) => e.id === 'provider:' + readAgentManagement(library).providers[0].id);
+  expect(single).toMatchObject({name: 'Gateway', upstreamName: 'Gateway', keyName: 'work'});
 });
 
 it('creates the first key at an existing URL atomically and never forwards saved credentials to a different URL', async () => {
@@ -607,7 +613,7 @@ it('moves only the confirmed native and local bindings to one editable library k
   expect((await write(payload,user)).statusCode).toBe(403);
   expect((await write(payload)).statusCode).toBe(200);
   expect(providerApiKey('native')==='replacement-only').toBe(true);
-  expect(readAgentManagement('codex').providers[0]).toMatchObject({name:'renamed',fields:{defaultModel:'sol',providerRateMultiplier:'0.04'}});
+  expect(readAgentManagement('codex').providers[0]).toMatchObject({name:'gateway.invalid',upstreamName:'gateway.invalid',keyName:'renamed',fields:{defaultModel:'sol',providerRateMultiplier:'0.04'}});
   for (const route of ['native',id,alias]) {
     const binding='provider:'+route;
     expect(modelAccounts.route(binding).key==='replacement-only').toBe(true);

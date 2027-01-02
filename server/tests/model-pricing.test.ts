@@ -4,7 +4,7 @@ import {createTestDatabase} from './helpers/database.js';
 import {startModelPricing,stopModelPricing,initModelPricing,parseHolidayNotice,pricingSnapshot,pricingSources,refreshModelPricing,estimatePublicApiCost,parseOfficialPricing} from '../src/services/agents/model-pricing.js';
 import {deepseekModelPricing,estimateDeepseekCost} from '../src/services/agents/deepseek-pricing.js';
 import {estimateUsageCredits,estimateUsageUsd} from '../src/services/agents/codex/usage-credits.js';
-import {estimateProviderApiCost,modelRate,providerModelMetadata,providerRateFields,saveModelRates} from '../src/services/agents/provider-pricing.js';
+import {estimateProviderApiCost,modelRate,providerBillingSnapshot,providerModelMetadata,providerMultiplier,providerRateFields,saveModelRates} from '../src/services/agents/provider-pricing.js';
 import {codexApiEstimate,codexApiPricing} from '../src/services/agents/codex/statistics-cost.js';
 import {readAgentManagement,updateAgentManagement,type StoredProvider} from '../src/services/agents/management-store.js';
 import {refreshStoredProviderBilling} from '../src/services/agents/provider-billing.js';
@@ -597,4 +597,46 @@ it('syncs official model metadata and applies provider rates before the manual m
   {model:'custom',context_window:120000,input_modalities:['text']},
   {model:'unknown',context_window:undefined,input_modalities:undefined},
  ]);
+});
+
+it('captures Sub2API group pricing and versions it on group change',async()=>{
+ const baseUrl='https://xindu.xyz/v1',at=epoch('2027-01-02T00:00:00Z');
+ const provider:StoredProvider={id:'gateway',name:'Gateway',kind:'responses',enabled:true,fields:{baseUrl,models:[model]}};
+ const save=(fields:StoredProvider['fields'])=>updateAgentManagement('codex',()=>({defaults:{},providers:[{...provider,fields}]}));
+ const current=()=>readAgentManagement('codex').providers[0].fields;
+ save(provider.fields);
+ const urls:string[]=[];
+ const billing=(rate:number,groupName:string,groupDescription?:string)=>Response.json({
+  billing_scope:'token',group_rate_multiplier:rate,resolved_rate_multiplier:rate,effective_rate_multiplier:rate,
+  group_name:groupName,...(groupDescription?{group_description:groupDescription}:{}),peak_rate_enabled:false,
+ });
+ await refreshStoredProviderBilling('codex',()=> 'fixture-key',{
+  fetch:(async url=>{urls.push(String(url));return billing(0.04,'63A专属限时特惠','并发限制5 RPM60 圣诞限时福利');}) as typeof fetch,now:at,
+ });
+ expect(urls).toEqual(['https://xindu.xyz/v1/sub2api/billing?include=group']);
+ expect(providerBillingSnapshot(current())).toMatchObject({groupRate:0.04,groupName:'63A专属限时特惠',groupDescription:'并发限制5 RPM60 圣诞限时福利',resolvedRate:0.04,effectiveRate:0.04,peakEnabled:false});
+ expect(providerRateFields(baseUrl,current())[0]).toMatchObject({label:'Provider 自动倍率',readOnly:true});
+ await refreshStoredProviderBilling('codex',()=> 'fixture-key',{
+  fetch:(async()=>billing(0.1,'DeepSeek福利（全天峰价）')) as typeof fetch,now:at+1000,
+ });
+ const changed=current();
+ expect(changed.providerRateMultiplier).toBe('0.1');
+ expect(providerMultiplier(changed,model,at)?.billing).toMatchObject({groupName:'63A专属限时特惠',groupRate:0.04});
+ expect(providerMultiplier(changed,model,at)?.rate).toBe(0.04);
+ expect(providerMultiplier(changed,model,at+1000)?.billing).toMatchObject({groupName:'DeepSeek福利（全天峰价）',groupRate:0.1});
+ expect(providerMultiplier(changed,model,at+1000)?.rate).toBe(0.1);
+ const before=estimateProviderApiCost(baseUrl,changed,model,new Date(at).toISOString(),tokens)?.amount;
+ const after=estimateProviderApiCost(baseUrl,changed,model,new Date(at+1000).toISOString(),tokens)?.amount;
+ expect(after).toBeCloseTo((before??0)*2.5);
+ expect(providerModelMetadata(model,baseUrl,changed).provider_billing).toMatchObject({groupName:'DeepSeek福利（全天峰价）',groupRate:0.1});
+});
+
+it('prices third-party Sub2API DeepSeek models at list price instead of the official peak schedule',()=>{
+ const offPeak='2026-11-23T12:00:00Z',fields={providerRateMultiplier:'0.1'};
+ expect(estimateProviderApiCost('https://api.deepseek.com',fields,model,offPeak,tokens)?.amount).toBeCloseTo(0.91);
+ expect(estimateProviderApiCost('https://xindu.xyz/v1',fields,model,offPeak,tokens)?.amount).toBeCloseTo(0.182);
+ const metadata=providerModelMetadata('deepseek-v4.1-flash','https://xindu.xyz/v1',fields);
+ expect(metadata.api_pricing).toMatchObject({currency:'USD',bands:[{rates:{input:2,cached:0.04,output:8}}],provider_multiplier:0.1});
+ expect(metadata.api_pricing).not.toHaveProperty('off_peak');
+ expect(metadata.api_pricing).not.toHaveProperty('peak');
 });

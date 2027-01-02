@@ -763,6 +763,8 @@ function KeyRow({
     ['上游账号', phone ? null : account],
     ['上游返回账号', info?.accountName !== account ? info?.accountName : null],
     ['上游分组', info?.groupName !== group ? info?.groupName : null],
+    ['分组说明', info?.groupDescription],
+    ['解析倍率', info?.resolvedRate != null && info.resolvedRate !== info.upstreamRate ? info.resolvedRate + '×' : null],
     ['计费方案', info?.planName],
     ['到期时间', info?.expiresAt && formatDisplayTimestamp(info.expiresAt)],
     ['已用额度', info?.quotaUsed != null ? money(info.quotaUsed) : null],

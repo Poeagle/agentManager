@@ -94,6 +94,13 @@ export function deepseekRates(model:string|null,epoch:number){
  const peak=duringPeakHours&&!holidays?.some(([start,end])=>date>=start&&date<=end);
  return peak?tariff.peak:tariff.off_peak;
 }
+// Third-party gateways publish one list price per model; any time-of-day rule
+// comes from the gateway's own group configuration, not DeepSeek's schedule.
+export function deepseekListRates(model:string|null,epoch:number){
+ if(!Number.isFinite(epoch)||epoch<verifiedFrom)return null;
+ const tariff=modelTariff(model,epoch);
+ return tariff?tariff.peak:null;
+}
 export function estimateDeepseekBreakdown(model:string|null,epoch:number,tokens:Record<string,number|null>){
  const rates=deepseekRates(model,epoch);
  return rates&&tokenPriceBreakdown(tokens,rates);

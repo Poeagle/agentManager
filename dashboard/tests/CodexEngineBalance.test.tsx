@@ -269,3 +269,24 @@ it.each([
   }finally{view.unmount();client.clear();}
  }
 });
+it('shows the canonical server provider name in provider statistics',async()=>{
+ vi.mocked(fetchJSON).mockImplementation(async(url:string)=>url.endsWith('/balance')?{auth_mode:'api',status:'available',amount:5,currency:'USD',origin:'http://192.168.0.104:42011'}:{usage:{rows:[],partial:false}});
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const view=render(<QueryClientProvider client={client}><CodexEngineBalancePage id="provider:a" name="test" upstream_name="test" key_name="t1"/></QueryClientProvider>);
+ expect(await screen.findByRole('button',{name:'查看 test 上游用量'})).toBeVisible();
+ view.unmount();client.clear();
+});
+it('uses the configured upstream name for a single-key shared wallet and key names for a group',async()=>{
+ vi.mocked(fetchJSON).mockImplementation(async(url:string)=>url.endsWith('/balance')?{auth_mode:'api',status:'available',amount:5,currency:'USD',origin:'http://192.168.0.104:42011'}:{usage:{rows:[],partial:false}});
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const provider={id:'provider:a',name:'test',upstream_name:'test',key_name:'t1'};
+ const view=render(<QueryClientProvider client={client}><CodexEngineBalanceGroupPage group="group" provider={provider} members={[provider]}/></QueryClientProvider>);
+ expect(await screen.findByRole('button',{name:'查看 test 上游用量'})).toBeVisible();
+ view.unmount();client.clear();
+ const second={id:'provider:b',name:'test · t2',upstream_name:'test',key_name:'t2'};
+ const group=render(<QueryClientProvider client={client}><CodexEngineBalanceGroupPage group="group" provider={{...provider,name:'test · t1'}} members={[provider,second]}/></QueryClientProvider>);
+ const picker=await screen.findByRole('combobox',{name:'按 Key 查看用量'});
+ expect(within(picker).getByRole('option',{name:/t1/})).toBeInTheDocument();
+ expect(within(picker).getByRole('option',{name:/t2/})).toBeInTheDocument();
+ group.unmount();client.clear();
+});

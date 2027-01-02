@@ -45,6 +45,7 @@ function usageContent(data:Usage) {
     ['钱包余额',data.amount!=null ? balance(data.amount) : null],
     ['上游倍率',data.upstreamRate != null ? data.upstreamRate+'×' : null],
     ['分组倍率',data.groupRate != null ? data.groupRate+'×' : null],
+    ['分组说明',data.groupDescription],
     ['基础倍率',data.resolvedRate != null && data.resolvedRate !== data.upstreamRate ? data.resolvedRate+'×' : null],
     ['峰时计费',data.peakRateEnabled == null ? null : data.peakRateEnabled ? '开启' : '关闭'],
     ['倍率观测',data.rateObservedAt && formatDisplayTimestamp(data.rateObservedAt)],

@@ -1,7 +1,7 @@
 import { legacyRouteBindings, legacyBinding, legacySources, legacyOwner } from './legacy-provider-bindings.js';
 import { createHash, randomBytes, createHmac } from 'node:crypto';
 import { getDb } from '../../db/index.js';
-import { openAgentSecret, readAgentManagement, storedManagement, storedLibraryKeys, library, type StoredProvider } from './management-store.js';
+import { libraryKeyName, libraryKeyNames, openAgentSecret, readAgentManagement, storedManagement, storedLibraryKeys, library, type StoredProvider } from './management-store.js';
 
 // Historical engine bindings retain their original identity and grant.
 // The alias is a routing ID only. It must never be accepted as a stored engine ID.
@@ -55,7 +55,9 @@ export function accountLabel(source: string, name: string, fields?: StoredProvid
 }
 
 export function libraryKeys(): StoredProvider[] {
-  return storedLibraryKeys().map(({upstreamName,...key}) => ({...key, name:accountLabel(upstreamName,key.name,key.fields)}));
+  const keys=storedLibraryKeys(),counts=new Map<string,number>();
+  for(const key of keys){const id=String(key.fields.upstreamId);counts.set(id,(counts.get(id)??0)+1);}
+  return keys.map(({upstreamName,...key}) => ({...key, name:libraryKeyName(upstreamName,key.name,key.fields,counts.get(String(key.fields.upstreamId))??1), upstreamName, keyName:key.name}));
 }
 
 export function apiSources() {
@@ -191,6 +193,7 @@ function identity(agent: string, id: string) {
 // upstream editor may only mutate ordinary keys, never a native connection.
 export function keyInventory(scope: 'runtime' | 'editable' | 'migration' = 'runtime') {
   const upstreams = upstreamRows();
+  const sharedNames = libraryKeyNames();
   const urls = new Map(upstreams.map((p) => [p.id, String(p.fields.baseUrl)]));
   const names = new Map(upstreams.map((p) => [String(p.fields.baseUrl), p.name]));
   const labels = new Map<string, string>();
@@ -230,7 +233,8 @@ export function keyInventory(scope: 'runtime' | 'editable' | 'migration' = 'runt
         : binding?.bindingPrefix
           ? binding.bindingPrefix + p.id
           : undefined;
-      const label = accountLabel(names.get(url) || parsed.host, p.name, p.fields);
+      const sharedId = typeof p.fields.sharedKeyId === 'string' ? p.fields.sharedKeyId : agent === library ? p.id : undefined;
+      const label = (sharedId && sharedNames.get(sharedId)) || accountLabel(names.get(url) || parsed.host, p.name, p.fields);
       if (route !== 'native') labels.set('provider:' + route, label);
       if (local) labels.set(local, label);
       // Keep local metering labels, but never count a migrated route twice.

@@ -1,9 +1,9 @@
 import {walletDetails,type WalletDetails} from './balance-protocol.js';
 import {credentialOwner,library,libraryKeys} from './api-keys.js';
 import {readAgentManagement,updateAgentManagement,type StoredProvider} from './management-store.js';
-import {providerBillingSnapshot,saveProviderBillingSnapshot,type ProviderBillingSnapshot} from './provider-pricing.js';
+import {providerBillingSnapshot,saveProviderBillingSnapshot,sub2ApiOrigin,type ProviderBillingSnapshot} from './provider-pricing.js';
 
-const supportedOrigins=new Set(['https://sub.wanzhao.top','https://xindu.xyz']);
+export {sub2ApiOrigin} from './provider-pricing.js';
 const MAX_RESPONSE_BYTES=32768;
 
 export type ProviderBillingFailure='unsupported'|'missing_key'|'unauthorized'|'invalid_response'|'timeout'|'network'|'too_large';
@@ -12,9 +12,10 @@ export type ProviderBillingResult={status:'available';snapshot:ProviderBillingSn
 function object(value:unknown):Record<string,unknown>{return value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:{};}
 function positive(value:unknown):number|null{return typeof value==='number'&&Number.isFinite(value)&&value>0?value:null;}
 function clock(value:unknown):string|null{return typeof value==='string'&&/^\d{2}:\d{2}$/.test(value)&&Number(value.slice(0,2))<24&&Number(value.slice(3))<60?value:null;}
-
-export function sub2ApiOrigin(baseUrl:string):string|null{
- try{const url=new URL(baseUrl);return url.username||url.password||url.search||url.hash?null:supportedOrigins.has(url.origin)?url.origin:null;}catch{return null;}
+function text(value:unknown,max:number):string|undefined{
+ if(typeof value!=='string')return;
+ const trimmed=value.trim();
+ return trimmed&&trimmed.length<=max&&!/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(trimmed)?trimmed:undefined;
 }
 
 export function parseProviderBilling(value:unknown,now=Date.now()):ProviderBillingSnapshot|null{
@@ -24,10 +25,13 @@ export function parseProviderBilling(value:unknown,now=Date.now()):ProviderBilli
  const peakMultiplier=positive(data.peak_rate_multiplier);
  const peakStart=clock(data.peak_start),peakEnd=clock(data.peak_end);
  const timeZone=data.timezone;
+ const groupRate=positive(data.group_rate_multiplier);
+ const groupName=text(data.group_name,80),groupDescription=text(data.group_description,300);
  const observed=typeof data.observed_at==='string'?Date.parse(data.observed_at):now;
  if(scope!=='token'||resolved===null||effective===null||!Number.isFinite(observed))return null;
  if(peakEnabled&&(!peakMultiplier||!peakStart||!peakEnd||typeof timeZone!=='string'||!timeZone.trim()))return null;
  return {source:'sub2api',observedAt:observed,resolvedRate:resolved,effectiveRate:effective,peakEnabled,
+  ...(groupRate!==null?{groupRate}:{}),...(groupName?{groupName}:{}),...(groupDescription?{groupDescription}:{}),
   ...(peakEnabled?{peakMultiplier:peakMultiplier!,peakStart:peakStart!,peakEnd:peakEnd!,timeZone:String(timeZone)}:{})};
 }
 
@@ -37,7 +41,7 @@ export async function readProviderBilling(baseUrl:string,key:string,options:{fet
  if(!key)return {status:'unavailable',error:'missing_key'};
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),options.timeoutMs??5000);
  try{
-  const response=await (options.fetch??fetch)(new URL('/v1/sub2api/billing',origin),{headers:{Authorization:`Bearer ${key}`,Accept:'application/json'},redirect:'error',signal:controller.signal});
+  const response=await (options.fetch??fetch)(new URL('/v1/sub2api/billing?include=group',origin),{headers:{Authorization:`Bearer ${key}`,Accept:'application/json'},redirect:'error',signal:controller.signal});
   if(response.status===401||response.status===403)return {status:'unavailable',error:'unauthorized'};
   if(response.status===404)return {status:'unavailable',error:'unsupported'};
   if(!response.ok)return {status:'unavailable',error:'network'};
@@ -49,7 +53,7 @@ export async function readProviderBilling(baseUrl:string,key:string,options:{fet
   const details=walletDetails(data,key);
   const peak=object(data).peak_rate_enabled;
   if(typeof peak==='boolean')details.peakRateEnabled=peak;
-  if(Object.values(details).some(v=>typeof v==='string'&&v.includes(key)))return {status:'unavailable',error:'invalid_response'};
+  if(Object.values(details).some(v=>typeof v==='string'&&v.includes(key))||JSON.stringify(snapshot).includes(key))return {status:'unavailable',error:'invalid_response'};
   return snapshot?{status:'available',snapshot,...(Object.keys(details).length?{details}:{})}:{status:'unavailable',error:'invalid_response'};
  }catch{return {status:'unavailable',error:controller.signal.aborted?'timeout':'network'};}finally{clearTimeout(timer);}
 }

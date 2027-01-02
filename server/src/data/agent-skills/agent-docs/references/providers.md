@@ -2,7 +2,7 @@
 
 ## 跨引擎使用同一账号
 
-在 `project.list` 的 `agents[].launch_providers` 中按目标引擎查找已授权的 Codex、Grok、Gemini 订阅或 API Key。Codex 和 Claude 分别使用 `codex_account.list` 和 `claude_account.list`，后者的可选模型见 `launch_models`。账号选项用 ` · ` 分隔，例如 `Codex · 研发` 和 `研发网关 · gpt`。API 选项还可包含账号和分组，例如 `研发网关 · 研发 · gpt · A`。旧配置没有自定义上游名时使用主机名及非默认端口。既有会话的环境标识可精确匹配 `id` 或可选的 `binding_aliases[]`（同一凭据的已授权旧绑定，如 `provider:native`），不按名称猜测。用 `api_key_id` 对齐来源，实际创建只传对应条目的 `id` 作为 `environment_id`。例如要用 Pi 接入现有 Codex 账号，先取 Codex 账号的匹配标识，再从 Pi 的列表中找到相同标识，按[创建会话](sessions.md)选择模型和可选强度。无匹配项时检查权限、官方登录和模型目录，不要用同名账号替代或提交凭据。跨引擎不能保证共享上下文缓存。
+在 `project.list` 的 `agents[].launch_providers` 中按目标引擎查找已授权的 Codex、Grok、Gemini 订阅或 API Key。Codex 和 Claude 分别使用 `codex_account.list` 和 `claude_account.list`，后者的可选模型见 `launch_models`。账号选项用 ` · ` 分隔，例如 `Codex · 研发` 和 `研发网关 · gpt`。共享上游 Key 的显示名由服务端统一生成：同一上游只有一把 Key 时直接使用配置的上游名；同一上游有多把 Key 时附上账号、Key 名和分组，例如 `研发网关 · 研发 · gpt · A`。环境同时返回 `upstream_name` 和 `key_name`，界面用上游名作标签页和 Provider 名称、用 Key 名区分同上游的多把 Key，身份仍以 `id` 为准。旧配置没有自定义上游名时使用主机名及非默认端口。既有会话的环境标识可精确匹配 `id` 或可选的 `binding_aliases[]`（同一凭据的已授权旧绑定，如 `provider:native`），不按名称猜测。用 `api_key_id` 对齐来源，实际创建只传对应条目的 `id` 作为 `environment_id`。例如要用 Pi 接入现有 Codex 账号，先取 Codex 账号的匹配标识，再从 Pi 的列表中找到相同标识，按[创建会话](sessions.md)选择模型和可选强度。无匹配项时检查权限、官方登录和模型目录，不要用同名账号替代或提交凭据。跨引擎不能保证共享上下文缓存。
 
 ## 一个上游使用多个 Key
 
@@ -48,7 +48,7 @@
 
 仅配置滚动窗口时，`amount` 可以缺省。`rateLimits` 各项包含 `window`（5h、1d 或 7d）、`limit`、`used`、`remaining` 和上游提供时的 `resetAt`。每个窗口独立展示，零表示该窗口已无剩余额度。
 
-按返回字段展示余额 `amount`、币种 `currency`、今日和累计费用 `todayActualCost`、`totalActualCost`、请求数 `todayRequests`、`totalRequests`、Token 数 `todayTokens`、`totalTokens`。可选字段包括 `keyName`、`groupName`、`accountName`、`planName`、`upstreamRate`、`valid`、`expiresAt`、`quotaLimit`、`quotaUsed`、`concurrency`。可选的 `todayInputTokens`、`todayOutputTokens`、`todayCacheReadTokens` 及对应的 `total` 前缀字段为输入、输出和缓存读取量。`rpm`、`tpm` 和 `upstreamStatus` 表示请求速率、Token 速率和上游状态。仅限流的 Key 可能没有余额。保留零值，缺项视为未知。`todayCacheWriteTokens`、`totalCacheWriteTokens` 为缓存写入，`todayCost`、`totalCost` 为标准费用。`dailyUsage` 和 `modelStats` 仅覆盖上游返回的日期和模型，普通 Key 的聚合读数无法还原逐次调用。按需查平均耗时 `averageDurationMs`、分组倍率 `groupRate`、基础倍率 `resolvedRate`、峰时开关 `peakRateEnabled`、倍率观测时间 `rateObservedAt` 和赠送、充值余额 `grantedBalance`、`toppedUpBalance`。
+按返回字段展示余额 `amount`、币种 `currency`、今日和累计费用 `todayActualCost`、`totalActualCost`、请求数 `todayRequests`、`totalRequests`、Token 数 `todayTokens`、`totalTokens`。可选字段包括 `keyName`、`groupName`、`accountName`、`planName`、`upstreamRate`、`valid`、`expiresAt`、`quotaLimit`、`quotaUsed`、`concurrency`。可选的 `todayInputTokens`、`todayOutputTokens`、`todayCacheReadTokens` 及对应的 `total` 前缀字段为输入、输出和缓存读取量。`rpm`、`tpm` 和 `upstreamStatus` 表示请求速率、Token 速率和上游状态。仅限流的 Key 可能没有余额。保留零值，缺项视为未知。`todayCacheWriteTokens`、`totalCacheWriteTokens` 为缓存写入，`todayCost`、`totalCost` 为标准费用。`dailyUsage` 和 `modelStats` 仅覆盖上游返回的日期和模型，普通 Key 的聚合读数无法还原逐次调用。按需查平均耗时 `averageDurationMs`、分组倍率 `groupRate`、分组说明 `groupDescription`、基础倍率 `resolvedRate`、峰时开关 `peakRateEnabled`、倍率观测时间 `rateObservedAt` 和赠送、充值余额 `grantedBalance`、`toppedUpBalance`。Sub2API 分组名称、说明、分组倍率和峰时规则随 Key 一起保存并按版本记录；更换分组后自动更新后续请求的倍率，已产生费用保持原标准。
 
 ## 调整上游 Key 计费倍率
 

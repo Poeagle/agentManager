@@ -176,7 +176,7 @@ export function useAccountPages(enabled: CodexEnvironment[], label = 'Codex'): P
     const unassigned=members.length>1&&!wallet?.accountName;
     const name=provider.name;
     return {
-    id, name, origin, account:wallet?.accountName, overview:overviews.get(provider.id),
+    id, name, upstreamName: provider.upstream_name, keyName: provider.key_name, origin, account:wallet?.accountName, overview:overviews.get(provider.id),
     status: unassigned
       ? {title: name + ' · 按上游汇总，选择 Key 查看余额'}
       : provider.auth_mode === 'grok'

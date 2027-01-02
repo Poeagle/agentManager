@@ -863,6 +863,8 @@ export function visibleClaudeEnvironments(userId: string) {
     if (!provider.enabled || !claudeProviderAccess(provider.id, userId)) return [];
     const native = provider.id === 'anthropic';
     return [{id, name:native ? 'Anthropic 原生' : provider.name,
+      ...(provider.upstreamName?{upstream_name:provider.upstreamName}:{}),
+      ...(provider.keyName?{key_name:provider.keyName}:{}),
       kind:native ? 'native' : 'provider', enabled:true, provider:provider.id,launch_models:provider.models,
       auth_mode:provider.id.startsWith('_codex__sub_') ? 'account' : provider.authentication.status === 'authenticated' ? 'api' : null,
       can_control:provider.id.startsWith('_codex_') ? false : canControlClaudeEnvironment(id,userId)}];

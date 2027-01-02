@@ -5,12 +5,14 @@ import {grokCredentialConfigured} from './grok-subscription.js';
 import {geminiCredentialConfigured} from './gemini-subscription.js';
 import {readEngineModelsForEnvironment} from './controls.js';
 
-export const describeCodexEnvironment=<Environment extends Pick<ReturnType<typeof allCodexEnvironments>[number],'id'|'kind'|'provider'>>(environment:Environment)=>{
+export const describeCodexEnvironment=<Environment extends Pick<ReturnType<typeof allCodexEnvironments>[number],'id'|'kind'|'provider'|'upstreamName'|'keyName'>>(environment:Environment)=>{
   const balance=cachedEngineBalance(environment.id);
   const providerId=environment.kind==='provider'?environment.provider:undefined;
   const grok=providerId?grokCredentialConfigured(providerId):false;
   const gemini=providerId?geminiCredentialConfigured(providerId):false;
   return {...environment,auth_mode:grok?'grok':gemini?'gemini':balance.auth_mode,balance_group:balance.groupKey??null,
+   ...(environment.upstreamName?{upstream_name:environment.upstreamName}:{}),
+   ...(environment.keyName?{key_name:environment.keyName}:{}),
    source:environment.kind==='native'?'managed_host':environment.kind==='provider'?'managed_provider':'system_user'};
  };
 
