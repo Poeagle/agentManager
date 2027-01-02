@@ -28,7 +28,7 @@ import {
   type StoredProvider,
 } from './management-store.js';
 import { saveApiWindows, saveModelCapabilities, saveModelImageOverrides } from './model-capabilities.js';
-import { providerRateFields, saveModelRates } from './provider-pricing.js';
+import { providerModelMetadata, providerRateFields, saveModelRates } from './provider-pricing.js';
 import type { AgentProviderState } from './types.js';
 
 const label = z
@@ -143,6 +143,12 @@ function describeKey(members: KeyRef[]) {
   fields.protocol = fixed || fields.protocol || 'responses';
   return {
     ...describe({ ...record, id: route, fields }, url, !!fixed),
+    // Resolve prices against the parent URL, not the engine proxy or a global model alias.
+    modelPricing: [...models].flatMap((model) => {
+      const { provider_pricing, api_pricing } = providerModelMetadata(model, url, fields);
+      const pricing = provider_pricing ?? api_pricing;
+      return pricing ? [{ model, pricing }] : [];
+    }),
     sources: members.flatMap(m => Array.isArray(m.record.fields.apiBindings) ? m.record.fields.apiBindings : []),
     aliases: [...new Set(members.map((m) => m.record.name))],
   };

@@ -484,7 +484,7 @@ it('discovers and updates a Provider multiplier with settings write only', async
   const q = '设置 Provider 计费倍率';
   const search = await app.inject({ url: '/api/agent-docs/apis?' + new URLSearchParams({q,method:'PUT',limit:'1'}), headers });
   expect(search.json().endpoints[0]?.endpoint_id).toBe(endpoint_id);
-  const body={action:'save_key',name:'rate',baseUrl:'https://gateway.invalid/v1',fields:{protocol:'responses',models:['fixture']}};
+  const body={action:'save_key',name:'rate',baseUrl:'https://xindu.xyz/v1',fields:{protocol:'responses',models:['deepseek-v4.1-flash','unknown']}};
   const invoke=(payload:object)=>app.inject({method:'POST',url:'/api/agent-docs/invoke',headers,payload});
   const created=await invoke({endpoint_id,body:{...body,apiKey:'fixture'},request_id:'rate-add'});
   const id=created.json().result.data.keyId;
@@ -497,6 +497,16 @@ it('discovers and updates a Provider multiplier with settings write only', async
   const read=await invoke({endpoint_id:'GET /api/agent-management',query:{view:'upstreams'}});
   expect(read.json().data.upstreams[0].keys[0].fields).toContainEqual(rate);
   expect(read.json().data.agents[0]).not.toHaveProperty('state');
+  const prices=await app.inject({url:'/api/agent-docs/apis?'+new URLSearchParams({q:'上游 Key 模型单价',method:'GET',limit:'1'}),headers});
+  expect(prices.json().endpoints[0]?.endpoint_id).toBe('GET /api/agent-management');
+  const expected=[{model:'deepseek-v4.1-flash',pricing:{provider_multiplier:0.09,bands:[{rates:{input:2,cached:0.04,output:8}}]}}];
+  expect(read.json().data.upstreams[0].keys[0].modelPricing).toMatchObject(expected);
+  expect(saved.json().result.data.upstreams[0].keys[0].modelPricing).toMatchObject(expected);
+  saveFeatureLimits('user_id',member.id,{agent_config:'none'});
+  // The catalog hides endpoints when the corresponding feature is disabled.
+  const hidden=await invocation({endpoint_id:'GET /api/agent-management',query:{view:'upstreams'}});
+  expect(hidden.statusCode).toBe(404);
+  expect(hidden.body).not.toContain('modelPricing');
 });
 
 it('discovers and invokes Claude Provider reports with the caller’s permissions', async () => {

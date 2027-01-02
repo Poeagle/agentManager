@@ -225,6 +225,11 @@ it('syncs group billing without duplicating the parent URL', async () => {
       }),
   });
   const { fields } = readAgentManagement(library).providers[0];
+  const list = await app.inject({url:'/api/agent-management?view=upstreams',headers:{cookie:'agentmanager_session='+createSession(admin)}});
+  expect(list.json().upstreams[0].keys[0].modelPricing).toMatchObject([{
+    model:'deepseek-v4.1-flash', pricing:{currency:'CNY',bands:[{rates:{input:2,cached:0.04,output:8}}],provider_multiplier:0.25},
+  }]);
+  expect(list.body).not.toContain('fixture-only');
   expect(fields.providerRateMultiplier).toBe('0.25');
   expect(fields.baseUrl).toBeUndefined();
   const single = allCodexEnvironments().find((e) => e.id === 'provider:' + readAgentManagement(library).providers[0].id);

@@ -4,6 +4,16 @@
 
 在 `project.list` 的 `agents[].launch_providers` 中按目标引擎查找已授权的 Codex、Grok、Gemini 订阅或 API Key。Codex 和 Claude 分别使用 `codex_account.list` 和 `claude_account.list`，后者的可选模型见 `launch_models`。账号选项用 ` · ` 分隔，例如 `Codex · 研发` 和 `研发网关 · gpt`。共享上游 Key 的显示名由服务端统一生成：同一上游只有一把 Key 时直接使用配置的上游名；同一上游有多把 Key 时附上账号、Key 名和分组，例如 `研发网关 · 研发 · gpt · A`。环境同时返回 `upstream_name` 和 `key_name`，界面用上游名作标签页和 Provider 名称、用 Key 名区分同上游的多把 Key，身份仍以 `id` 为准。旧配置没有自定义上游名时使用主机名及非默认端口。既有会话的环境标识可精确匹配 `id` 或可选的 `binding_aliases[]`（同一凭据的已授权旧绑定，如 `provider:native`），不按名称猜测。用 `api_key_id` 对齐来源，实际创建只传对应条目的 `id` 作为 `environment_id`。例如要用 Pi 接入现有 Codex 账号，先取 Codex 账号的匹配标识，再从 Pi 的列表中找到相同标识，按[创建会话](sessions.md)选择模型和可选强度。无匹配项时检查权限、官方登录和模型目录，不要用同名账号替代或提交凭据。跨引擎不能保证共享上下文缓存。
 
+## 上游 Key 模型单价
+
+设置读权限使用 `agent_config.list`，无需探测或发起模型请求：
+
+```json
+{"action":"call","resource":"agent_config","operation":"list","query":{"view":"upstreams"},"select":["upstreams.keys.id","upstreams.keys.modelPricing","upstreams.keys.variants.id","upstreams.keys.variants.modelPricing"]}
+```
+
+按目标 Key ID（含 `variants`）和 `model` 读取 `modelPricing[].pricing`，`upstream.update` 写入成功也返回同一结构。`currency` 是报价币种，`bands[].rates` 或 `peak`、`off_peak` 的 `input`、`cached`、`output` 分别为每百万 Token 非缓存输入、缓存命中、输出的基础单价。优先用上游报价，`reference_only` 表示参考价。按 Key 当前 `upstreamRate` 或报价的 `provider_multiplier` 折算一次，不叠加峰时倍率。缺项表示未知，不按零计，折算不是历史实际扣费。
+
 ## 一个上游使用多个 Key
 
 在「Agent 配置 → API 上游」按 URL 找到网关，再添加 Key。管理页将同一来源、共享基础路径的协议入口归在一个上游行内，例如根路径与 `/v1`、`/anthropic`；端口、租户路径与基础路径不同则保留为不同行。每个 Key 仍保存自己的精确接入地址，添加 Key 时可在合并组内选择已有接入地址并选择 Responses、Chat Completions、Claude Messages 或 Gemini 协议。桌面点击「查看」直接打开居中的用量窗口，概览包含 Key 计价标准和明细，并可切换模型与每日用量；手机端在行内展开。官方订阅和登录走「官方账号」。账号是该上游内可复用的名称，分组、计费倍率、模型和密钥按 Key 管理。敏感值由用户在浏览器填写，不在对话中索要、显示或记录。同址同凭据只显示一个 Key，原授权和会话绑定保持有效。用 `agent_config.list` 的 `upstreams[].keys` 查看旧绑定 `sources` 和历史名称 `aliases`。若 `sources` 含 `codex:native`，通过 `upstream.update` 的 `save_key` 编辑共享记录，沿用返回的 `id`、`upstreamId`、`initialize` 和各引擎 `defaults`，保留原凭据时省略 `apiKey`。原生引用在用时须保留 Responses 协议，停用、删除及从旧入口直接编辑会返回 409。同名但凭据不同的记录归入同一行的 `variants`，先确认目标 ID 并分别改名。改名、轮换、停用或删除会影响同一地址同一凭据的全部绑定。网页添加 Key 时自动初始化全部支持的引擎。探测后用「批量」设置所有匹配模型的启用状态或图片输入，保存时至少启用一个模型。编辑已有 Key 保留初始化配置，改名、修改分组和计费不会重启引擎。

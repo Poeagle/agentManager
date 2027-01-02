@@ -215,7 +215,7 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
   expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
   const endpoint='/api/agent-management/upstreams';
   const data={action:'save_key',name:'研发组',apiKey:'sample-only',baseUrl:'https://team.invalid/v1',
-    fields:{protocol:'responses',models:['gpt-5','gpt-5-mini'],defaultModel:'gpt-5'}};
+    fields:{protocol:'responses',models:['deepseek-v4.1-flash','unknown'],defaultModel:'deepseek-v4.1-flash'}};
   const created=await page.request.put(endpoint,{data});
   expect(created.ok()).toBeTruthy();
   const {keyId,upstreams}=await created.json();
@@ -234,7 +234,7 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
       todayCost:38.75,totalCost:1965.791645,todayCacheWriteTokens:0,totalCacheWriteTokens:0,
       todayTokens:1177187,todayInputTokens:230250,todayOutputTokens:16991,todayCacheReadTokens:929946,
       totalRequests:11349,totalTokens:1018405949,totalInputTokens:158551758,totalOutputTokens:4206567,totalCacheReadTokens:855647624,
-      upstreamRate:0.1,concurrency:0,planName:'钱包余额',rpm:0,tpm:0,checkedAt:'2026-12-29T04:53:57Z',
+      upstreamRate:0.1,groupRate:0.1,resolvedRate:0.1,peakRateEnabled:false,rateObservedAt:'2026-12-29T04:53:56Z',averageDurationMs:7900,concurrency:0,planName:'钱包余额',rpm:0,tpm:0,checkedAt:'2026-12-29T04:53:57Z',
     }}));
     await page.goto('/');
     await page.getByTitle('My account').click();
@@ -272,7 +272,16 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     const viewport=page.viewportSize()!;
     expect(Math.abs(box.x+box.width/2-viewport.width/2)).toBeLessThan(2);
     expect(Math.abs(box.y+box.height/2-viewport.height/2)).toBeLessThan(2);
+    await expect(details.getByRole('tab',{name:'概览',selected:true})).toBeFocused();
     await expect(details).toContainText('当前并发0');
+    const prices=details.getByRole('table',{name:'模型单价'});
+    await expect(prices).toContainText('deepseek-v4.1-flash');
+    await expect(prices.getByText('暂无报价')).toBeVisible();
+    await expect(prices.getByRole('row').filter({hasText:'折算价'}).first().getByRole('cell')).toHaveText(['折算价','0.2','0.004','0.8']);
+    const starts=await details.locator('.wallet-summary dl').evaluateAll(rows=>rows.map(row=>row.children[1].getBoundingClientRect().x));
+    expect(new Set(starts).size).toBe(1);
+    await expect(details.getByText('峰时计费',{exact:true})).toHaveCount(1);
+    await expect(details.getByText('0.1×',{exact:true})).toHaveCount(1);
     const overview=details.getByRole('table',{name:'研发组 用量'});
     const today=overview.getByRole('row').filter({hasText:'今日'});
     await expect(today).toContainText('80.2%');
@@ -320,6 +329,12 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     await details.getByRole('tab',{name:'概览'}).click();
     await expect(overview.getByRole('columnheader',{name:'周期'})).toBeVisible();
     expect(await overview.locator('th,td').evaluateAll(cells=>cells.filter(cell=>cell.scrollWidth>cell.clientWidth+1).map(cell=>cell.textContent))).toEqual([]);
+    expect(await prices.evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBeLessThanOrEqual(1);
+    await page.setViewportSize({width:390,height:1040});
+    await details.screenshot({path:testInfo.outputPath('shared-phone.png')});
+    const aligned=await overview.evaluate(table=>Array.from(table.querySelectorAll('th')).every((th,i)=>
+      Array.from(table.querySelectorAll('tbody tr')).every(tr=>Math.abs(th.getBoundingClientRect().top-tr.children[i].getBoundingClientRect().top)<1)));
+    expect(aligned).toBe(true);
     await details.getByLabel('精确数值').check();
     await expect(overview.getByRole('row').filter({hasText:'累计'})).toContainText('1,018,405,949');
     await expect(today.locator('[data-metric=cacheReadTokens]')).toContainText('929,946');

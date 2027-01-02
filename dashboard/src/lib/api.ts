@@ -400,7 +400,7 @@ export interface AgentApiContract {
 }
 
 // Sessions
-export type UpstreamKey=AgentProviderState & {sources?:string[];aliases?:string[];variants?:UpstreamKey[]};
+export type UpstreamKey=AgentProviderState & {sources?:string[];aliases?:string[];variants?:UpstreamKey[];modelPricing?:Array<{model:string;pricing:AgentModelPricing}>};
 export interface ApiUpstream {
   id:string;
   name:string;

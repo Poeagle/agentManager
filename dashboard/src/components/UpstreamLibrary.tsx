@@ -17,7 +17,6 @@ import {
 } from '../lib/api';
 import { BalanceSummary, balanceError, engineBalanceOptions } from './CodexEngineBalance';
 import { Dialog } from './Dialog';
-import { formatDisplayTimestamp } from '../lib/display-clock';
 import { TableActionsHeader, TableSpanningCell, TableHeaders, TableDetailRow, TableFrame } from './table/DataTable';
 import { TableActions, TableActionButton } from './table/TableActions';
 import { useTableModel, type TableColumn } from './table/use-table-model';
@@ -860,7 +859,7 @@ function KeyRow({
   row: KeyData;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const { provider: p, displayName, info, account, group, rate, status, money } = row;
+  const { provider: p, displayName, info, account, group, rate, status } = row;
   const native = p.sources?.includes('codex:native');
   const binding = 'provider:' + p.id;
   const client = useQueryClient();
@@ -872,27 +871,15 @@ function KeyRow({
   const aliases = p.aliases?.filter((v) => v !== p.name);
   const detail: [string, ReactNode][] = [
     ['上游 Key 名称', info?.keyName !== p.name ? info?.keyName : null],
-    ['上游账号', phone ? null : account],
+    ['上游账号', account],
     ['上游返回账号', info?.accountName !== account ? info?.accountName : null],
+    ['分组', group],
     ['上游分组', info?.groupName !== group ? info?.groupName : null],
-    ['分组倍率', info?.groupRate != null ? info.groupRate + '×' : null],
-    ['生效倍率', info?.upstreamRate != null ? info.upstreamRate + '×' : null],
-    ['解析倍率', info?.resolvedRate != null && info.resolvedRate !== info.upstreamRate ? info.resolvedRate + '×' : null],
-    ['峰时计费', info?.peakRateEnabled == null ? null : info.peakRateEnabled ? '开启' : '关闭'],
-    ['峰时倍率', info?.peakRateEnabled && info.peakMultiplier != null ? info.peakMultiplier + '×' : null],
-    ['峰时时段', info?.peakRateEnabled && info.peakStart && info.peakEnd ? info.peakStart + '–' + info.peakEnd + (info.timeZone ? ' ' + info.timeZone : '') : null],
-    ['分组说明', info?.groupDescription],
-    ['倍率观测', info?.rateObservedAt ? formatDisplayTimestamp(info.rateObservedAt) : null],
-    ['计费方案', info?.planName],
-    ['到期时间', info?.expiresAt && formatDisplayTimestamp(info.expiresAt)],
-    ['已用额度', info?.quotaUsed != null ? money(info.quotaUsed) : null],
-    ['额度上限', info?.quotaLimit != null ? money(info.quotaLimit,'limit') : null],
-    ['当前并发', info?.concurrency],
-    ['更新时间', info?.checkedAt ? formatDisplayTimestamp(info.checkedAt) : null],
     ['其他名称', aliases?.join('、')],
-    ['来源', p.sources?.map((s) => s.split(':')[0]).join(' / ')],
-    ['可用模型', p.models.join('、')],
+    ['来源', [...new Set(p.sources?.map((s) => s.split(':')[0]))].join(' / ')],
   ];
+  const wallet = <WalletUsageDetails name={displayName} data={info} trigger={phone ? undefined : 'view'}
+    details={detail} provider={p} />;
   const error = !phone && info?.amount == null && info?.status !== 'available'
     ? info?.error || (info?.status === 'unsupported' ? 'unsupported' : undefined)
     : undefined;
@@ -916,16 +903,7 @@ function KeyRow({
     );
   const controls = (
     <TableActions>
-      {!phone && <WalletUsageDetails name={displayName} data={info} trigger="view" details={detail}/>}
-      {phone && (
-        <TableActionButton
-          aria-expanded={expanded}
-          aria-label={(expanded ? '收起' : '展开') + displayName + ' 用量与详情'}
-          onClick={() => setExpanded(!expanded)}
-        >
-          {expanded ? '收起' : '查看'}
-        </TableActionButton>
-      )}
+      {!phone && wallet}
       <TableActionButton aria-label={(readOnly ? '查看' : '编辑') + ' Key ' + displayName} onClick={() => edit(p)}>
         {!readOnly && <Pencil size={12} />}
         {readOnly ? '配置' : '编辑'}
@@ -943,18 +921,6 @@ function KeyRow({
       )}
     </TableActions>
   );
-  const metadata = (
-    <dl className="key-details">
-      {detail
-        .filter(([, value]) => value != null && value !== '')
-        .map(([title, value]) => (
-          <div key={title}>
-            <dt>{title}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
-    </dl>
-  );
   const { columnCount } = row;
   return (
     <>
@@ -966,7 +932,7 @@ function KeyRow({
           balance={balance}
           actions={controls}
         >
-          {metadata}
+          {wallet}
         </PhoneKeyRow>
       ) : (
         <tr className="library-row">
@@ -993,12 +959,6 @@ function KeyRow({
       {refresh.isError && refresh.variables === binding && (
         <TableDetailRow columnCount={columnCount}>
           <div role="alert">更新失败，请稍后再试</div>
-        </TableDetailRow>
-      )}
-      {!phone && expanded && (
-        <TableDetailRow columnCount={columnCount}>
-          <WalletUsageDetails name={p.name} data={info} />
-          {metadata}
         </TableDetailRow>
       )}
     </>
@@ -1101,7 +1061,6 @@ export function PhoneKeyRow({
             </div>
           </dl>
           <div className="key-balance">{balance}</div>
-          <WalletUsageDetails name={row.displayName} data={info} />
           {children}
         </TableDetailRow>
       )}

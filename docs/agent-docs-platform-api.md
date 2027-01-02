@@ -1,5 +1,7 @@
 # `agent-docs` 全平台能力设计
 
+7.114.0 在 `agent_config.list` 和 `upstream.update` 的 `upstreams[].keys[]` 及其 `variants[]` 返回 `modelPricing[]`。按 Key 所属上游与配置的模型 ID 解析，优先上游报价，缺价不推断，读写权限不变。[查询单价](../server/src/data/agent-skills/agent-docs/references/providers.md#上游-key-模型单价)。
+
 7.110.0 将 `customer_key.list` 的 `internal_keys` 限定为实际有连接的账号。最后一个连接关闭后不再返回该行。历史统计迁到 `internal_usage`，按 `account` 匹配 `accounts[].id`，只列有请求的账号，合并等价绑定。`accounts[].sdk` 新增 `agent_id`、`environment_id` 和 `settings_id`，按前两项匹配官方账号，传 `settings_id` 给 `customer_key.update`，无连接时仍可设置。现有手动 Key 和 SDK 设置 ID 保持不变。
 
 7.109.0 新增 `GET /api/agent-docs/memory/find` 和 `GET /api/agent-docs/memory/file`。`history.find` 用 `q`（MCP 用 `query`）默认查本 agent 的对话和关联文件名。指定 `category=attachments` 查输入，`artifacts` 查输出，`all` 合并。`find` 和 `global` 的对话结果按轮次合并，`turn.question` 和 `turn.answer` 各含最多 600 字原文、`truncated` 和 `hit`，缺失侧为 null。`history.file` 以 `hit` 和从零开始的 `index` 读取文件，默认 base64，按字节 `offset` 续读。文件权限单独校验。引用过期返回 409，不可读返回 403 或 404。`global` 增加 `attachments`。查询结果包含 `complete`、`more` 和 `next_cursor`。`history.search` 默认多词全文，旧的字面匹配改传 `mode=literal`。见[使用示例](../server/src/data/agent-skills/agent-docs/references/memory.md)。

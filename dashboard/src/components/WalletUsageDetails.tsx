@@ -2,7 +2,7 @@ import {metricText} from './metric-text';
 import {metricColor} from '../lib/usage-color';
 import {useId,useRef,useState,type CSSProperties,type ReactNode} from 'react';
 import {useQuery} from '@tanstack/react-query';
-import {api,type CodexEngineBalance} from '../lib/api';
+import {api,type CodexEngineBalance,type UpstreamKey} from '../lib/api';
 import {formatUsageTokens} from './usage-report-data';
 import {formatEstimatedTokenCost} from './estimated-token-cost';
 import {walletRates,walletRow,type WalletRow} from './wallet-usage';
@@ -12,6 +12,7 @@ import {ProviderTabs} from './ProviderDialog';
 import {DailyUsageTrend} from './UsageAnalysis';
 import type {UsageSelection} from './usage-date-range';
 import {TableFrame} from './table/DataTable';
+import {WalletPrices} from './WalletPrices';
 import './WalletUsageDetails.css';
 
 const fullMoney = new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:6});
@@ -26,7 +27,8 @@ const columns: Array<[Column,string,string?]> = [
   ['cost','标准费用'], ['actualCost','实际扣费'], ['accountCost','账号成本'],
 ];
 
-type UsageProps = {name:string;data?:Usage;details?:Array<[string,ReactNode]>};
+type Field = [string,ReactNode];
+type UsageProps = {name:string;data?:Usage;details?:Field[];provider?:UpstreamKey};
 type Page = '概览'|'模型用量'|'每日用量';
 
 function hasReading(row:Partial<WalletRow>) {
@@ -37,26 +39,45 @@ export function WalletUsageButton({name,data,compact=false}: UsageProps & {compa
   return <WalletUsageDetails name={name} data={data} trigger={compact?'compact':'name'}/>;
 }
 
-function usageContent(data:Usage, details:Array<[string,React.ReactNode]>=[]) {
+function usageContent(data:Usage, details:Field[]=[],provider?:UpstreamKey) {
   const currency = data.currency === 'USD' ? '$' : data.currency === 'CNY' ? '¥' : data.currency ?? '';
   const money = (value:number) => currency + fullMoney.format(value);
   const balance = (value:number) => <span>{metricText(money(value), metricColor('balance',value))}</span>;
-  const fields = ([
-    ['钱包余额',data.amount!=null ? balance(data.amount) : null],
-    ['上游倍率',data.upstreamRate != null ? data.upstreamRate+'×' : null],
-    ['分组倍率',data.groupRate != null ? data.groupRate+'×' : null],
-    ['分组说明',data.groupDescription],
-    ['基础倍率',data.resolvedRate != null && data.resolvedRate !== data.upstreamRate ? data.resolvedRate+'×' : null],
-    ['峰时计费',data.peakRateEnabled == null ? null : data.peakRateEnabled ? '开启' : '关闭'],
-    ['峰时倍率',data.peakRateEnabled&&data.peakMultiplier!=null ? data.peakMultiplier+'×' : null],
-    ['峰时时段',data.peakRateEnabled&&data.peakStart&&data.peakEnd ? data.peakStart+'–'+data.peakEnd+(data.timeZone?' '+data.timeZone:'') : null],
-    ['倍率观测',data.rateObservedAt && formatDisplayTimestamp(data.rateObservedAt)],
-    ['平均耗时',data.averageDurationMs != null ? metricText((data.averageDurationMs/1000).toFixed(2)+' 秒',metricColor('durationMs',data.averageDurationMs)) : null],
-    ['每分钟请求',data.rpm?.toLocaleString('en-US')],['每分钟 Token',data.tpm?.toLocaleString('en-US')],
-    ['赠送余额',data.grantedBalance != null ? balance(data.grantedBalance) : null],
-    ['充值余额',data.toppedUpBalance != null ? balance(data.toppedUpBalance) : null],
-    ...details,
-  ] as [string, React.ReactNode][]).filter(([,value])=>value != null && value !== '');
+  const configured = Number(provider?.fields.find(field=>field.key==='providerRateMultiplier')?.value);
+  const rate = data.upstreamRate ?? (Number.isFinite(configured) && configured>0 ? configured : undefined);
+  const observed = data.rateObservedAt && formatDisplayTimestamp(data.rateObservedAt);
+  const checked = data.checkedAt && formatDisplayTimestamp(data.checkedAt);
+  const sections: Array<{label:string;fields:Field[]}> = [
+    {label:'账户',fields:[
+      ['钱包余额',data.amount!=null ? balance(data.amount) : null],
+      ['赠送余额',data.grantedBalance != null ? balance(data.grantedBalance) : null],
+      ['充值余额',data.toppedUpBalance != null ? balance(data.toppedUpBalance) : null],
+      ['计费方案',data.amount!=null && data.planName==='钱包余额' ? null : data.planName],
+      ['已用额度',data.quotaUsed!=null ? money(data.quotaUsed) : null],
+      ['额度上限',data.quotaLimit!=null ? money(data.quotaLimit) : null],
+      ['到期时间',data.expiresAt && formatDisplayTimestamp(data.expiresAt)],
+      ...details,
+    ]},
+    {label:'计费规则',fields:[
+      [data.upstreamRate!=null?'生效倍率':'配置倍率',rate!=null ? rate+'×' : null],
+      ['分组倍率',data.groupRate!=null && data.groupRate!==rate ? data.groupRate+'×' : null],
+      ['解析倍率',data.resolvedRate!=null && data.resolvedRate!==rate && data.resolvedRate!==data.groupRate ? data.resolvedRate+'×' : null],
+      ['峰时计费',data.peakRateEnabled == null ? null : data.peakRateEnabled ? '开启' : '关闭'],
+      ['峰时倍率',data.peakRateEnabled && data.peakMultiplier!=null ? data.peakMultiplier+'×' : null],
+      ['峰时时段',data.peakRateEnabled && data.peakStart && data.peakEnd ? data.peakStart+'–'+data.peakEnd+(data.timeZone?' '+data.timeZone:'') : null],
+      ['倍率观测',observed!==checked ? observed : null],
+      ['分组说明',data.groupDescription],
+    ]},
+    {label:'运行情况',fields:[
+      ['平均耗时',data.averageDurationMs != null ? metricText((data.averageDurationMs/1000).toFixed(2)+' 秒',metricColor('durationMs',data.averageDurationMs)) : null],
+      ['每分钟请求',data.rpm!=null ? formatUsageTokens(data.rpm) : null],
+      ['每分钟 Token',data.tpm!=null ? formatUsageTokens(data.tpm) : null],
+      ['当前并发',data.concurrency],
+      ['读取时间',checked],
+    ]},
+  ];
+  const groups = sections.map(({label,fields})=>({label,fields:fields.filter(([,value])=>value!=null && value!=='')}))
+    .filter(group=>group.fields.length);
   const periods:WalletRow[] = [
     {label:'今日',requests:data.todayRequests ?? undefined,inputTokens:data.todayInputTokens,cacheReadTokens:data.todayCacheReadTokens,
       cacheWriteTokens:data.todayCacheWriteTokens,outputTokens:data.todayOutputTokens,totalTokens:data.todayTokens,cost:data.todayCost,actualCost:data.todayActualCost ?? undefined},
@@ -66,14 +87,14 @@ function usageContent(data:Usage, details:Array<[string,React.ReactNode]>=[]) {
   const models = (data.modelStats ?? []).filter(row=>row.model?.trim() && hasReading(row));
   const days = (data.dailyUsage ?? []).filter(row=>row.date?.trim() && hasReading(row));
   const pages:Page[] = [];
-  if (periods.length || fields.length) pages.push('概览');
+  if (periods.length || groups.length || provider?.models.length) pages.push('概览');
   if (models.length) pages.push('模型用量');
   if (days.length) pages.push('每日用量');
-  return {data,currency,money,fields,periods,models,days,pages};
+  return {data,currency,money,groups,periods,models,days,pages,provider,rate};
 }
 
-export function WalletUsageDetails({name,data,details,trigger}: UsageProps & {trigger?:'name'|'compact'|'view'}) {
-  const content = data && usageContent(data,details);
+export function WalletUsageDetails({name,data,details,provider,trigger}: UsageProps & {trigger?:'name'|'compact'|'view'}) {
+  const content = (data || provider) && usageContent(data ?? {},details,provider);
   if (!content?.pages.length) return trigger==='name' ? name : null;
   return <WalletPages name={name} content={content} trigger={trigger}/>;
 }
@@ -110,13 +131,16 @@ function WalletPages({name,content,trigger}: {name:string;content:Content;trigge
 }
 
 function WalletTable({name,content,page}: {name:string;content:Content;page:Page}) {
-  const {data,currency,money,fields,periods,models,days} = content;
+  const {data,currency,money,groups,periods,models,days,provider,rate} = content;
   const [exact,setExact] = useState(false);
   const [expanded,setExpanded] = useState(true);
   const [range,setRange] = useState<UsageSelection|null>(null);
+  const prices = provider?.modelPricing ?? [];
+  const priced = new Set(prices.map(row=>row.model));
   const catalog = useQuery({queryKey:['agent-model-catalog'],queryFn:()=>api.agentManagement.modelCatalog(),
-    enabled:!!models.length,staleTime:5*60_000,retry:false});
-  const {byModel,blended} = walletRates(models,catalog.data?.models ?? [],data.currency);
+    enabled:models.some(row=>!priced.has(row.model)),staleTime:5*60_000,retry:false});
+  const {byModel,blended} = walletRates(models,[...(catalog.data?.models ?? []),
+    ...prices.map(({model,pricing})=>({model,api_pricing:pricing}))],data.currency);
   function cell(row:WalletRow,key:Column) {
     const value = row[key];
     if (value == null) return '—';
@@ -155,12 +179,16 @@ function WalletTable({name,content,page}: {name:string;content:Content;page:Page
   const canExpand = rows.some(row=>columns.some(([key])=>key !== 'requests' && row[key] != null));
   return <section className="wallet-usage" aria-label={name+' 上游用量'}
     data-long-report={hasChart && expanded && rows.length>8 || undefined}>
+    {overview && groups.length>0 && <div className="wallet-summary">
+      {groups.map(({label,fields})=><div key={label}>
+        <h4>{label}</h4>
+        <dl>{fields.map(([title,value])=><div key={title}><dt>{title}</dt><dd>{value}</dd></div>)}</dl>
+      </div>)}
+    </div>}
+    {overview && provider && <WalletPrices provider={provider} rate={rate}/>}
     <div className="wallet-fields">
       {(data.stale || data.status==='stale') && <span role="status">上次成功数据 · 已过期</span>}
-      {overview && (fields.length>0 || data.checkedAt) && <dl>
-        {fields.map(([title,value])=><div key={title}><dt>{title}</dt><dd>{value}</dd></div>)}
-        {data.checkedAt && <div><dt>读取时间</dt><dd>{formatDisplayTimestamp(data.checkedAt)}</dd></div>}
-      </dl>}
+      {overview && rows.length>0 && <h4>用量汇总</h4>}
       {!overview && <span>上游返回 {rows.length} {page==='模型用量'?'项':'天'}</span>}
       {page==='每日用量' && <span>上游未提供小时明细。平台记录可在会话余额 → 每小时查看。</span>}
       {hasChart && <button type="button" className="wallet-toggle" aria-expanded={expanded}

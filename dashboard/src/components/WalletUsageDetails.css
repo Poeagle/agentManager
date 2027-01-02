@@ -8,15 +8,54 @@
   font-size: var(--text-ui-12);
   font-variant-numeric: tabular-nums;
 }
-.wallet-usage dl, .wallet-usage dl > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  margin: 0;
+.wallet-usage h4 { margin: 0; font-size: var(--text-ui-13); font-weight: 600; }
+.wallet-summary > div {
+  display: grid;
+  grid-template-columns: 6em minmax(0, 1fr);
+  align-items: baseline;
+  padding-block: 9px;
 }
-.wallet-usage dl > div { gap: 6px; }
-.wallet-usage dt { color: var(--text-secondary); }
-.wallet-usage dd { margin: 0; }
+.wallet-summary > div:first-child { padding-top: 0; }
+.wallet-summary > div:last-child { padding-bottom: 0; }
+.wallet-summary > div + div { border-top: 1px solid var(--border); }
+.wallet-summary dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 218px), 1fr));
+  gap: 6px 15px;
+}
+.wallet-summary dl > div { display: flex; gap: 8px; align-items: baseline; }
+.wallet-summary dt { flex: none; color: var(--text-secondary); }
+.wallet-summary dd { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
+.wallet-prices { min-width: 0; }
+.wallet-prices h4 { margin-bottom: 7px; }
+.wallet-prices h4 span, .wallet-prices small { color: var(--text-secondary); font-weight: 400; font-size: var(--text-ui-12); }
+.wallet-prices h4 span { margin-left: 6px; }
+.wallet-prices .wallet-price-table { max-height: 30dvh; overflow: auto; }
+.wallet-prices .wallet-price-table .data-table { width: 100%; table-layout: auto; }
+.manager-ui .wallet-prices .data-table tr > :is(th,td):nth-child(n) {
+  padding-block: 6px;
+  text-align: right;
+  white-space: nowrap;
+}
+.manager-ui .wallet-prices .data-table tr > :is(th:nth-child(-n+2), td:first-child, td[rowspan]+td, td[colspan]) {
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.wallet-prices small, .wallet-prices .price-label { white-space: nowrap; }
+.wallet-prices th:first-child { width: 32%; }
+.wallet-prices td[rowspan] { vertical-align: middle; }
+.wallet-prices tr[data-scaled] td { font-weight: 600; }
+@container (max-width: 700px) {
+  .wallet-summary > div { grid-template-columns: 1fr; gap: 5px; }
+  .wallet-summary dl { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
+  .wallet-summary dl > div { display: block; }
+  .manager-ui .wallet-prices .data-table tr > :is(th,td):nth-child(n) { padding: 5px 3px; }
+  .wallet-prices th:first-child { width: 28%; }
+  .wallet-prices .price-tier { display: block; }
+  .wallet-prices .price-tier span { display: none; }
+}
 .wallet-usage summary { cursor: pointer; padding-block: 4px; }
 .wallet-usage .wallet-usage-table { overflow: auto; max-height: 62dvh; padding-bottom: 1px; }
 .wallet-usage .wallet-usage-table .data-table { width: 100%; table-layout: auto; min-width: max-content; white-space: nowrap; }
@@ -54,7 +93,6 @@
     text-align: right;
   }
   .manager-ui .wallet-usage .wallet-periods .data-table tr > th:nth-child(n) { text-align: left; }
-  .wallet-fields dl { flex-basis: 100%; }
   .wallet-periods :is(th,td) { display: flex; align-items: center; }
   .wallet-periods td { justify-content: flex-end; }
   .manager-ui .wallet-usage .wallet-usage-table:not(.wallet-periods) tr > :is(th,td):first-child {
@@ -96,8 +134,6 @@
 .wallet-dialog .ci-tabs button:focus-visible { outline-offset: -3px; border-radius: 4px; }
 .wallet-dialog .wallet-fields:empty { display: none; }
 .wallet-dialog .wallet-fields { gap: 8px 20px; }
-.wallet-dialog .wallet-fields dl { gap: 8px 20px; }
-.wallet-dialog .wallet-fields dd { font-weight: 400; }
 .wallet-dialog .wallet-cost { margin-inline-start: 3px; }
 .wallet-usage .wallet-usage-table:not(.wallet-periods) tr > :first-child {
   position: sticky;
@@ -110,7 +146,6 @@
   .manager-dialog.wallet-dialog > header { flex-wrap: wrap; gap: 0 8px; padding-top: 6px; }
   .wallet-dialog > header h3 { flex: 1; }
   .wallet-dialog .ci-tabs { order: 1; flex-basis: 100%; justify-content: space-between; gap: 0; }
-  .wallet-dialog .wallet-fields dl { gap: 6px 14px; }
 }
 
 .wallet-toggle { color: var(--accent-ink); cursor: pointer; }

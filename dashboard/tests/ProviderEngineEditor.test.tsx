@@ -292,6 +292,30 @@ it('edits an old shared Key once without showing or restarting the backing engin
  expect(api.agentManagement.providerActionStream).not.toHaveBeenCalled();
 });
 
+it('shows per-Key prices before the first request and groups each billing fact only once',async()=>{
+ const model='deepseek-v4.1-flash';
+ const key={...provider,models:[model],defaultModel:model,sources:['codex:fixture','pi:extra'],modelPricing:[{
+  model,pricing:{currency:'CNY',source:'fixture',reference_only:true,provider_multiplier:0.25,bands:[{rates:{input:2,cached:0.04,output:8}}]},
+ }]};
+ vi.mocked(api.agentManagement.list).mockResolvedValue({agents:[{agent:state.agent,state}],upstreams:[{
+  id:'gateway',name:'Gateway',baseUrl:'https://fixture.invalid/v1',initialize:[],keys:[key],
+ }]});
+ client.setQueryData(['codex-engine-balance','provider:fixture'],{status:'available',currency:'USD',amount:92.46,
+  upstreamRate:0.1,groupRate:0.1,resolvedRate:0.1,peakRateEnabled:false,groupName:'A',planName:'钱包余额',
+  rateObservedAt:'2027-01-02T01:52:44Z',checkedAt:'2027-01-02T01:52:45Z',rpm:7,tpm:4526029});
+ mount();
+ fireEvent.click(await screen.findByRole('button',{name:'查看 Fixture API 上游用量'}));
+ const dialog=within(screen.getByRole('dialog',{name:'Fixture API 上游用量'}));
+ for(const field of ['峰时计费','倍率观测','读取时间','钱包余额','0.1×',model])expect(dialog.getAllByText(field)).toHaveLength(1);
+ expect(dialog.queryByText('更新时间')).toBeNull();
+ const prices=within(dialog.getByRole('table',{name:'模型单价'}));
+ expect(prices.getAllByRole('columnheader').map(cell=>cell.textContent)).toEqual(['模型','计价','输入','缓存命中','输出']);
+ const rows=prices.getAllByRole('row');
+ expect(rows.slice(1).map(row=>within(row).getAllByRole('cell').slice(-3).map(cell=>cell.textContent))).toEqual([['2','0.04','8'],['0.2','0.004','0.8']]);
+ expect(dialog.getByText(/CNY \/ 百万 Token/)).toBeVisible();
+ expect(dialog.getByText('折算价')).toBeVisible();
+});
+
 it('separates upstream summaries from Key columns and keeps optional account names in details',async()=>{
  const key={...provider,fields:[...provider.fields,{key:'account',label:'账号',type:'text' as const,value:'billing-team'}],sources:['codex:fixture']};
  const upstream={id:'shared',name:'Gateway',baseUrl:'https://fixture.invalid/v1',initialize:[],keys:[key]};
