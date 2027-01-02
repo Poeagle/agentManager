@@ -68,8 +68,7 @@ test('shows lifetime usage with children after tab changes and reload',async({pa
   await expect(insights.locator('header').getByRole('group',{name:'分析主题'})).toBeVisible();
   expect((await insights.locator('.ri-kpis').boundingBox())!.y-(await insights.boundingBox())!.y).toBeLessThan(65);
   await expect(insights.getByRole('table',{name:'用量分布'})).not.toContainText(nativeParent.slice(0,8));
-  await insights.getByRole('button',{name:'可靠性',exact:true}).click();
-  await expect(insights).toContainText('暂无状态记录');
+  await expect(insights.getByRole('button',{name:/^(性能|可靠性|吞吐)$/})).toHaveCount(0);
   await insights.getByRole('button',{name:'缓存',exact:true}).click();
   await expect(insights.getByRole('table',{name:'用量分布'})).toBeVisible();
   await insights.getByRole('button',{name:'关闭agent 用量分析'}).click();

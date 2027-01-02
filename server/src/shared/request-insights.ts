@@ -49,6 +49,7 @@ export interface InsightMetrics {
   inputCost: number | null;
   cacheCost: number | null;
   outputCost: number | null;
+  costPerRequest: number | null;
   perMillion: number | null;
   priced: number;
   mixed: boolean;

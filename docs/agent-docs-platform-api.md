@@ -1,5 +1,7 @@
 # `agent-docs` 全平台能力设计
 
+7.119.0 `upstream.insights` 汇总、分组、趋势及明细包含 `costPerRequest`（完整同单位费用除以模型请求数，不可算时为 null）。
+
 7.118.0 扩展 `upstream.insights`：本人、授权 agent、管理员跨账号及原上游范围共用趋势、覆盖率和多维排名。[调用与权限](../server/src/data/agent-skills/agent-docs/references/providers.md)。
 
 7.117.0 支持 `skill.use` 和按版本查看记忆、Skill 的 `effectiveness`，梦境提供 `skill_reviews`。`feedback.verify` 可原位复验，`feedback.list` 可按 `state` 查询。`scheduled_tasks.follow_up` 复用单次调度。原有授权范围不变。

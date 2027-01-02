@@ -112,3 +112,14 @@ it('counts model requests independently of receipts and labels alternate turn fi
   expect(filtered.names.turn?.['opaque-b']).toContain('00:00:03');
   expect(filtered.groups).toHaveLength(1);
 });
+
+it('weights model cost by request count and suppresses incomplete averages', () => {
+  const a = { ...row(1000, 20), requests: 3, model: 'a' };
+  const b = { ...row(2000, 60), model: 'a' };
+  const q = { ...query, group: 'model' as const };
+  const r = summarizeInsights(q, [], [a, b]);
+  expect(r.groups?.[0]).toMatchObject({ costPerRequest: 0.06, perMillion: 2400, hit: 25 });
+  expect(r.points[0].costPerRequest).toBeCloseTo(0.04);
+  delete b.cost;
+  expect(summarizeInsights(q, [], [a, b]).summary).toMatchObject({ costPerRequest: null, perMillion: null });
+});

@@ -30,6 +30,7 @@ const metrics = {
   inputCost: '未缓存输入费用',
   cacheCost: '缓存费用',
   outputCost: '输出费用',
+  costPerRequest: '平均每次费用',
   perMillion: '每百万 Token 费用',
   ttft: '平均首字延迟 (ms)',
   duration: '平均耗时 (ms)',
@@ -53,14 +54,11 @@ const metrics = {
 };
 type Metric = keyof typeof metrics;
 const views = {
-  概览: ['cost', 'total', 'requests', 'hit', 'tools', 'p95', 'successRate'],
+  概览: ['hit', 'perMillion', 'costPerRequest', 'requests', 'total', 'cost'],
   Token: ['input', 'output', 'total'],
-  请求次数: ['requests', 'rpm', 'total', 'cost'],
-  费用: ['cost', 'inputCost', 'cacheCost', 'outputCost', 'perMillion'],
+  请求次数: ['requests', 'total', 'cost'],
+  费用: ['cost', 'perMillion', 'costPerRequest', 'inputCost', 'cacheCost', 'outputCost'],
   缓存: ['hit', 'input', 'read', 'fresh', 'write', 'cacheCost'],
-  性能: ['ttft', 'p50', 'p95', 'duration', 'tps'],
-  可靠性: ['successRate', 'failed', 'throttled', 'interrupted', 'retries', 'requests'],
-  吞吐: ['rpm', 'tpm', 'peak', 'requests', 'total'],
 } satisfies Record<string, Metric[]>;
 type Mode = keyof typeof views;
 const rate = (k: Metric) => k.endsWith('Rate') || k === 'hit';
@@ -69,7 +67,7 @@ function value(row: InsightMetrics, k: Metric) {
   if (v == null || (row.requests === row.unknown && ['failed', 'success', 'interrupted', 'throttled'].includes(k)))
     return '—';
   if (k === 'requests' || k === 'tools') return v.toLocaleString('en-US');
-  if (rate(k)) return usagePercent(v, 2);
+  if (rate(k)) return usagePercent(v, 2).replace(/\.00%$/, '%').replace(/(\.\d)0%$/, '$1%');
   if (/cost|million/i.test(k)) return (row.priced < row.requests ? '≈' : '') + numeric(v);
   if (['p50', 'p95', 'ttft', 'duration', 'tps', 'rpm'].includes(k))
     return v > 0 && v < 0.01 ? '<0.01' : String(+v.toFixed(2));

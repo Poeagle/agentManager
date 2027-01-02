@@ -343,13 +343,13 @@ button.ri-inline {
   margin: 4px 0 0 58px;
 }
 .ri-keys span,
-.ri-shares button {
+.ri-slice {
   display: flex;
   align-items: center;
   gap: 6px;
 }
 .ri-keys i,
-.ri-shares button i {
+.ri-slice i {
   height: 8px;
   width: 8px;
   border-radius: 2px;
@@ -381,22 +381,19 @@ button.ri-inline {
   display: block;
   margin: 0 4px 4px;
 }
-.ri-body .ri-shares button {
+.ri-body .ri-slice {
   width: 100%;
   max-width: none;
   border: 0;
   padding: 2px 4px;
 }
-.ri-shares button span {
+.ri-slice span {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   text-align: start;
-}
-.ri-shares button:disabled {
-  cursor: default;
 }
 .ri-ticks span {
   position: absolute;
@@ -406,7 +403,10 @@ button.ri-inline {
   margin-left: auto;
   font-variant-numeric: tabular-nums;
 }
-.ri-scroll td button.ri-activity {
+.ri-scroll td .ri-name {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
   max-width: min(420px, 40vw);
 }
 .ri-empty {
@@ -573,7 +573,7 @@ button.ri-inline {
   .ri-peak {
     margin-left: 0;
   }
-  .ri-scroll td button.ri-activity {
+  .ri-scroll td .ri-name {
     white-space: normal;
     overflow-wrap: anywhere;
     max-width: 130px;

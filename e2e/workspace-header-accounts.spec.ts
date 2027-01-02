@@ -256,7 +256,7 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   const endpoint='**/api/agent-management/upstreams/insights?**';
   await page.route(endpoint, async route=>{
     const metrics=(requests:number)=>({requests,priced:requests,input:requests*9000,output:requests*1000,total:requests*10000,
-      cost:requests*.01,hit:92,rpm:requests/1440,tools:requests*2});
+      cost:requests*.01,perMillion:1,costPerRequest:0.01,hit:92,rpm:requests/1440,tools:requests*2});
     const at=Date.UTC(2027,0,1,0);
     const points=[32,48,115,77,69,91,145,215,78,130].map((n,i)=>({...metrics(n),at:at+i*3600000,until:at+(i+1)*3600000,hit:80+n%20}));
     const groups=[['Atlas',560],['Nova',255],['Orbit',125],['Spark',60]].map(([name,n])=>({id:name,name,...metrics(Number(n))}));
@@ -265,16 +265,21 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   });
   await globalButton.click();
   const themes=globalAnalysis.getByRole('group',{name:'分析主题'});
+  await expect(themes.getByRole('button')).toHaveCount(5);
+  await expect(globalAnalysis.getByRole('columnheader').first()).toHaveText('模型');
+  await expect(globalAnalysis.locator('.ri-kpis')).toContainText('缓存率92%');
+  await expect(globalAnalysis.locator('.ri-kpis')).toContainText('每百万 Token 费用1');
+  await expect(globalAnalysis.locator('.ri-kpis')).toContainText('平均每次费用0.01');
   await themes.getByRole('button',{name:'请求次数'}).click();
   const trend=globalAnalysis.getByRole('slider');
   await expect(trend.locator('rect')).toHaveCount(10);
   await expect(globalAnalysis).toContainText('峰值 15:00 · 215 次');
   const shares=globalAnalysis.getByRole('region',{name:'模型 · 请求占比'});
-  await expect(shares.getByRole('button').first()).toContainText('56%');
+  await expect(shares.locator('.ri-slice').first()).toContainText('56%');
   await expect(globalAnalysis.getByRole('table').getByRole('row').nth(1)).toContainText('Atlas');
   for (const width of [1366,390,320,900]) {
     await page.setViewportSize({width,height:850});
-    await expect(themes.getByRole('button',{name:'吞吐'})).toBeInViewport({ratio:1});
+    await expect(themes.getByRole('button',{name:'缓存',exact:true})).toBeInViewport({ratio:1});
     await expect(globalAnalysis.getByRole('button',{name:'关闭全局分析'})).toBeInViewport({ratio:1});
     expect(await globalAnalysis.locator('header').evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
     const headerCells=globalAnalysis.getByRole('columnheader');
@@ -293,8 +298,9 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   await expect(trend.locator('path')).toHaveCount(1);
   await expect(globalAnalysis.locator('.ri-shares')).toHaveCount(0);
   await themes.getByRole('button',{name:'请求次数'}).click();
-  await shares.getByRole('button').first().click();
-  await expect(globalAnalysis.getByRole('button',{name:'移除模型'})).toBeVisible();
+  await shares.locator('.ri-slice').first().click();
+  await expect(globalAnalysis.locator('.ri-path')).toHaveCount(0);
+  await expect(globalAnalysis.locator('.ri-kpis')).toContainText('1,000');
   await globalAnalysis.getByRole('button',{name:'关闭全局分析'}).click();
   await page.unroute(endpoint);
   await expect(dialog.getByRole('tab')).toHaveCount(names.length + 2);

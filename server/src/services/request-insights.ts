@@ -171,6 +171,7 @@ function aggregate(rows: Fact[], span: number): InsightMetrics {
     inputCost: part('input'),
     cacheCost: part('cache'),
     outputCost: part('output'),
+    costPerRequest: priced === requests ? ratio(cost, requests) : null,
     perMillion:
       priced === requests && rows.every((r) => r.tokens.total_tokens != null) ? ratio(cost, total, 1e6) : null,
     priced,

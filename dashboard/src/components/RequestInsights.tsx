@@ -189,14 +189,12 @@ function Distribution({
   report,
   mode,
   group,
-  drill,
   primary,
 }: {
   report: InsightReport;
   mode: Mode;
   group: Group;
   primary: Metric;
-  drill: (id: string) => void;
 }) {
   const [sort, order] = useState<{ k: Metric; asc: boolean }>();
   const columns: Metric[] = views[mode].filter((k) => report.summary[k] != null && value(report.summary, k) !== '—');
@@ -232,15 +230,12 @@ function Distribution({
         </thead>
         <tbody>
           {groups.map((g) => (
-            <tr key={g.id} onClick={g.id ? () => drill(g.id) : undefined} className={g.id ? 'ri-clickable' : ''}>
+            <tr key={g.id}>
               <td>
                 {g.id ? (
-                  <button
-                    className={group === 'session' || group === 'turn' ? 'ri-activity' : undefined}
-                    title={group === 'status' ? caption(report, group, g.id) : g.name}
-                  >
-                    {group === 'status' ? caption(report, group, g.id) : g.name} ›
-                  </button>
+                  <span className="ri-name" title={caption(report, group, g.id)}>
+                    {group === 'status' ? caption(report, group, g.id) : g.name.trim() || '未命名' + labels[group]}
+                  </span>
                 ) : group === 'model' ? (
                   '未记录模型'
                 ) : group === 'session' ? (
@@ -278,28 +273,14 @@ function Distribution({
     </div>
   );
 }
-function RequestRows({
-  table,
-  mode,
-  drill,
-}: {
-  table: InsightReport;
-  mode: Mode;
-  drill: (k: Group, id: string) => void;
-}) {
+function RequestRows({ table, mode }: { table: InsightReport; mode: Mode }) {
   const [expanded, open] = useState('');
   const columns: Metric[] =
     mode === '概览'
       ? ['total', 'hit', 'output', 'cost', 'tools']
       : mode === '请求次数'
         ? ['requests', 'total', 'cost']
-        : mode === '性能'
-          ? ['ttft', 'duration', 'tps']
-          : mode === '可靠性'
-            ? ['retries', 'duration']
-            : mode === '吞吐'
-              ? ['total', 'duration', 'tps']
-              : views[mode];
+        : views[mode];
   const stamp = clock(table.timezone);
   return (
     <div className="ri-scroll">
@@ -340,9 +321,9 @@ function RequestRows({
                       {(['key', ...facets] as const).map((k) => {
                         const id = r[k];
                         return id ? (
-                          <button key={k} title={caption(table, k, id)} onClick={() => drill(k, id)}>
+                          <span key={k}>
                             {labels[k]} · {caption(table, k, id)}
-                          </button>
+                          </span>
                         ) : null;
                       })}
                     </div>
@@ -385,8 +366,8 @@ export function RequestInsights({ scope = 'upstream', agent, account, initialKey
   const [filters, setFilters] = useState<Filters>(initialKey ? { key: initialKey } : {});
   const [panel, showPanel] = useState(false),
     [mode, setMode] = useState<Mode>('概览'),
-    [primary, setPrimary] = useState<Metric>('cost');
-  const [group, setGroup] = useState<Group>(scope === 'mine' && !account ? 'project' : 'model');
+    [primary, setPrimary] = useState<Metric>('hit');
+  const [group, setGroup] = useState<Group>('model');
   const [unit, setUnit] = useState<Interval>('auto'),
     [zoom, setZoom] = useState<Bounds>(),
     [detail, select] = useState<InsightPoint>();
@@ -446,27 +427,6 @@ export function RequestInsights({ scope = 'upstream', agent, account, initialKey
     showPanel(false);
     setFilters(f);
   }
-  function drill(k: Group, id: string) {
-    if (locked[k]) return;
-    const f = { ...filters };
-    if (k === 'upstream') delete f.key;
-    apply({ ...f, [k]: id });
-    if (group === k) {
-      const next: Group =
-        k === 'project'
-          ? 'agent'
-          : k === 'agent'
-            ? 'session'
-            : k === 'session'
-              ? 'turn'
-              : k === 'upstream'
-                ? 'key'
-                : k === 'model'
-                  ? 'project'
-                  : 'model';
-      setGroup(next);
-    }
-  }
   function dates(from: string, to: string, rolling: boolean) {
     reset();
     setZone(timezone);
@@ -497,7 +457,7 @@ export function RequestInsights({ scope = 'upstream', agent, account, initialKey
   );
   const active = entries(filters),
     title = titles[scope];
-  const root = account ? (name ?? account) : scope === 'mine' ? '本人' : '清空筛选';
+  const root = account ? (name ?? account) : '清空筛选';
   const canReconcile =
     wallet?.dailyUsage?.length &&
     ((initialKey && filters.key === initialKey && active.length === 1) || (account && !active.length)) &&
@@ -508,7 +468,6 @@ export function RequestInsights({ scope = 'upstream', agent, account, initialKey
     if (mode === next) return;
     setMode(next);
     setPrimary(next === 'Token' ? 'total' : views[next][0]);
-    if (next === '请求次数') setGroup('model');
   }
   return (
     <Dialog
@@ -583,26 +542,19 @@ export function RequestInsights({ scope = 'upstream', agent, account, initialKey
             ) : account ? (
               <span>{root}</span>
             ) : null}
-            {active.map(([k, id], i) => (
-              <Fragment key={k}>
-                <ChevronRight aria-hidden size={12} />
-                <button
-                  title={caption(report, k, id)}
-                  onClick={() => apply(Object.fromEntries(active.slice(0, i + 1)))}
-                >
-                  {labels[k]} · {caption(report, k, id)}
-                </button>
-                <button
-                  aria-label={'移除' + labels[k]}
-                  onClick={() => {
-                    const next = { ...filters };
-                    delete next[k];
-                    apply(next);
-                  }}
-                >
-                  ×
-                </button>
-              </Fragment>
+            {active.map(([k, id]) => (
+              <button
+                key={k}
+                aria-label={'移除' + labels[k]}
+                title={caption(report, k, id)}
+                onClick={() => {
+                  const next = { ...filters };
+                  delete next[k];
+                  apply(next);
+                }}
+              >
+                {labels[k]} · {caption(report, k, id)} ×
+              </button>
             ))}
             {zoom && (
               <button
@@ -681,15 +633,9 @@ export function RequestInsights({ scope = 'upstream', agent, account, initialKey
               <small role="status">仅显示最近 2,000 个时间点</small>
             ) : null}
             {report.summary.mixed && mode === '费用' && <small role="status">不同计价单位</small>}
-            {mode === '可靠性' && report.summary.unknown > 0 && report.summary.unknown < report.summary.requests && (
-              <small>状态未知 {report.summary.unknown.toLocaleString()}</small>
-            )}
-            {!columns.length ||
-            (mode === '可靠性' &&
-              report.summary.unknown === report.summary.requests &&
-              report.summary.retries == null) ? (
+            {!columns.length ? (
               <div className="ri-empty" role="status">
-                {mode === '性能' ? '暂无计时记录' : mode === '可靠性' ? '暂无状态记录' : '暂无该指标'}
+                暂无该指标
               </div>
             ) : (
               <div className="ri-visuals">
@@ -707,7 +653,7 @@ export function RequestInsights({ scope = 'upstream', agent, account, initialKey
                     setZoom(b);
                   }}
                 />
-                <Shares report={report} primary={fallback} group={group} drill={(id) => drill(group, id)} />
+                <Shares report={report} primary={fallback} group={group} />
               </div>
             )}
             {mode === '费用' &&
@@ -731,7 +677,7 @@ export function RequestInsights({ scope = 'upstream', agent, account, initialKey
                 </button>
               ))}
             <div className="ri-line ri-dim" role="group" aria-label="分组维度">
-              <b>{mode === '请求次数' ? '请求分布' : '用量分布'}</b>
+              <b>{fallback ? metrics[fallback] : '用量'} · 按</b>
               {options.slice(0, 7).map((k) => (
                 <button key={k} aria-pressed={group === k} onClick={() => setGroup(k)}>
                   {labels[k]}
@@ -754,14 +700,7 @@ export function RequestInsights({ scope = 'upstream', agent, account, initialKey
                 </select>
               )}
             </div>
-            <Distribution
-              key={group + mode + fallback}
-              report={report}
-              mode={mode}
-              primary={fallback}
-              group={group}
-              drill={(id) => drill(group, id)}
-            />
+            <Distribution key={group + mode + fallback} report={report} mode={mode} primary={fallback} group={group} />
           </>
         )}
       </div>
@@ -790,7 +729,7 @@ export function RequestInsights({ scope = 'upstream', agent, account, initialKey
             (!table ? (
               <span role="status">{selection.isError ? '明细加载失败' : '读取中…'}</span>
             ) : (
-              <RequestRows table={table} mode={mode} drill={drill} />
+              <RequestRows table={table} mode={mode} />
             ))}
         </>
       )}

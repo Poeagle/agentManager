@@ -698,7 +698,8 @@
   .conversation-daily-usage-dialog > header time span {display:none;}
   .conversation-daily-usage-dialog > div {padding:0 8px 10px;}
   .daily-usage-dimensions {gap:0;font-size:var(--text-ui-12);}
-  .daily-usage-dimensions button {padding-inline:5px;}
+  .conversation-daily-usage-dialog .daily-usage-dimensions button {padding-inline:4px;font-size:inherit;}
+  .daily-usage-prefix {display:none;}
   .daily-usage-table-scroll {
     --usage-name-width:clamp(115px,36vw,165px);
     container-type:inline-size;
@@ -711,9 +712,6 @@
   .daily-usage-row-name {width:var(--usage-name-width);gap:4px;align-items:flex-start;}
   .daily-usage-table tbody th:first-child {border-right:1px solid var(--table-rule);}
   .daily-usage-account {flex-wrap:wrap;column-gap:4px;}
-}
-@media (max-width:370px) {
-  .daily-usage-prefix {display:none;}
 }
 
 .channel-connection {

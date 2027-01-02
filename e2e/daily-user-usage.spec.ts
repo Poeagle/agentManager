@@ -181,10 +181,16 @@ test('daily use groups in a centered dialog and updates from another project', a
   await themes.getByRole('button',{name:'概览'}).click();
   await expect(analysis.getByRole('table',{name:'请求明细'})).toHaveCount(0);
   await analysis.getByRole('button',{name:'模型',exact:true}).click();
-  await analysis.getByRole('button',{name:/gpt-6.2-sol/}).first().click();
-  await expect(analysis.getByRole('button',{name:'移除模型'})).toBeVisible();
+  await ranking.getByText('gpt-6.2-sol',{exact:false}).first().click();
+  await expect(analysis.locator('.ri-path')).toHaveCount(0);
+  for(const dimension of ['项目','模型']){
+    await analysis.getByRole('group',{name:'分组维度'}).getByRole('button',{name:dimension,exact:true}).click();
+    await expect(ranking.getByRole('columnheader').first()).toHaveText(dimension);
+    await ranking.locator('tbody td').first().click();
+    await expect(analysis.locator('.ri-path')).toHaveCount(0);
+    await expect(analysis.locator('.ri-kpis')).toContainText('97.88%');
+  }
   await analysis.getByRole('button',{name:'费用',exact:true}).click();
-  await analysis.getByRole('button',{name:'本人',exact:true}).click();
   await expect(analysis.getByRole('button',{name:'费用',exact:true})).toHaveAttribute('aria-pressed','true');
   await analysis.getByRole('button',{name:'对比上期'}).click();
   await expect(analysis.getByText('对比期',{exact:true})).toBeVisible();

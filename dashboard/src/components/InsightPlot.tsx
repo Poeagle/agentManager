@@ -17,17 +17,7 @@ function reconciles(total: number | null, values: (number | null)[]) {
     Math.abs(values.reduce<number>((sum, n) => sum + (n ?? 0), 0) - total) <= 1e-9 * Math.abs(total)
   );
 }
-export function Shares({
-  report,
-  primary,
-  group,
-  drill,
-}: {
-  report: InsightReport;
-  primary: Metric;
-  group: Group;
-  drill: (id: string) => void;
-}) {
+export function Shares({ report, primary, group }: { report: InsightReport; primary: Metric; group: Group }) {
   const total = report.summary[primary];
   if (
     !total ||
@@ -85,12 +75,12 @@ export function Shares({
       <i aria-hidden style={{ background: `conic-gradient(${gradient.join(',')})` }} />
       <div>
         <small>{title}</small>
-        {slices.map(({ name, id, n }, i) => (
-          <button type="button" key={i} disabled={!id} onClick={() => drill(id)} title={name}>
+        {slices.map(({ name, n }, i) => (
+          <div className="ri-slice" key={i} title={name}>
             <i style={{ background: colors[i] }} />
             <span>{name}</span>
             {usagePercent((100 * n) / total)}
-          </button>
+          </div>
         ))}
       </div>
     </section>
