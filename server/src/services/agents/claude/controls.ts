@@ -12,7 +12,7 @@ import type { SessionTokens as Usage } from '../session-facts.js';
 import type { AgentCompaction } from '../events.js';
 import type { AgentContext, AgentControls, AgentRuntime, ModelPreference } from '../types.js';
 import { managedEnv } from '../environment-store.js';
-import { claudeContextWindows, claudeProviderChoiceForEnvironment, readClaudeRuntimeProvider, type ClaudeModelConfig } from './providers.js';
+import { pendingClaudeSubscription, claudeContextWindows, claudeProviderChoiceForEnvironment, readClaudeRuntimeProvider, type ClaudeModelConfig } from './providers.js';
 import { providerModelMetadata } from '../provider-pricing.js';
 import { runtimeEvents, claudeRuntimes } from './notifications.js';
 const emptyUsage = () => ({input_tokens:0, cached_input_tokens:0, output_tokens:0, reasoning_output_tokens:0, total_tokens:0});
@@ -260,21 +260,22 @@ async function sessionUsage(context: AgentContext, provider: ClaudeModelConfig |
     return {value, runtime, selected, usage, windowFor};
 }
 export async function readClaudeControls(context: AgentContext): Promise<AgentControls> {
-    const provider=readClaudeRuntimeProvider(context.session,context.environmentAccess);
+    const pending=pendingClaudeSubscription(context.session,context.environmentAccess);
+    const provider=pending ? null : readClaudeRuntimeProvider(context.session,context.environmentAccess);
     const {value, runtime, selected, usage, windowFor} = await sessionUsage(context, provider);
     const loaded=!!runtime;
     const seen = new Set<string>();
     const providerModels=provider?.models||[];
-    const models:AgentControls['models'] = [...providerModels, ...(provider?[]:aliases)]
+    const models:AgentControls['models'] = [...providerModels, ...(provider||pending?[]:aliases)]
         .filter(model => !seen.has(model) && (seen.add(model), true))
         .map(model => ({ model, name: model, description: provider ? `${provider.name} · Provider 模型` : aliases.includes(model) ? 'Claude 原生模型别名' : '网关配置的模型', context_window:provider?.contextWindow??null, max_output_tokens:provider?.maxOutputTokens??null, input_modalities:['text','image'], efforts: [{ value: '', description: '由原生客户端决定' }], defaultEffort: '' }));
-    if (!provider&&value.model && !models.some(model => model.model === value.model))
+    if (!pending&&!provider&&value.model && !models.some(model => model.model === value.model))
         models.unshift({ model: value.model, name: value.model, description: '当前原生模型', context_window:null, max_output_tokens:null, input_modalities:['text','image'], efforts: [{ value: '', description: '由原生客户端决定' }], defaultEffort: '' });
     for(const model of models){
         const details=providerModelMetadata(model.model,provider?.billingBaseUrl ?? provider?.baseUrl,provider?.billingFields);
         Object.assign(model,details,{context_window:windowFor(model.model),input_modalities:details.input_modalities??(!provider?['text','image']:undefined)});
     }
-    return { supports_fresh_model:true, model_observed_at: value.modelAt, model: selected, effort: '', provider: provider?.id||'anthropic', cwd: context.projectPath, cli_version: null, engine_version: null, installed_cli_version: null, git: null, state: loaded ? runtime!.runtime().state : 'notLoaded', permission: 'bypassPermissions', approval: null, service_tier: null, usage, limits: [], usage_observed_at: value.last, models, loaded, warning: loaded ? null : 'Claude managed runtime is not connected; durable history remains available.', native_id: context.nativeId || '', checked_at: new Date().toISOString() };
+    return { supports_fresh_model:true, model_observed_at: value.modelAt, model: selected, effort: '', provider: pending||provider?.id||'anthropic', cwd: context.projectPath, cli_version: null, engine_version: null, installed_cli_version: null, git: null, state: loaded ? runtime!.runtime().state : 'notLoaded', permission: 'bypassPermissions', approval: null, service_tier: null, usage, limits: [], usage_observed_at: value.last, models, loaded, warning: pending ? '订阅账号模型目录暂不可用，请稍后刷新' : loaded ? null : 'Claude managed runtime is not connected; durable history remains available.', native_id: context.nativeId || '', checked_at: new Date().toISOString() };
 }
 export async function validateClaudeControls(context: AgentContext, value: unknown): Promise<ModelPreference> {
     const p = value && typeof value === 'object' ? value as Partial<ModelPreference> : null;

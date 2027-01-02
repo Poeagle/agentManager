@@ -1,4 +1,5 @@
 import { startKnowledgeJournal, stopKnowledgeJournal } from './services/shared-knowledge.js';
+import {registerDevReload} from './dev-reload.js';
 import { registerStartupRoutes } from './startup-routes.js';
 import { initializeArchiveEncryption } from './services/archive-encryption-migration.js';
 import {registerApiRoutes,registerApiWebsocket} from './routes/index.js';
@@ -35,7 +36,7 @@ import {startWalCheckpointWorker} from './db/wal-checkpoint.js';
 import {initProjects} from './routes/projects.js';
 import {installPlatformApiRegistry} from './services/platform-ai/api-registry.js';
 import {startDreamScheduler} from './services/knowledge-dreams.js';
-import {startScheduledTaskScheduler,stopScheduledTaskScheduler} from './services/scheduled-task-runner.js';
+import {scheduledWorkInProgress,startScheduledTaskScheduler,stopScheduledTaskScheduler} from './services/scheduled-task-runner.js';
 import {initializePlatformSkills, watchBuiltinSkills} from './services/platform-skills.js';
 import {migrateLegacyPromptSettings} from './services/legacy-prompt-migration.js';
 import {stopDirectoryScan} from './services/resource-breakdown.js';
@@ -45,7 +46,8 @@ import {migrateTabStorage,prepareSuperAgentWorkspaces} from './services/tab-stor
 import {sweepProgramLogs} from './services/program-logs.js';
 import {sweepAllPastes} from './services/paste-cleanup.js';
 import {cleanupStaleRunningSessions,startPendingSessionWatchdog,} from './services/session-manager.js';
-import {agentDescriptors,getAgent} from './services/agents/index.js';
+import {nativeConversationId} from './services/session-identity.js';
+import {agentDescriptors,getAgent,agentForSession} from './services/agents/index.js';
 import { installRunner } from './services/agents/runner/client.js';
 import {detachManagedAgents} from './services/agents/host.js';
 import {config} from './config.js';
@@ -60,6 +62,8 @@ const tlog = (message: string) => {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 let server: FastifyInstance | null = null;
 let shuttingDown = false;
+let running = false;
+const devRevision = config.isDev ? process.env.AGENTMANAGER_DEV_REVISION : undefined;
 let detachRunner: (() => Promise<void>) | undefined;
 let stopDreams: (() => Promise<void>) | undefined;
 let stopSkillWatcher: (() => Promise<void>) | undefined;
@@ -95,6 +99,9 @@ async function start() {
   });
   server = app;
   installPlatformApiRegistry(app);
+  if (devRevision) registerDevReload(app,
+    () => running && !shuttingDown && !scheduledWorkInProgress() && !hasLiveTurns(),
+    () => shutdown(0));
 
   if (timingLogPath) await writeFile(timingLogPath, '').catch(() => {});
 
@@ -176,7 +183,7 @@ async function start() {
   installApiFallback(app);
   await registerApiRoutes(app);
 
-  registerStartupRoutes(app, shutdown);
+  registerStartupRoutes(app, shutdown, devRevision);
 
   // Serve dashboard in production
   if (!config.isDev) {
@@ -207,6 +214,7 @@ async function start() {
   // Start
   t = Date.now();
   await app.listen({ port: config.port, host: config.host });
+  running = true;
   stopWalCheckpoint = startWalCheckpointWorker(getDb(), err => app.log.warn({ err }, 'Background SQLite checkpoint unavailable; using automatic checkpointing'));
   tlog(`[STARTUP] listen: ${Date.now() - t}ms`);
   tlog(`[STARTUP] server ready at ${Math.round(process.uptime() * 1000)}ms`);
@@ -259,12 +267,30 @@ start().catch((err) => {
   void shutdown(1);
 });
 
+function hasLiveTurns() {
+  if (agentDescriptors().some(({id})=>getAgent(id).lifecycle.hasActiveTurns?.())) return true;
+  const sessions = getDb().prepare(`SELECT id,agent_id,cli_type,agent_session_host,
+    native_session_id,claude_session_id,codex_session_id,agent_environment_id,status
+    FROM sessions WHERE status IN ('running','detached')`).all() as import('./services/agents/types.js').AgentSession[];
+  return sessions.some(session => {
+    try {
+      const native = nativeConversationId(session);
+      if (!native) return false;
+      const state = agentForSession(session).runtime.liveExecution?.(session, native, true);
+      return state === 'running' || state === 'waiting_for_input';
+    } catch {
+      return true;
+    }
+  });
+}
+
 // Graceful shutdown: stop accepting work, persist output, detach workers,
 // checkpoint, and close the database. Cleanup steps are isolated so one failure
 // cannot skip the remaining steps.
 async function shutdown(exitCode = 0): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
+  stopScheduledTaskScheduler();
   await stopSkillWatcher?.();
   console.log('\n🌊 Shutting down Agents...');
   const recordFailure = (step: string, error: unknown) => {
@@ -273,7 +299,6 @@ async function shutdown(exitCode = 0): Promise<void> {
   };
 
   // Local SDK turns still need their tools and live connections while draining.
-  stopScheduledTaskScheduler();
   const sdkStopped = stopSdkPrewarm();
   await stopDreams?.();
   await sdkStopped;

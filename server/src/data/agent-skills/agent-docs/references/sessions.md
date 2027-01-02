@@ -190,3 +190,7 @@ OpenCode、dsh、Pi 和 Freehand 在长时间闲置后，服务端可能已为�
 `platform_api.call` 传 `resource:"session", operation:"launch_models"` 和 `query.project_id`、`query.agent_id`、`query.environment_id`。项目目录中的 `project_default` 表示默认引擎。`idle_prepare` 和 `idle_default_environment` 供网页预热使用。按返回的 `model_id`、`reasoning_efforts`、`service_tiers` 选择。账号只允许默认启动时，目录可为空。使用默认参数时无需预查。定时新建复用[相同目录](scheduled-tasks.md#每次新建-agent)。
 
 创建携带首条消息的 agent 时，如果收到 409 且 `submission` 为 `unknown`，先用返回的 `session_id` 检查会话和历史。未确认是否提交前不要自动重发。
+
+## 开发重载与共享订阅
+
+现有会话按持久化账号和授权判断可见性。模型目录暂不可用时，session.controls 返回空 models、告警和只读状态。恢复后重新读取再选模型。撤销权限后不能继续读取。运行 npm run verify:dev 核验开发实例，受管开发后端 GET /api/health 的 dev_revision 应与当前后端源码摘要一致，接口目录同版仍须核对。

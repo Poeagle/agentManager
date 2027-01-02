@@ -6,7 +6,7 @@
   "license": "Apache-2.0 WITH Commons-Clause",
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
+    "dev": "node scripts/dev-watch.mjs",
     "db:maintenance": "tsx src/db/maintenance-cli.ts",
     "test:usage-native": "npm run build:usage-native && vitest run codex-usage codex-account codex-environment user-daily-usage model-pricing codex-quota codex-engine-balance",
     "build:usage-native": "node scripts/build-usage-native.mjs",

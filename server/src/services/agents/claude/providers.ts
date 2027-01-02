@@ -874,7 +874,7 @@ export function visibleClaudeEnvironments(userId: string) {
 export function claudeProviderAccess(providerId: string, userId: string): boolean {
   if (providerId.startsWith('_codex_')) {
     const sourceId = providerId.slice('_codex_'.length);
-    if(sourceId.startsWith('_sub_'))return modelAccounts.choices(userId,modelAccounts.bindingFor(sourceId)).length>0;
+    if(sourceId.startsWith('_sub_'))return !!modelAccounts.authorizedChoice?.(userId,modelAccounts.bindingFor(sourceId));
     return canUseApiKey(sourceId, userId);
   }
   return hasClaudeAccess(claudeEnvironmentName(providerId), userId);
@@ -899,7 +899,7 @@ export function claudeUsageEngines(userId: string) {
 function hasClaudeAccess(environmentId: string, userId: string) {
   if (environmentId.startsWith('claude-provider:_codex_')) {
     const id = environmentId.slice('claude-provider:_codex_'.length);
-    if(id.startsWith('_sub_'))return modelAccounts.choices(userId,modelAccounts.bindingFor(id)).length>0;
+    if(id.startsWith('_sub_'))return !!modelAccounts.authorizedChoice?.(userId,modelAccounts.bindingFor(id));
     const source = id === 'native' ? id : `provider:${id}`;
     return environmentRecord(source)?.enabled !== 0 && canUseApiKey(id, userId);
   }
@@ -919,7 +919,7 @@ export function canUseClaudeEnvironment(
     ? environmentId.slice(16)
     : '';
   // canUseApiKey already checks existence, enabled state and both source grants.
-  if (providerId.startsWith('_codex__key_')) return claudeProviderAccess(providerId, userId);
+  if (providerId.startsWith('_codex__key_') || providerId.startsWith('_codex__sub_')) return claudeProviderAccess(providerId, userId);
   const provider = configuredProvider(providerId);
   if (!provider) throw Object.assign(Error('原生 Anthropic 配置尚未就绪，请检查 API 地址和认证密钥'), {
     statusCode: 409,
@@ -1050,8 +1050,15 @@ export function claudeProviderForEnvironment(
   return claudeRuntimeProvider({ agent_environment_id: environmentId });
 }
 
-/** Read the selected provider without migrating native environment state.
- * Control reads can run while only the native history is available. */
+export function pendingClaudeSubscription(session: import('../types.js').AgentSession, access?: (id:string)=>boolean) {
+  const id=claudeProviderIdForSession(session);
+  if (!id?.startsWith('_codex__sub_') || !session.created_by_user_id || configuredProvider(id)) return;
+  if (access && !access(claudeEnvironmentName(id))) return;
+  const source=modelAccounts.authorizedChoice?.(session.created_by_user_id,modelAccounts.bindingFor(id.slice(7)));
+  if (source) return id;
+}
+
+/** Read the selected provider without migrating native environment state. */
 export function readClaudeRuntimeProvider(
   session: { agent_environment_id?: string | null },
   environmentAccess?: (environmentId: string) => boolean,

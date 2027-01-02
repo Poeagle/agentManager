@@ -22,6 +22,7 @@ export const modelAccounts: ModelSource = {
   gatewayAliases: () => gatewayAliases(),
   bindingFor: (id) => 'provider:' + id,
   probe: (...args) => configuredAccounts.probe(...args),
+  authorizedChoice: (user, binding) => sources().find(s=>s.accepts(binding))?.authorizedChoice?.(user,binding),
   choices: (user, binding, engine) =>
     binding
       ? resolve(binding).choices(user, binding, engine)

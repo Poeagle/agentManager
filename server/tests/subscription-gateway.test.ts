@@ -139,6 +139,70 @@ it('only includes visible shared receipts once, even after late and out-of-order
   expect([...next.receipts('2026-12-30')]).toMatchObject([{requests:1,sender:'reader',metrics:{tokens:{total_tokens:2003}}}]);
 });
 
+it('keeps seven visible sessions and read-only controls while the subscription catalog warms', async () => {
+  const agents = ['opencode', 'deepseek', 'pi'];
+  const catalog = vi.mocked(balance.cachedEngineModelCatalog);
+  const ready = catalog('native');
+  catalog.mockReturnValue({ state: 'pending', models: [], default_model: null, checked_at: null });
+  getDb().prepare('INSERT INTO projects(id,name,path,owner_id) VALUES(?,?,?,?)').run('p', 'test', db.dir, user);
+  const add = getDb().prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,agent_id,native_session_id,created_by_user_id,agent_environment_id)
+    VALUES(?,'p','test','released','session',?,?,?,?,?)`);
+  const bound = (agent: string, environment: string) => {
+    const nativeId = crypto.randomUUID();
+    add.run(agent, agent, agent, nativeId, user, environment);
+    if (agent === 'claude') return;
+    const journal = new Journal(homeFor(agent, nativeId), true);
+    try { journal.bind({ owner:user, remote:'test', environment, model, effort:'high' }); }
+    finally { journal.close(); }
+  };
+  for (const agent of agents) bound(agent, binding);
+  for (let i = 0; i < 4; i++) add.run('ordinary-' + i, 'codex', 'codex', crypto.randomUUID(), user, 'native');
+
+  const app = Fastify();
+  try {
+    app.addHook('onRequest', authHook);
+    await app.register(sessionRoutes, { prefix: '/api' });
+    await app.register(agentRoutes, { prefix: '/api' });
+    const headers = { cookie: 'agentmanager_session=' + createSession(user) };
+    const list = async () => (await app.inject({ url: '/api/sessions?project_id=p&view=summary', headers })).json().sessions;
+    const controls = (agent: string) => app.inject({ url: '/api/sessions/' + agent + '/controls', headers });
+    for (let i = 0; i < 2; i++) {
+      expect(await list()).toHaveLength(7);
+      for (const agent of agents) {
+        const result = await controls(agent);
+        expect(result.statusCode, result.body).toBe(200);
+        expect(result.json()).toMatchObject({ models: [], can_edit: false, warning: expect.any(String) });
+      }
+    }
+    catalog.mockReturnValue(ready);
+    expect(await list()).toHaveLength(7);
+    for (const agent of agents) expect((await controls(agent)).json().models).toMatchObject([{ model }]);
+    const firstIds = (await list()).map((session: { id: string }) => session.id);
+    expect(firstIds).toHaveLength(7);
+    bound('freehand', binding);
+    bound('claude', 'claude-provider:_codex__sub_native');
+    catalog.mockReturnValue({ state: 'pending', models: [], default_model: null, checked_at: null });
+    expect(await list()).toHaveLength(9);
+    for (const agent of ['freehand', 'claude']) {
+      const result = await controls(agent);
+      expect(result.statusCode, result.body).toBe(200);
+      expect(result.json()).toMatchObject({ models: [], can_edit: false, warning: expect.any(String) });
+    }
+    catalog.mockReturnValue(ready);
+    for (const agent of ['freehand', 'claude']) expect((await controls(agent)).json().models).toMatchObject([{ model }]);
+
+    catalog.mockReturnValue({ state: 'pending', models: [], default_model: null, checked_at: null });
+    deny();
+    const listed = (await list()).map((session: { id: string }) => session.id);
+    for (const agent of [...agents, 'claude', 'freehand']) {
+      expect((await controls(agent)).statusCode).toBe(403);
+      expect(listed).not.toContain(agent);
+    }
+  } finally {
+    await app.close();
+  }
+});
+
 it.each(['opencode', 'deepseek', 'pi', 'freehand'])(
   'restores %s with native defaults without leaving a pending subscription preference',
   async (agent) => {

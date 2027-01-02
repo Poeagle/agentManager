@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { isAdmin } from './auth.js';
 import { config } from './config.js';
 
-export function registerStartupRoutes(app: FastifyInstance, shutdown: (code: number) => Promise<void>) {
+export function registerStartupRoutes(app: FastifyInstance, shutdown: (code: number) => Promise<void>, devRevision?: string) {
   // Version check via GitHub releases — used by dashboard and desktop app
   // Supports ?channel=stable|beta|canary query param (default: stable)
   // - stable: prefer newest non-prerelease; fall back to newest prerelease if no stable exists
@@ -107,12 +107,14 @@ export function registerStartupRoutes(app: FastifyInstance, shutdown: (code: num
     serverVersion = pkg.version || '0.0.0';
   } catch {}
 
-  app.get('/api/health', { logLevel: 'silent' }, async () => {
+  app.get('/api/health', { logLevel: 'silent' }, async (_req, reply) => {
+    if (devRevision) reply.header('Cache-Control', 'no-store');
     return {
       name: 'agentmanager',
       version: serverVersion,
       status: 'running',
       uptime: process.uptime(),
+      ...(devRevision && { dev_revision: devRevision }),
     };
   });
 
