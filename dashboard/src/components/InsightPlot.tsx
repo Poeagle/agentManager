@@ -58,17 +58,22 @@ const Traces = memo(function Traces({
   x,
   maximum,
   width,
-  idle,
+  calendar,
 }: {
   points: InsightPoint[];
   k: Series;
   x: number[];
   maximum: number;
   width: number;
-  idle: boolean;
+  calendar: boolean;
 }) {
   const bar = bars.has(k);
   const dots: number[] = [];
+  // A missing calendar bucket is not a measurement. Ordinal events are adjacent by definition.
+  function joins(i: number) {
+    const left = points[i - 1], right = points[i];
+    return left?.[k] != null && right?.[k] != null && (!calendar || left.until >= right.at);
+  }
   const path = points
     .map((p, i) => {
       if (p[k] == null) return '';
@@ -77,18 +82,9 @@ const Traces = memo(function Traces({
         const base = 100;
         return `M${x[i] - width / 2} ${base}v${-height}h${width}v${height}Z`;
       }
-      const previous = points[i - 1];
-      if (points.length < 48 || (previous?.[k] == null && points[i + 1]?.[k] == null)) dots.push(i);
-      const to = `${x[i]} ${100 - height}`;
-      if (!previous || previous[k] == null) return `M${to}`;
-      // Empty buckets are zero volume, not a zero hit rate. Never manufacture missing prices.
-      if (idle && previous.until < p.at && k !== 'hit' && k !== 'weeklyQuota') {
-        const step =
-          ((x[i] - x[i - 1]) * Math.max(p.until - p.at, previous.until - previous.at)) / (p.at - previous.at);
-        const dx = Math.min(step, (x[i] - x[i - 1]) / 2);
-        return `L${x[i - 1] + dx} 100L${x[i] - dx} 100L${to}`;
-      }
-      return `L${to}`;
+      const connected = joins(i);
+      if (points.length < 48 || (!connected && !joins(i + 1))) dots.push(i);
+      return `${connected ? 'L' : 'M'}${x[i]} ${100 - height}`;
     })
     .join('');
   return (
@@ -151,9 +147,9 @@ export function Plot({
       }),
     [lines, points],
   );
-  const { x, width } = useMemo(() => {
+  const ordinal = interval === 'request' || interval === 'turn';
+  const { x, width, bucketWidth } = useMemo(() => {
     // Requests are ordinal. Calendar buckets retain gaps, including idle hours.
-    const ordinal = interval === 'request' || interval === 'turn';
     const step = {
       minute: 60000,
       hour: 3600000,
@@ -165,8 +161,8 @@ export function Plot({
     }[interval];
     const span = ordinal ? points.length : points.length ? points[last].at - points[0].at + step : 1;
     const x = points.map((p, i) => (1000 * (ordinal ? i + 0.5 : p.at - points[0].at + step / 2)) / span);
-    return { x, width: Math.min(45, Math.max(0.26, (480 * step) / span)) };
-  }, [points, interval, last]);
+    return { x, width: Math.min(45, Math.max(0.26, (480 * step) / span)), bucketWidth: (1000 * step) / span };
+  }, [points, interval, last, ordinal]);
   function nearest(client: number) {
     const box = plot.current!.getBoundingClientRect();
     const target = (1000 * (client - box.left)) / box.width;
@@ -179,6 +175,14 @@ export function Plot({
     }
     return l > 0 && target - x[l - 1] < x[l] - target ? l - 1 : l;
   }
+  function inGap(client: number, i: number) {
+    if (ordinal) return false;
+    const box = plot.current!.getBoundingClientRect();
+    const target = (1000 * (client - box.left)) / box.width;
+    const next = target < x[i] ? i : i + 1;
+    return next > 0 && next <= last && points[next - 1].until < points[next].at &&
+      Math.abs(target - x[i]) > bucketWidth / 2;
+  }
   const { drag, handlers } = useInsightBrush(
     (_, client) => nearest(client),
     hover,
@@ -188,6 +192,11 @@ export function Plot({
         until: Math.max(...points.slice(first, last + 1).map((p) => p.until)),
       }),
     (i) => onSelect(points[i]),
+    (client, i) => {
+      if (!inGap(client, i)) return false;
+      hover(null);
+      return true;
+    },
   );
   if (!visible) return null;
   const current = index == null ? undefined : points[index];
@@ -329,14 +338,7 @@ export function Plot({
                     points={points}
                     x={x}
                     width={width}
-                    idle={
-                      interval !== 'turn' &&
-                      interval !== 'request' &&
-                      !report.limited &&
-                      !report.partial &&
-                      !report.settled &&
-                      !report.truncated
-                    }
+                    calendar={!ordinal}
                   />
                 </div>
               ))}

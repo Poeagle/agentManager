@@ -767,7 +767,8 @@ button.ri-inline {
 .ri-grid tr[data-picked=true] td:first-child {color:var(--accent)}
 .ri-grid tr[data-rank]{user-select:none}
 .ri-body .ri-legends .ri-legend {display:inline-flex;align-items:center;gap:6px;font:inherit;padding:1px;border:0;min-height:20px;background:none;color:inherit}
-.ri-legends .ri-legend[aria-pressed=false]{opacity:.5;text-decoration:line-through}
+.ri-legends .ri-legend[aria-pressed=false] i{background:transparent!important;outline:1px solid currentColor}
+.ri-legends .ri-legend[aria-pressed=false]{color:var(--text-secondary)}
 .ri-legends .ri-legend:disabled {cursor:default}
 .ri-body{position:relative}
 .ri-updating{position:absolute;top:32px;left:50%;transform:translateX(-50%);z-index:5;padding:4px 10px;background:var(--bg-primary);border:1px solid var(--border);border-radius:6px;font-size:12px}

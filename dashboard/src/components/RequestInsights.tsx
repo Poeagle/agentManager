@@ -132,7 +132,7 @@ type Dimension = Group | 'time';
 type AnalysisProps = {
   options: Dimension[];
   filters: Filters;
-  apply: (f: Filters) => void;
+  apply: (f: Filters, row?: Dimension) => void;
   changeGroup: (k: Dimension) => void;
   report: InsightReport;
   group: Dimension;
@@ -152,7 +152,7 @@ function AnalysisGrid(props: AnalysisProps) {
   const { report, group: initial, options, lines, setLines, onSelect, onZoom, changeGroup, today } = props;
   const [local, choose] = useState(initial);
   const group =
-    report.breakdowns && options.includes(local) ? local : options.includes(initial) ? initial : 'time';
+    report.breakdowns && options.includes(local) ? local : options.includes(initial) ? initial : options[0];
   const [index, hover] = useState<number | null>(null);
   const locate = useRef<((i: number | null) => void) | null>(null);
   const columns = useMemo(
@@ -166,7 +166,10 @@ function AnalysisGrid(props: AnalysisProps) {
   );
   const [only, showOnly] = useState<Dimension>();
   const picked = group === 'time' ? [] : (props.filters[group] ?? []);
-  const available = useMemo(() => defaultLines.filter((k) => report.summary[k] != null), [report]);
+  const available = useMemo(
+    () => columns.filter((k) => report.points.some((p) => p[k] != null)),
+    [columns, report.points],
+  );
   const active = useMemo(() => {
     const visible = available.filter((k) => lines.includes(k));
     return visible.length ? visible : available;
@@ -397,7 +400,7 @@ const DistributionTable = memo(function DistributionTable({
   const all = ids.length > 0 && ids.every((id) => selected?.includes(id));
   const [drag, brush] = useState<{ first: number; last: number }>();
   function choose(ids: string[]) {
-    if (group !== 'time') apply(withSelection(filters, group, ids));
+    if (group !== 'time') apply(withSelection(filters, group, ids), group);
   }
   function toggleRow(id: string) {
     choose(selected?.includes(id) ? selected.filter((v) => v !== id) : [...(selected ?? []), id]);
@@ -1269,8 +1272,12 @@ export function RequestInsights({
               report={report}
               group={displayed}
               filters={filters}
-              apply={(f) => apply(f, selectedGroup.current)}
-              options={['time', ...options]}
+              apply={apply}
+              options={
+                report.breakdowns && options.length && report.interval !== 'request' && report.interval !== 'turn'
+                  ? options
+                  : ['time', ...options]
+              }
               changeGroup={(k) => {
                 selectedGroup.current = k;
                 if (legacy || oldFormat) setGroup(k);

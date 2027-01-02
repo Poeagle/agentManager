@@ -80,11 +80,11 @@ export const series = {
   requests: '#4287bf',
   cost: '#d96113',
   weeklyQuota: '#a65486',
-  total: '#227f91',
+  total: '#237048',
   tools: '#a46c32',
 };
 export type Series = keyof typeof series;
-export const defaultLines: Series[] = ['read', 'fresh', 'output', 'hit', 'requests', 'cost'];
+export const defaultLines: Series[] = ['read', 'fresh', 'output', 'hit', 'requests', 'cost', 'total'];
 const rate = (k: Metric) => k.endsWith('Rate') || k === 'hit';
 // Keep narrow chart gutters legible, including small per-request charges.
 export function axisNumber(n: number) {

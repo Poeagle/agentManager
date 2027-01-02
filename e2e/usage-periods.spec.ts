@@ -112,7 +112,7 @@ test('last month, user ranking, sampled requests and adjacent detail pages share
    const points=Array.from({length:5000},(_,i)=>({...metric,at:start+i*1000,until:start+i*1000+1,events:[]}));
    const rows=points.slice(-90).reverse().map((p,i)=>({...p,id:String(i),model:'test-'+i,key:''}));
    return route.fulfill({json:{summary,groups:[],keys:[],options:{user:['viewer'],model:['m','n'],project:['p','q'],agent:['a','b'],account:['api','sub'],engine:['codex','claude']},names:{user:{viewer:'测试用户'},account:{api:'团队 API · example',sub:'订阅 · example'}},
-     points:[{...summary,at:start,until:start+86400000}],interval:'day',timezone:'Asia/Shanghai',
+     points:[0,1,6].map(day=>({...metric,at:start+day*86400000,until:start+(day+1)*86400000})),interval:'day',timezone:'Asia/Shanghai',
      breakdowns:{
        ...Object.fromEntries(['account','project','engine','model'].map((key,n)=>[key,{groups:Array.from({length:[5,5,80,3][n]},(_,i)=>({...metric,id:key+i,name:key==="project"?"一个很长的项目名称-"+i:key+i,cost:1234567.89,total:157314300,hit:99.98})),points:points.map(()=>key+'0')}])),
        user:{groups:[{...summary,id:'viewer',name:'测试用户'}],points:['viewer']}},
@@ -148,7 +148,7 @@ test('last month, user ranking, sampled requests and adjacent detail pages share
        return Math.max(grid.scrollWidth-grid.clientWidth,
          ...Array.from(table.querySelectorAll('th, td:not(:first-child)'),cell=>cell.scrollWidth-cell.clientWidth));
      })).toBeLessThanOrEqual(1);
-     await dims.getByRole('button',{name:'时间'}).click();
+     await expect(dims.getByRole('button',{name:'时间'})).toHaveCount(0);
    }
    await trigger.click();
    const search=dialog.getByRole('searchbox',{name:'搜索筛选项'});
@@ -188,8 +188,20 @@ test('last month, user ranking, sampled requests and adjacent detail pages share
  const grid=dialog.getByRole('table',{name:'用量分布'});
  await dims.getByRole('button',{name:'用户'}).click();
  await expect(grid).toContainText('测试用户');
- await dims.getByRole('button',{name:'时间'}).click();
+ await expect(dims.getByRole('button',{name:'时间'})).toHaveCount(0);
+ const totalLine=dialog.getByRole('slider',{name:'多指标趋势'}).getByRole('button',{name:'总 Token',exact:true});
+ await expect(totalLine).toHaveAttribute('aria-pressed','true');
+ await expect(dialog.locator('[data-series=total] path')).toHaveAttribute('d',/^M[^M]+L[^M]+M[^L]+$/);
+ const field=dialog.locator('.ri-field');
+ const box=await field.boundingBox();
+ await field.hover({position:{x:box!.width/2,y:box!.height/2}});
+ await expect(field.locator('.ri-cursor')).toHaveCount(0);
+ await totalLine.click();
+ await expect(dialog.locator('[data-series=total]')).toHaveCount(0);
+ await totalLine.click();
+ await expect(dialog.locator('[data-series=total]')).toBeVisible();
  await dialog.getByLabel('统计粒度').selectOption('request');
+ await dims.getByRole('button',{name:'时间'}).click();
  await expect(grid.locator('[data-index="1"]')).toBeVisible();
  const durations=await dialog.evaluate(async root=>{
    const slider=root.querySelector('.ri-dual');

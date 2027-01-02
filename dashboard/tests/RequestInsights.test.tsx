@@ -210,7 +210,7 @@ it('reuses visited filters only inside the current dialog and drops them on refr
 
 it('does not refill the query cache when switching past its historical capacity', async () => {
   await open({ scope: 'platform' });
-  for (const label of ['模型', '项目', 'Agent', 'Provider', '时间']) {
+  for (const label of ['模型', '项目', 'Agent', 'Provider', '模型']) {
     const dims = within(screen.getByRole('group', { name: '分组维度' }));
     fireEvent.click(dims.getByRole('button', { name: label }));
     await waitFor(() => {
@@ -267,16 +267,16 @@ it('switches every available dimension from the same period without another repo
   const dims = await open({ scope: 'platform' });
   for (const label of dims
     .getAllByRole('button')
-    .slice(1)
     .map((b) => b.textContent!)) {
     fireEvent.click(screen.getByRole('button', { name: label, exact: true }));
     expect(screen.getByRole('table', { name: '用量分布' })).toHaveTextContent('group-');
     expect(requests).toHaveLength(1);
   }
-  fireEvent.click(screen.getByRole('button', { name: '时间' }));
+  expect(dims.queryByRole('button', { name: '时间' })).toBeNull();
   expect(requests).toHaveLength(1);
   expect(requests[0].get('breakdowns')).toBe('1');
   fireEvent.change(screen.getByLabelText('统计粒度'), { target: { value: 'request' } });
+  fireEvent.click(screen.getByRole('button', { name: '时间' }));
   expect(document.querySelectorAll('.ri-grid [data-index]')).toHaveLength(2);
   fireEvent.click(screen.getByRole('button', { name: '用户' }));
   expect(screen.getByRole('table', { name: '用量分布' })).toHaveTextContent('group-user');
@@ -349,7 +349,7 @@ it('keeps independent projects available while checking non-adjacent rows and sw
       rows:[],count:6,page:1,groups:[]};
   });
   const dims=await open({scope:'platform'});
-  expect(dims.getAllByRole('button').map(b=>b.textContent)).toEqual(['时间','用户','项目','Provider','Agent']);
+  expect(dims.getAllByRole('button').map(b=>b.textContent)).toEqual(['用户','项目','Provider','Agent']);
   fireEvent.click(dims.getByRole('button',{name:'项目'}));
   fireEvent.click(screen.getByLabelText('选择 p1'));
   fireEvent.click(screen.getByLabelText('选择 p3'));
@@ -367,7 +367,7 @@ it('keeps only amount, total tokens and cache rate after the phone row label', a
   vi.stubGlobal('matchMedia', () => ({matches:true,addEventListener(){},removeEventListener(){}}));
   try {
     await open({scope:'platform'});
-    for(const label of ['时间','项目']){
+    for(const label of ['模型','项目']){
       fireEvent.click(screen.getByRole('button',{name:label,exact:true}));
       const table=within(screen.getByRole('table',{name:'用量分布'}));
       expect(table.getAllByRole('columnheader').map(h=>h.textContent?.replace(/[↓↑↕]/g,''))).toEqual([label,'金额','总 Token','缓存率']);
@@ -375,4 +375,16 @@ it('keeps only amount, total tokens and cache rate after the phone row label', a
     }
     expect(requests).toHaveLength(1);
   }finally{vi.unstubAllGlobals();}
+});
+
+it('uses the plot for calendar time and plots total tokens by default', async () => {
+  const dims = await open({scope:'platform'});
+  expect(dims.queryByRole('button',{name:'时间'})).toBeNull();
+  const plot = screen.getByRole('slider', {name:'多指标趋势'});
+  const total = within(plot).getByRole('button', {name:'总 Token'});
+  expect(total).toHaveTextContent('10');
+  expect(plot.querySelector('[data-series="total"]')).not.toBeNull();
+  fireEvent.click(total);
+  expect(plot.querySelector('[data-series="total"]')).toBeNull();
+  expect(within(plot).queryByRole('button', {name:'工具调用'})).toBeNull();
 });
