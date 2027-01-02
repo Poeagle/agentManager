@@ -940,6 +940,18 @@ describe('conversation send transaction', () => {
     fireEvent.click(screen.getByRole('button',{name:'撤回第 1 条消息'}));expect(panel()).not.toBeInTheDocument();
     expect(screen.getByRole('textbox',{name:'发送给当前 Agent 的消息'})).toHaveTextContent('recall');
   });
+  it('omits the unknown progress duration but retains timestamp and usage', async()=>{
+    await mount();
+    const part={id:'old',tokens:{total_tokens:308100,input_tokens:300000,cached_input_tokens:290000},requests:1,tool_calls:0,tool_rounds:0,complete:true,start_at:null,end_at:'2026-11-15T05:30:00Z',elapsed_ms:null,end_reason:'input'};
+    const message={id:'partial',role:'assistant',phase:'commentary',text:'Historical step',timestamp:part.end_at,turn_id:'turn',statistics:{...part,sequence:1,turn_id:'turn',segment:part}};
+    act(()=>Socket.latest.emit({type:'snapshot',messages:[message],busy:false,stage:'idle'}));
+    const header=document.querySelector('summary.session-chat-progress-toggle')!;
+    expect(header.querySelector('time[datetime]')).toBeTruthy();
+    expect(header).toHaveTextContent('308.1K');
+    expect(header.querySelector('.session-chat-progress-time')).toBeNull();
+    expect(header.querySelector('.session-chat-timestamp + .session-chat-progress-usage')).toHaveTextContent(/^308\.1K/);
+    expect(header).not.toHaveTextContent(/13:30:00\s*—/);
+  });
   it('omits unknown timing and redundant scope labels from a restored final response',async()=>{
     await mount();
     const part={tokens:{total_tokens:100},requests:1,tool_calls:0,tool_rounds:0,complete:false,shared_messages:1,start_at:null,end_at:'2026-11-15T05:30:00Z',elapsed_ms:null};

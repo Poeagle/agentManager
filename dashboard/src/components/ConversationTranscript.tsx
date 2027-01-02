@@ -61,10 +61,9 @@ function FinalStepMetadata({message,previousStep}: {message:ConversationMessage;
       {completedAt && Number.isFinite(Date.parse(completedAt))
         ? <time dateTime={completedAt} aria-label="最终答复完成时间">{compactTimestamp(completedAt)}</time>
         : <span className="session-chat-timestamp">Time pending</span>}
-      <span className="session-chat-message-duration" data-hours={elapsed!=null && elapsed>=3600000}
-        data-minutes={elapsed!=null && elapsed>=60000} title="Time from the last progress update to the final answer, including tools and waits.">
-        {elapsed===null?'—':formatElapsedEnglish(elapsed)}
-      </span>
+      {elapsed!=null&&<span className="session-chat-message-duration" title="Time from the last progress update to the final answer, including tools and waits.">
+        {formatElapsedEnglish(elapsed)}
+      </span>}
       {/* Legacy snapshots contain only the total shown in the header. */}
       {stats?.interval ? <ConversationStatisticsLabel interval statistics={stats}/>
         : <span className="session-chat-message-statistics" title="Final step usage unavailable">—</span>}
@@ -154,9 +153,7 @@ function ProgressSummary({agent,agentName,count,active,timestamp,timestampLabel,
   return <span className="session-chat-reply-info">
     <MessageIdentity agent={agent} agentName={agentName}/>
     {showStatistics&&timestamp&&<span className="session-chat-timestamp" aria-label="进展时间"><MetadataTime compact at={timestamp} label={timestampLabel}/></span>}
-    {showStatistics&&(elapsedMs!=null
-      ? <time className="session-chat-progress-time" data-hours={elapsedMs>=3600000} data-minutes={elapsedMs>=60000} title="Elapsed time for this progress segment">{formatElapsedEnglish(elapsedMs)}</time>
-      : progressScope==='segment'&&<span className="session-chat-progress-time" title="Segment timing is unavailable">—</span>)}
+    {showStatistics&&elapsedMs!=null&&<time className="session-chat-progress-time" title="Elapsed time for this progress segment">{formatElapsedEnglish(elapsedMs)}</time>}
     <span className="session-chat-progress-usage">
       {showStatistics&&(progress||progressScope==='segment')&&<ConversationStatisticsLabel progress interval={!!progress&&!('segment' in progress)} statistics={progress?{...progress,sequence:0}:null}/>}
       {!active && (interrupted||completed) && <span>{interrupted?'Interrupted':'Completed'}</span>}
@@ -383,7 +380,7 @@ export const ConversationBubble = memo(function ConversationBubble({
     {!phone && timestamp}
     {showStatistics && durationLabel && (
       <span
-        className="session-chat-message-duration" data-hours={/\d时/.test(durationLabel)} data-minutes={/\d分/.test(durationLabel)}
+        className="session-chat-message-duration"
         title={metadataDurationTitle(message.phase)}
       >
         {englishMetadataDuration(durationLabel)}

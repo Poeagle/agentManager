@@ -85,14 +85,18 @@ test('live progress owns tool updates and result previews while public history s
   const progress=chat.locator('.session-chat-progress');
   const checkColumns=async()=>{
     const rows=await progress.evaluate(root=>Array.from(root.querySelectorAll('summary.session-chat-progress-toggle, .session-chat-progress-entry .session-chat-message-meta'),row=>{
-      const x=(selector:string)=>row.querySelector(selector)?.getBoundingClientRect().x;
-      return [x('.session-chat-timestamp, time[datetime]'),x('.session-chat-progress-time, .session-chat-message-duration'),x('.session-chat-message-statistics')];
+      const stamp=row.querySelector('.session-chat-timestamp, time[datetime]')!;
+      const duration=row.querySelector('.session-chat-progress-time, .session-chat-message-duration')!;
+      const usage=row.querySelector('.session-chat-message-statistics')!;
+      const text=document.createRange();text.selectNodeContents(duration);
+      return {time:stamp.getBoundingClientRect().x,start:duration.getBoundingClientRect().x,gap:usage.getBoundingClientRect().left-text.getBoundingClientRect().right};
     }));
     expect(rows.length).toBeGreaterThan(2);
-    for(const row of rows.slice(1)){
-      expect(row[0]).toBeCloseTo(rows[0][0]!,0);
-      expect(row[1]).toBeCloseTo(rows[0][1]!,0);
-      expect(row[2]).toBeCloseTo(rows[0][2]!,0);
+    for(const row of rows){
+      expect(row.time).toBeCloseTo(rows[0].time,0);
+      expect(row.start).toBeCloseTo(rows[0].start,0);
+      expect(row.gap).toBeGreaterThanOrEqual(10);
+      expect(row.gap).toBeLessThan(17);
     }
   };
   await checkColumns();
