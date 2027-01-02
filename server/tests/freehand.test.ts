@@ -499,6 +499,7 @@ for history in ([], [{'role': 'user', 'content': 'original task'}, {'role': 'ass
   expect(notes[0]).toBe(
     'Shorter contexts reduce recurring input costs and help you stay focused. ' +
     'Progress updates and final answers often capture the key findings from large, reproducible tool outputs in far fewer tokens. ' +
+    'When editing transcript.json, keep or remove each tool call and its result together. Match them by call_id, since an unpaired item can invalidate the entire request. ' +
     'Prompt caching rewards unchanged prefixes. ' +
     'In one Astra test, trimming the last six characters from a previous 72K-token input before appending new content reduced cached tokens from 64K to 34K. ' +
     'In transcript.json, [harness] turn N follows model call N and its tool results. ' +
@@ -695,3 +696,45 @@ it('shares a trusted project worker while keeping each Freehand ACP connection, 
     for (const pid of pids) expect(() => process.kill(pid, 0)).toThrow();
   }
 }, 15000);
+
+it('passes only safe tool pairing rejections to Freehand for native rollback and closes each receipt once', () => {
+  const result = spawnSync('python3', ['-I', '-B', '-c', `
+import io, json, runpy, urllib.request, urllib.error
+from types import SimpleNamespace
+bridge = runpy.run_path('src/data/freehand_acp.py')
+for status, message, expected in [
+    (400, 'No tool call found for function call output with call_id fc_sample.', 'No tool call found for function call output'),
+    (400, 'No tool output found for function call call_sample.', 'No tool output found for function call'),
+    (400, 'Tool calls must be followed by tool messages responding to each id', 'must be followed by tool messages responding to each'),
+    (400, 'invalid reasoning_effort', None),
+    (401, 'No tool call found for function call output', None),
+    (400, 'x' * 66000 + 'No tool call found for function call output', None),
+    (400, None, None),
+]:
+    secret = 'private-marker'
+    raw = json.dumps({'error':{'message':'Gateway: ' + message + secret}}).encode() if message else b'not-json'
+    stream = io.BytesIO(raw)
+    frames = []
+    channel = SimpleNamespace(send=lambda frame,reply: frames.append(frame))
+    receipt = bridge['DirectReceipt'](channel,1)
+    channel.start = lambda url,raw: (receipt, {'Authorization':secret}, raw)
+    def fail(req,timeout):
+        raise urllib.error.HTTPError(req.full_url,status,secret,{'X-Detail':secret},stream)
+    client = bridge['DirectChannel'].opener(channel, SimpleNamespace(handlers=[],open=fail))
+    req = urllib.request.Request('https://fixture.invalid/v1/responses',data=b'{}')
+    try:
+        client.open(req,1)
+        raise AssertionError('missing rejection')
+    except urllib.error.HTTPError as exc:
+        assert expected and exc.code == status
+        with exc:
+            data = exc.read().decode()
+            assert expected in json.loads(data)['error']['message']
+            assert secret not in data + str(exc) + str(exc.headers)
+    except OSError as exc:
+        assert expected is None and secret not in str(exc)
+    assert stream.closed and not req.has_header('Authorization')
+    assert frames == [dict(id=1,end=True,status=status,complete=False)]
+`], { encoding:'utf8', timeout:5000 });
+  expect(result.status, result.stderr).toBe(0);
+});

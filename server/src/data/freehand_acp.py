@@ -6,6 +6,7 @@ import errno
 import math
 from functools import partial
 import http.client
+import io
 import json
 import os
 import re
@@ -200,6 +201,29 @@ def direct_open(do_open, check_cancel, connection, req, **kwargs):
     return do_open(Connection, req, **kwargs)
 
 
+# Freehand may roll back a pending transcript edit on ANY HTTP 400. Only
+# forward confirmed pairing errors, without upstream headers, IDs or text.
+def tool_pair_error(exc):
+    try:
+        raw = exc.read(65537)
+        if len(raw) > 65536:
+            return None
+        body = json.loads(raw)
+    except (ValueError, RecursionError, OSError, http.client.HTTPException):
+        return None
+    error = body.get("error") if isinstance(body, dict) else None
+    message = error.get("message") if isinstance(error, dict) else None
+    if not isinstance(message, str):
+        return None
+    message = message.lower()
+    for reason in ("No tool call found for function call output", "No tool output found for function call",
+                   "must be followed by tool messages responding to each"):
+        if reason.lower() in message:
+            safe = json.dumps({"error": {"type": "invalid_request_error", "message": reason}}).encode()
+            return urllib.error.HTTPError("", 400, "Bad Request", {}, io.BytesIO(safe))
+    return None
+
+
 class DirectChannel:
     """Private engine descriptor. Never put upstream credentials in ACP, config or env."""
 
@@ -292,6 +316,10 @@ class DirectChannel:
                     response = native.open(req, timeout=timeout)
                 except urllib.error.HTTPError as exc:
                     try:
+                        if exc.code == 400:
+                            rejection = tool_pair_error(exc)
+                            if rejection:
+                                raise rejection from None
                         if exc.code in (503, 529):
                             receipt.headers = exc.headers
                             try:
@@ -591,6 +619,8 @@ async def relay(reader, writer):
 CONTEXT_GUIDANCE = (
     "Shorter contexts reduce recurring input costs and help you stay focused. "
     "Progress updates and final answers often capture the key findings from large, reproducible tool outputs in far fewer tokens. "
+    "When editing transcript.json, keep or remove each tool call and its result together. "
+    "Match them by call_id, since an unpaired item can invalidate the entire request. "
     "Prompt caching rewards unchanged prefixes. "
     "In one Astra test, trimming the last six characters from a previous 72K-token input "
     "before appending new content reduced cached tokens from 64K to 34K. "

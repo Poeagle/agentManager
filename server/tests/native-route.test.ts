@@ -27,6 +27,9 @@ it('recovers a transient Freehand connection failure without replaying a submitt
     for await (const chunk of req) body += chunk;
     const { input } = JSON.parse(body);
     submissions.push(input);
+    if (input === 'unpaired') return res.writeHead(400).end(JSON.stringify({
+      error: { type: 'invalid_request_error', message: `No tool call found for function call output with call_id ${key}` },
+    }));
     if (input === 'lost') return req.socket.destroy();
     if (input === 'denied') return res.writeHead(403).end();
     if (input === 'truncated') return res.writeHead(200, { 'content-length': 100 }).end('{');
@@ -72,7 +75,7 @@ def check_cancel():
 client = channel.opener(urllib.request.build_opener(urllib.request.ProxyHandler({})), check_cancel)
 original = socket.create_connection
 for scenario in ('recover', 'tls', 'outage', 'dns', 'nxdomain', 'certificate', 'lost', 'denied',
-                 'proxy', 'truncated', 'cancel', 'cancel-wait'):
+                 'proxy', 'truncated', 'cancel', 'cancel-wait', 'unpaired'):
     timeout = 90 if scenario == 'tls' else 2
     count = 0
     delay = 0
@@ -109,6 +112,11 @@ for scenario in ('recover', 'tls', 'outage', 'dns', 'nxdomain', 'certificate', '
             with client.open(req, timeout=timeout) as response:
                 response.read()
             print(scenario, 'ok', count)
+        except urllib.error.HTTPError as exc:
+            with exc:
+                assert exc.code == 400 and scenario == 'unpaired'
+                assert json.load(exc)['error']['message'] == 'No tool call found for function call output'
+                print(scenario, 'rejected', count)
         except (OSError, http.client.IncompleteRead) as exc:
             assert channel.launch['key'] not in str(exc)
             print(scenario, 'error', count)
@@ -148,9 +156,10 @@ for scenario in ('recover', 'tls', 'outage', 'dns', 'nxdomain', 'certificate', '
       'cancel error 1',
       'cancel-wait error 3',
       'cancelled 1.75',
+      'unpaired rejected 1',
     ]);
     expect(tunnels).toBe(6);
-    expect(submissions).toEqual(['recover', 'tls', 'lost', 'denied', 'truncated']);
+    expect(submissions).toEqual(['recover', 'tls', 'lost', 'denied', 'truncated', 'unpaired']);
     expect(traces).toMatchObject([
       { finished: true, status: 200, connectRetries: 1, retryReason: 'reset' },
       { finished: true, status: 200, connectRetries: 2, retryPhase: 'tls', retryReason: 'closed' },
@@ -164,6 +173,7 @@ for scenario in ('recover', 'tls', 'outage', 'dns', 'nxdomain', 'certificate', '
       { finished: false, failurePhase: 'stream', failureReason: 'closed' },
       { finished: false, failurePhase: 'connect' },
       { finished: false, failurePhase: 'tls', connectRetries: 2 },
+      { finished: false, status: 400 },
     ]);
     expect(failures).toEqual([
       'Provider TLS 握手时连接提前关闭，已重连 5 次，模型请求未发送',
@@ -176,8 +186,9 @@ for scenario in ('recover', 'tls', 'outage', 'dns', 'nxdomain', 'certificate', '
       expect.stringMatching(/接收响应.*结果未知/),
       expect.stringMatching(/未发送/),
       expect.stringMatching(/已重连 2 次.*未发送/),
+      'Provider 请求失败（HTTP 400）',
     ]);
-    expect(turn.progress('turn', null)).toMatchObject({ requests: 12, complete: false });
+    expect(turn.progress('turn', null)).toMatchObject({ requests: 13, complete: false });
     expect(JSON.stringify({ traces, failures })).not.toContain(key);
   } finally {
     stop();
