@@ -446,6 +446,130 @@ await expect(chat.getByText('Ready for your next message',{exact:true})).toBeVis
 });
 
 
+test('shows ten consecutive Codex image views and recovers the waiting timer after reload', async ({page},testInfo) => {
+  const root = join(process.cwd(), '.test-data/e2e');
+  const require = createRequire(import.meta.url);
+  const {WebSocketServer} = require('../server/node_modules/ws') as typeof import('../server/node_modules/ws');
+  const Database = require('../server/node_modules/better-sqlite3');
+  const threadId = '019ff001-7234-7234-8234-123456789abc';
+  const server = createServer();
+  const wss = new WebSocketServer({server});
+  let activeTurn: {id:string;status:'inProgress';itemsView:'summary'} | undefined;
+  const items: {item:{id:string;type:string;path:string};startedAtMs:number;completedAtMs?:number}[] = [];
+  function emit(method:string,params:object) {
+    for (const client of wss.clients)
+      if (client.readyState===1) client.send(JSON.stringify({method,params}));
+  }
+  function startTurn(id:string) {
+    activeTurn = {id,status:'inProgress',itemsView:'summary'};
+    items.length = 0;
+    emit('turn/started',{threadId,turn:{id,startedAt:Date.now()/1000}});
+  }
+  wss.on('connection',socket=>socket.on('message',bytes=>{
+    const request = JSON.parse(String(bytes));
+    if (!request.id || !request.method) return;
+    const result = request.method==='thread/read' ? {thread:{status:{type:activeTurn?'active':'idle'}}}
+      : request.method==='thread/turns/list' ? {data:activeTurn ? [{...activeTurn,items:[]}] : []}
+      : request.method==='thread/items/list' ? {data:items.slice().reverse()}
+      : request.method==='thread/queue/list' ? {data:[]} : {};
+    socket.send(JSON.stringify({id:request.id,result}));
+  }));
+  await new Promise<void>(resolve=>server.listen(join(root,'codex.sock'),resolve));
+  let sessionId:string|undefined;
+  try {
+    const auth = await (await page.request.get('/api/auth/status')).json();
+    expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{
+      data:{username:'e2e-admin',password:'test-password'},
+    })).ok()).toBeTruthy();
+    const path = join(root,'image-views-project');
+    const logs = join(root,'home/.codex/sessions');
+    mkdirSync(path,{recursive:true});
+    mkdirSync(logs,{recursive:true});
+    const log = join(logs,'rollout-'+threadId+'.jsonl');
+    const record = (payload:object,at=Date.now()) =>
+      JSON.stringify({timestamp:new Date(at).toISOString(),type:'event_msg',payload})+'\n';
+    writeFileSync(log,record({type:'user_message',message:'继续吧'},Date.now()-60_000));
+    const {project} = await (await page.request.post('/api/projects',{data:{name:'连续看图验收',path}})).json();
+    const {session} = await (await seedConversation(page,project.id)).json();
+    sessionId = session.id;
+    const db = new Database(join(root,'agentmanager.db'));
+    try {
+      db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',threadId,sessionId);
+    } finally { db.close(); }
+    await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true'}}});
+    await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:'project-'+project.id}}});
+    await page.request.put('/api/user-state/'+encodeURIComponent('project:'+project.id),{
+      data:{value:{terminalInstances:[{id:sessionId,label:'连续看图验收'}],activeTerminalId:sessionId,explorerInstances:[],hiddenSessionIds:[]}},
+    });
+    await page.goto('/');
+    const chat = page.getByRole('region',{name:'会话对话'}).filter({visible:true});
+    const waiting = chat.locator('.session-chat-live-tool');
+    const connection = chat.getByText('Event stream connected',{exact:true});
+    await expect(chat.getByText('继续吧',{exact:true})).toBeVisible();
+    await expect(connection).toBeVisible();
+    const imageTurn = 'image-views';
+    appendFileSync(log,record({type:'task_started',turn_id:imageTurn}));
+    startTurn(imageTurn);
+    for (let index=1;index<=10;index++) {
+      const name = 'scene-'+index+'.png';
+      const item = {id:'view-'+index,type:'imageView',path:'/project/'+name};
+      const startedAtMs = Date.now()-(index===10 ? 14_000 : 0);
+      emit('item/started',{threadId,turnId:imageTurn,item,startedAtMs});
+      await expect(waiting).toContainText(name);
+      if (index===10) await chat.screenshot({path:testInfo.outputPath('view-image-running.png')});
+      const completedAtMs = index===10 ? Date.now()-3_500 : Date.now();
+      items.push({item,startedAtMs,completedAtMs});
+      emit('item/completed',{threadId,turnId:imageTurn,item,completedAtMs});
+      await expect(waiting).toContainText('完成');
+      await expect(chat.getByText(/Waiting for codex|Waiting for update/)).toHaveCount(0);
+    }
+    const completedAt = items.at(-1)!.completedAtMs!;
+    const readWait = async()=>{
+      const match=(await waiting.textContent())?.match(/等待下一步 (?:(\d+)m )?(\d+)s/);
+      return match ? Number(match[1] ?? 0)*60+Number(match[2]) : NaN;
+    };
+    const timerError=async()=>Math.abs(await readWait()-Math.floor((Date.now()-completedAt)/1000));
+    await expect.poll(timerError).toBeLessThanOrEqual(2);
+    const beforeReload = await readWait();
+    await expect.poll(readWait).toBeGreaterThan(beforeReload);
+    await chat.screenshot({path:testInfo.outputPath('view-image-completed.png')});
+    const previousWait = await readWait();
+    await page.reload();
+    await expect(connection).toBeVisible();
+    await expect(waiting).toContainText('scene-10.png');
+    await expect.poll(readWait).toBeGreaterThanOrEqual(previousWait);
+    await expect.poll(timerError).toBeLessThanOrEqual(2);
+    await chat.screenshot({path:testInfo.outputPath('view-image-reloaded.png')});
+
+    function finish(id:string,text:string) {
+      emit('item/completed',{threadId,turnId:id,item:{type:'agentMessage',id:id+'-final',phase:'final',text}});
+      appendFileSync(log,record({type:'task_complete',turn_id:id,last_agent_message:text}));
+      activeTurn = undefined;
+      emit('turn/completed',{threadId,turn:{id,status:'completed'}});
+    }
+    finish(imageTurn,'十张图检查完毕。');
+    await expect(chat.getByText('十张图检查完毕。',{exact:true})).toBeVisible();
+    await expect(waiting).toHaveCount(0);
+    const textTurn = 'text-only';
+    appendFileSync(log,record({type:'task_started',turn_id:textTurn})+
+      record({type:'user_message',turn_id:textTurn,message:'只回复文字'}));
+    startTurn(textTurn);
+    emit('item/completed',{threadId,turnId:textTurn,
+      item:{id:'text-only-input',type:'userMessage',content:[{type:'text',text:'只回复文字'}]}});
+    await expect(chat.getByText('Waiting for codex',{exact:true})).toBeVisible();
+    await expect(waiting).toHaveCount(0);
+    finish(textTurn,'这是纯文字回复。');
+    await expect(chat.getByText('这是纯文字回复。',{exact:true})).toBeVisible();
+    await expect(waiting).toHaveCount(0);
+    await chat.screenshot({path:testInfo.outputPath('view-image-text-only.png')});
+  } finally {
+    if (sessionId) await page.request.delete('/api/sessions/'+sessionId).catch(()=>{});
+    for (const client of wss.clients) client.terminate();
+    await new Promise<void>(resolve=>wss.close(()=>resolve()));
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+  }
+});
+
 test('publishes generated Codex images during an active stream and after reload', async ({page}) => {
  const root=join(process.cwd(),'.test-data/e2e'),require=createRequire(import.meta.url);
  const {WebSocketServer}=require('../server/node_modules/ws'),Database=require('../server/node_modules/better-sqlite3');

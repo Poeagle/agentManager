@@ -3215,7 +3215,7 @@ export function SessionConversation({
               const distance = scrollHeight - scrollTop - clientHeight;
               // A short page can end inside the older-page trigger zone. Opening
               // it or changing the keyboard height is not a request for history.
-              if (distance <= 2 || (!touchPhone && distance < 80)) pinned.current = true;
+              if (distance <= 2) pinned.current = true;
               else if (upward) pinned.current = false;
               lastScrollTop.current = scrollTop;
               if (scrollTop > 48) pendingScroll.current = null;

@@ -158,6 +158,29 @@ Platform agent identity: {}
       const bottom = await scroll.evaluate(element => element.scrollTop);
       expect(bottom).toBeGreaterThan(0);
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      const viewport = page.viewportSize()!;
+      if (viewport.width >= 768) {
+        await page.mouse.wheel(0, -40);
+        await expect.poll(() => scroll.evaluate(element => element.scrollTop)).toBe(bottom - 40);
+        const anchor = scroll.getByText('已保存这次经验。', { exact: true });
+        await expect(anchor).toBeInViewport();
+        const anchorTop = (await anchor.boundingBox())!.y;
+        await page.setViewportSize({ ...viewport, height: viewport.height - 50 });
+        await scroll.evaluate(() => new Promise<void>(resolve =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+        const afterResize = await scroll.evaluate(element => element.scrollTop);
+        const anchorAfterResize = (await anchor.boundingBox())!.y;
+        expect(afterResize).toBe(bottom - 40);
+        expect(anchorAfterResize).toBeCloseTo(anchorTop, 0);
+        await scroll.screenshot({path:testInfo.outputPath('desktop-reading-anchor.png')});
+        writeFileSync(testInfo.outputPath('desktop-reading-anchor.json'),JSON.stringify({
+          bottom,afterWheel:bottom-40,afterResize,anchorBefore:anchorTop,anchorAfter:anchorAfterResize,
+        },null,2)+'\n');
+        await page.mouse.wheel(0, 200);
+        await expect.poll(() => scroll.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2);
+        await page.setViewportSize(viewport);
+        await expect(scheduled).toBeInViewport({ ratio: 1 });
+      }
       await page.mouse.wheel(0, -200);
       await expect.poll(() => scroll.evaluate(element => element.scrollTop)).toBeLessThan(bottom);
       await expect(editor).toBeInViewport();
@@ -324,8 +347,12 @@ Platform agent identity: {}
     }
 
     await header.click();
-    await chat.getByRole('button', { name: '加载更早的对话' }).click();
-    await expect(chat.getByText('历史回答 1', { exact: true })).toBeAttached();
+    // Scrolling to the top above can already have loaded the oldest reply.
+    const oldest=chat.getByText('历史回答 1', { exact: true });
+    const earlier=chat.getByRole('button', { name: '加载更早的对话' });
+    await expect(oldest.or(earlier).first()).toBeAttached();
+    if (!await oldest.count()) await earlier.click();
+    await expect(oldest).toBeAttached();
     await expect(header).toBeVisible();
     await page.reload();
     await expect(header).toBeVisible();
