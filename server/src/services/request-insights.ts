@@ -351,29 +351,52 @@ function activityNames(
 // Bound the response, not the time horizon. Keep real rows (including bucket
 // membership), with both endpoints and local extrema of every plotted series.
 const maxPoints = 5000;
-const plotted = ['input','read','fresh','write','output','hit','requests','cost','total','tools'] as const;
-function sampleBuckets<T>(buckets: T[], records: (bucket:T)=> Fact[]): T[] {
-  if (buckets.length<=maxPoints) return buckets;
-  const keep = new Set([0,buckets.length-1]);
-  const windows = Math.floor((maxPoints-2)/(2*plotted.length+1));
-  const step = Math.ceil((buckets.length-2)/windows);
-  for (let i=1; i<buckets.length-1; i+=step) {
-    const block = buckets.slice(i, Math.min(i+step,buckets.length-1)).map(b=>aggregate(records(b),0));
+const plotted = [
+  'input',
+  'read',
+  'fresh',
+  'write',
+  'output',
+  'hit',
+  'requests',
+  'cost',
+  'total',
+  'tools',
+] as const;
+function sampleBuckets<T>(buckets: T[], records: (bucket: T) => Fact[]): T[] {
+  if (buckets.length <= maxPoints) return buckets;
+  const keep = new Set([0, buckets.length - 1]);
+  const windows = Math.floor((maxPoints - 2) / (2 * plotted.length + 1));
+  const step = Math.ceil((buckets.length - 2) / windows);
+  for (let i = 1; i < buckets.length - 1; i += step) {
+    const block = buckets
+      .slice(i, Math.min(i + step, buckets.length - 1))
+      .map((b) => aggregate(records(b), 0));
     keep.add(i);
     for (const k of plotted) {
-      let low=Infinity,high=-Infinity,min=i,max=i;
-      for (const [offset,point] of block.entries()) {
-        const v=point[k];
-        if (v==null) continue;
-        if (v<low) {low=v;min=i+offset;}
-        if (v>high) {high=v;max=i+offset;}
+      let low = Infinity,
+        high = -Infinity,
+        min = i,
+        max = i;
+      for (const [offset, point] of block.entries()) {
+        const v = point[k];
+        if (v == null) continue;
+        if (v < low) {
+          low = v;
+          min = i + offset;
+        }
+        if (v > high) {
+          high = v;
+          max = i + offset;
+        }
       }
-      keep.add(min);keep.add(max);
+      keep.add(min);
+      keep.add(max);
     }
   }
   const remaining = maxPoints - keep.size;
-  for(let i=0;i<remaining;i++) keep.add(Math.floor((i+.5)*buckets.length/remaining));
-  return buckets.filter((_,i)=>keep.has(i));
+  for (let i = 0; i < remaining; i++) keep.add(Math.floor(((i + 0.5) * buckets.length) / remaining));
+  return buckets.filter((_, i) => keep.has(i));
 }
 export function summarizeInsights(
   query: InsightQuery,
@@ -387,10 +410,10 @@ export function summarizeInsights(
   const available: Fact[] = [];
   const candidateKeys = new Set<string>();
   // Upstream key windows have already been restricted (including historical aliases).
-  const dimensions: readonly Group[] = query.scope==='upstream' ? facets : [...facets,'upstream','key'];
-  const filters = dimensions.flatMap(field=>{
-    const ids=query.multi?.[field] ?? (query[field] ? [query[field]!] : []);
-    return ids.length ? [{field,values:new Set(ids)}] : [];
+  const dimensions: readonly Group[] = query.scope === 'upstream' ? facets : [...facets, 'upstream', 'key'];
+  const filters = dimensions.flatMap((field) => {
+    const ids = query.multi?.[field] ?? (query[field] ? [query[field]!] : []);
+    return ids.length ? [{ field, values: new Set(ids) }] : [];
   });
   const all = facts
     .filter((f) => {
@@ -402,15 +425,15 @@ export function summarizeInsights(
       f.status = f.timing?.status ?? 'unknown';
       // A picker's alternatives must satisfy every *other* active filter.
       // More than one mismatch means this row cannot contribute to any picker.
-      let mismatch:Group|undefined;
-      for(const {field,values} of filters){
-        if(values.has((field==='upstream'?keyInfo.get(f.key)?.upstream:f[field])??'')) continue;
-        if(mismatch) return false;
-        mismatch=field;
+      let mismatch: Group | undefined;
+      for (const { field, values } of filters) {
+        if (values.has((field === 'upstream' ? keyInfo.get(f.key)?.upstream : f[field]) ?? '')) continue;
+        if (mismatch) return false;
+        mismatch = field;
       }
-      if (!mismatch || mismatch==='key' || mismatch==='upstream') candidateKeys.add(f.key);
-      if (!mismatch || mismatch==='session' || mismatch==='turn') available.push(f);
-      for (const k of facets) if ((!mismatch || mismatch===k) && f[k]) sets.get(k)!.add(f[k]!);
+      if (!mismatch || mismatch === 'key' || mismatch === 'upstream') candidateKeys.add(f.key);
+      if (!mismatch || mismatch === 'session' || mismatch === 'turn') available.push(f);
+      for (const k of facets) if ((!mismatch || mismatch === k) && f[k]) sets.get(k)!.add(f[k]!);
       return !mismatch;
     })
     .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
@@ -478,7 +501,7 @@ export function summarizeInsights(
     if (!groups.has(index)) groups.set(index, []);
     groups.get(index)!.push(row);
   }
-  const visibleBuckets = sampleBuckets([...groups], ([,rows])=>rows);
+  const visibleBuckets = sampleBuckets([...groups], ([, rows]) => rows);
   const points: InsightReport['points'] = visibleBuckets.map(([index, rows]) => {
     const start = interval === 'request' || interval === 'turn' ? rows[0].at : index;
     const at = Math.max(start, query.from),
@@ -590,7 +613,12 @@ export function summarizeInsights(
     groups: ranked,
     points,
     comparison,
-    keys: query.scope === 'platform' && filters.length ? keys.filter(k=>candidateKeys.has(k.id) || query.key===k.id || query.multi?.key?.includes(k.id)) : keys,
+    keys:
+      query.scope === 'platform' && filters.length
+        ? keys.filter(
+            (k) => candidateKeys.has(k.id) || query.key === k.id || query.multi?.key?.includes(k.id),
+          )
+        : keys,
     options,
     rows,
     count,

@@ -23,6 +23,7 @@ vi.mock('../src/lib/api', async original => {
 
 const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
 beforeEach(() => {
+  vi.mocked(fetchJSON).mockReset();
   vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[]});
   vi.mocked(api.claudeEnvironments.list).mockResolvedValue({current:'anthropic', environments:[]});
 });
@@ -271,7 +272,7 @@ it('shows only authorized Claude environments without reading native account set
   expect(await screen.findByRole('tab',{name:'Team'})).toBeVisible();
   expect(screen.queryByText('Private')).toBeNull();
   expect(api.agentManagement.get).not.toHaveBeenCalled();
-  expect(vi.mocked(fetchJSON).mock.calls.every(([path])=>path.startsWith('/claude/environments/Team/'))).toBe(true);
+  expect(vi.mocked(fetchJSON).mock.calls.every(([path])=>path.startsWith('/claude/environments/Team/') || path.startsWith('/agent-management/upstreams/insights?scope=mine&'))).toBe(true);
 });
 
 it('ignores cached lists and skips requests without agent or settings access', () => {

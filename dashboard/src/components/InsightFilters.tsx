@@ -77,7 +77,7 @@ export function InsightFilters({
     warn('');
     apply(next);
   }
-  const visible = dimensions.filter(k=>filters[k]?.length || options(k).length);
+  const visible = dimensions.filter((k) => filters[k]?.length || options(k).length);
   if (!visible.length) return null;
   return (
     <div

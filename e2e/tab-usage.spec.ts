@@ -59,6 +59,7 @@ test('shows lifetime usage with children after tab changes and reload',async({pa
   await expect(total).toHaveText('agent 累计 1.40');
   await total.click();
   const insights=page.getByRole('dialog',{name:'agent 用量分析'});
+  await expect(insights.getByRole('button',{name:/^agent(筛选)?$/})).toHaveCount(0);
   await expect(insights.locator('.ri-sum')).toContainText('6M');
   await expect(insights.locator('.ri-sum')).toContainText('1.4');
   await insights.getByRole('button',{name:'今天',exact:true}).click();

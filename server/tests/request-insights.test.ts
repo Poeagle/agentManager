@@ -104,13 +104,25 @@ it('counts model requests independently of receipts and labels alternate turn fi
   const a = { ...row(1000, 10), requests: 372, tools: 371, model: 'A', turn: 'opaque-a', settled: true };
   delete a.timing;
   const b = { ...row(3000, 12), requests: 2, model: 'B', turn: 'opaque-b' };
-  const result = summarizeInsights({ ...query, interval:'turn', timezone: 'UTC', group: 'model', limit: 1 }, [], [b, a]);
+  const result = summarizeInsights(
+    { ...query, interval: 'turn', timezone: 'UTC', group: 'model', limit: 1 },
+    [],
+    [b, a],
+  );
   expect(result.summary.requests).toBe(374);
   expect(result.groups.find((g) => g.id === 'A')?.requests).toBe(372);
   expect(result.points.map((p) => p.requests)).toEqual([372, 2]);
-  const filtered = summarizeInsights({ ...query, interval:'turn', timezone: 'UTC', model: 'A', group: 'turn' }, [], [b, a]);
+  const filtered = summarizeInsights(
+    { ...query, interval: 'turn', timezone: 'UTC', model: 'A', group: 'turn' },
+    [],
+    [b, a],
+  );
   expect(filtered.names.turn?.['opaque-b']).toBeUndefined();
-  const alternate = summarizeInsights({...query,interval:'turn',timezone:'UTC',turn:'opaque-a'},[],[b,a]);
+  const alternate = summarizeInsights(
+    { ...query, interval: 'turn', timezone: 'UTC', turn: 'opaque-a' },
+    [],
+    [b, a],
+  );
   expect(alternate.names.turn?.['opaque-b']).toContain('00:00:03');
   expect(filtered.groups).toHaveLength(1);
 });
@@ -118,7 +130,7 @@ it('counts model requests independently of receipts and labels alternate turn fi
 it('weights model cost by request count and suppresses incomplete averages', () => {
   const a = { ...row(1000, 20), requests: 3, model: 'a' };
   const b = { ...row(2000, 60), model: 'a' };
-  const q = { ...query, interval:'hour' as const, group: 'model' as const };
+  const q = { ...query, interval: 'hour' as const, group: 'model' as const };
   const r = summarizeInsights(q, [], [a, b]);
   expect(r.groups?.[0]).toMatchObject({ costPerRequest: 0.06, perMillion: 2400, hit: 25 });
   expect(r.points[0].costPerRequest).toBeCloseTo(0.06);
@@ -127,97 +139,141 @@ it('weights model cost by request count and suppresses incomplete averages', () 
 });
 
 it('keeps currency subtotals and correct denominators in mixed points and groups before paging', () => {
-  const a = {...row(1000, 10), model:'A'};
-  const b = {...row(2000, 90), model:'A', cost:{unit:'CNY',amount:1,breakdown:{input:0.5,cache:0.25,output:0.25,reasoning:null}}};
-  const r = summarizeInsights({...query,interval:'hour',group:'model',limit:1}, [], [a,b,b]);
-  for(const item of [r.summary,r.groups[0],r.points[0]]){
+  const a = { ...row(1000, 10), model: 'A' };
+  const b = {
+    ...row(2000, 90),
+    model: 'A',
+    cost: { unit: 'CNY', amount: 1, breakdown: { input: 0.5, cache: 0.25, output: 0.25, reasoning: null } },
+  };
+  const r = summarizeInsights({ ...query, interval: 'hour', group: 'model', limit: 1 }, [], [a, b, b]);
+  for (const item of [r.summary, r.groups[0], r.points[0]]) {
     expect(item.cost).toBeCloseTo(2.12);
     expect(item.costByUnit).toMatchObject([
-      {unit:'CNY',cost:2,costPerRequest:1,perMillion:10000,cacheCost:0.5},
-      {unit:'USD',cost:0.12,costPerRequest:0.12,perMillion:6000},
+      { unit: 'CNY', cost: 2, costPerRequest: 1, perMillion: 10000, cacheCost: 0.5 },
+      { unit: 'USD', cost: 0.12, costPerRequest: 0.12, perMillion: 6000 },
     ]);
   }
   expect(r.rows[0].costByUnit).toBeUndefined();
 });
 
-it('intersects dimensions, unions selected IDs literally and sums raw amounts before rounding',()=>{
-  const q=parseInsights({scope:'mine',from:1000,until:61000,multi:JSON.stringify({model:['a,b','b'],project:['one','two']})});
+it('intersects dimensions, unions selected IDs literally and sums raw amounts before rounding', () => {
+  const q = parseInsights({
+    scope: 'mine',
+    from: 1000,
+    until: 61000,
+    multi: JSON.stringify({ model: ['a,b', 'b'], project: ['one', 'two'] }),
+  });
   expect(q).toBeTruthy();
-  const facts=['a,b','b','c','b'].map((model,i)=>({...row(1100+i,50),model,project:i===3?'other':'one',cost:i?{amount:35.61,unit:'USD'}:{amount:3.27,unit:'CNY'}}));
-  const r=summarizeInsights(q!,[],facts);
+  const facts = ['a,b', 'b', 'c', 'b'].map((model, i) => ({
+    ...row(1100 + i, 50),
+    model,
+    project: i === 3 ? 'other' : 'one',
+    cost: i ? { amount: 35.61, unit: 'USD' } : { amount: 3.27, unit: 'CNY' },
+  }));
+  const r = summarizeInsights(q!, [], facts);
   expect(r.summary.requests).toBe(2);
   expect(r.summary.cost).toBeCloseTo(38.88);
-  for(const multi of ['null','[]','{"user":[]}','{"__proto__":["a"]}','{"key":["k"]}','{"model":[1]}'])expect(parseInsights({scope:'mine',multi})).toBeNull();
-  expect(parseInsights({scope:'tab',agent:'one',multi:'{"agent":["two"]}'})).toBeNull();
+  for (const multi of ['null', '[]', '{"user":[]}', '{"__proto__":["a"]}', '{"key":["k"]}', '{"model":[1]}'])
+    expect(parseInsights({ scope: 'mine', multi })).toBeNull();
+  expect(parseInsights({ scope: 'tab', agent: 'one', multi: '{"agent":["two"]}' })).toBeNull();
 });
-it('keeps simultaneous requests distinct on the ordinal axis',()=>{
-  expect(summarizeInsights(query,[],[row(1000,20),{...row(1000,30),id:'two'}]).points.map(p=>p.input)).toEqual([20,30]);
-});
-
-it('never presents a settlement as one request, or merges equal turn IDs across agents',()=>{
- const facts=[{...row(1000,10),settled:true,requests:140},...['one','one','two'].map((agent,i)=>({...row(2000+i,20),agent,turn:'local-1'})),row(4000,20)];
- const calls=summarizeInsights(query,[],facts);
- expect(calls.points.map(p=>p.requests)).toEqual([1,1,1,1]);
- expect(calls).toMatchObject({count:4,omittedRequests:140,partial:true});
- const turns=summarizeInsights({...query,interval:'turn'},[],facts);
- expect(turns.points.map(p=>p.requests)).toEqual([140,2,1]);
- expect(turns).toMatchObject({count:3,omittedRequests:1,partial:true,summary:{requests:144}});
- expect(turns.rows.map(r=>r.requests)).toEqual([1,2,140]);
+it('keeps simultaneous requests distinct on the ordinal axis', () => {
+  expect(
+    summarizeInsights(query, [], [row(1000, 20), { ...row(1000, 30), id: 'two' }]).points.map((p) => p.input),
+  ).toEqual([20, 30]);
 });
 
-it('keeps the same billing range and facets when historical requests have no turn association',()=>{
-  const facts = [...Array.from({length:272},(_,i)=>row(1000+i,100)),
-    ...Array.from({length:79},(_,i)=>({...row(5000+i,200),turn:'known'})),row(61000,10)];
-  for(const interval of ['request','turn','minute','hour','day'] as const){
-    const result=summarizeInsights({...query,interval,group:'session'},[],facts);
-    expect(result.summary).toMatchObject({requests:351,priced:351,input:43000});
+it('never presents a settlement as one request, or merges equal turn IDs across agents', () => {
+  const facts = [
+    { ...row(1000, 10), settled: true, requests: 140 },
+    ...['one', 'one', 'two'].map((agent, i) => ({ ...row(2000 + i, 20), agent, turn: 'local-1' })),
+    row(4000, 20),
+  ];
+  const calls = summarizeInsights(query, [], facts);
+  expect(calls.points.map((p) => p.requests)).toEqual([1, 1, 1, 1]);
+  expect(calls).toMatchObject({ count: 4, omittedRequests: 140, partial: true });
+  const turns = summarizeInsights({ ...query, interval: 'turn' }, [], facts);
+  expect(turns.points.map((p) => p.requests)).toEqual([140, 2, 1]);
+  expect(turns).toMatchObject({ count: 3, omittedRequests: 1, partial: true, summary: { requests: 144 } });
+  expect(turns.rows.map((r) => r.requests)).toEqual([1, 2, 140]);
+});
+
+it('keeps the same billing range and facets when historical requests have no turn association', () => {
+  const facts = [
+    ...Array.from({ length: 272 }, (_, i) => row(1000 + i, 100)),
+    ...Array.from({ length: 79 }, (_, i) => ({ ...row(5000 + i, 200), turn: 'known' })),
+    row(61000, 10),
+  ];
+  for (const interval of ['request', 'turn', 'minute', 'hour', 'day'] as const) {
+    const result = summarizeInsights({ ...query, interval, group: 'session' }, [], facts);
+    expect(result.summary).toMatchObject({ requests: 351, priced: 351, input: 43000 });
     expect(result.groups[0].requests).toBe(351);
     expect(result.summary.cost).toBeCloseTo(42.12);
-    if(interval==='turn'){
+    if (interval === 'turn') {
       expect(result.count).toBe(1);
       expect(result.points[0].requests).toBe(79);
-      expect(result.unplaced).toMatchObject({requests:272,priced:272});
+      expect(result.unplaced).toMatchObject({ requests: 272, priced: 272 });
     }
   }
 });
 
-it('links each plotted bucket to its exact project distribution, including simultaneous calls',()=>{
-  const data=[{...row(1000,100),project:'alpha'},{...row(1000,200),id:'b',project:'beta'},{...row(62000,300),project:'beta'}];
-  const q={...query,until:120000,group:'project' as const};
-  const minutes=summarizeInsights({...q,interval:'minute'},[],data);
-  expect(minutes.points.map(p=>p.groups?.map(g=>[g.id,g.input]))).toEqual([[['alpha',100],['beta',200]],[['beta',300]]]);
-  const calls=summarizeInsights({...q,interval:'request'},[],data);
-  expect(calls.points.map(p=>p.groups?.[0].input)).toEqual([100,200,300]);
+it('links each plotted bucket to its exact project distribution, including simultaneous calls', () => {
+  const data = [
+    { ...row(1000, 100), project: 'alpha' },
+    { ...row(1000, 200), id: 'b', project: 'beta' },
+    { ...row(62000, 300), project: 'beta' },
+  ];
+  const q = { ...query, until: 120000, group: 'project' as const };
+  const minutes = summarizeInsights({ ...q, interval: 'minute' }, [], data);
+  expect(minutes.points.map((p) => p.groups?.map((g) => [g.id, g.input]))).toEqual([
+    [
+      ['alpha', 100],
+      ['beta', 200],
+    ],
+    [['beta', 300]],
+  ]);
+  const calls = summarizeInsights({ ...q, interval: 'request' }, [], data);
+  expect(calls.points.map((p) => p.groups?.[0].input)).toEqual([100, 200, 300]);
 });
 
 it('keeps both boundaries, peaks and exact detail pages across dense time ranges', () => {
-  const data = Array.from({length:12000},(_,i)=>({...row(1000+i,i===3000?900000:100),turn:'t'+i,project:'p'}));
-  for(const interval of ['request','turn'] as const){
-    const q = {...query,interval,group:'project' as const};
-    const exact = summarizeInsights(q,[],data.slice(0,3748));
+  const data = Array.from({ length: 12000 }, (_, i) => ({
+    ...row(1000 + i, i === 3000 ? 900000 : 100),
+    turn: 't' + i,
+    project: 'p',
+  }));
+  for (const interval of ['request', 'turn'] as const) {
+    const q = { ...query, interval, group: 'project' as const };
+    const exact = summarizeInsights(q, [], data.slice(0, 3748));
     expect(exact.points).toHaveLength(3748);
     expect(exact.limited).toBe(false);
-    const dense = summarizeInsights({...q,limit:1,page:12000},[],data);
+    const dense = summarizeInsights({ ...q, limit: 1, page: 12000 }, [], data);
     expect(dense.points[0].at).toBe(1000);
     expect(dense.points.at(-1)?.at).toBe(12999);
-    expect(dense.points.find(p=>p.at===4000)?.groups?.[0].input).toBe(900000);
+    expect(dense.points.find((p) => p.at === 4000)?.groups?.[0].input).toBe(900000);
     expect(dense.limited).toBe(true);
     expect(dense.points.length).toBeLessThanOrEqual(5000);
     expect(dense.summary.requests).toBe(12000);
     expect(dense.rows[0].at).toBe(1000);
-    const zoom = summarizeInsights({...q,from:3900,until:4100},[],data);
+    const zoom = summarizeInsights({ ...q, from: 3900, until: 4100 }, [], data);
     expect(zoom.limited).toBe(false);
     expect(zoom.points).toHaveLength(200);
   }
 });
 
-it('limits candidates by the other filters without blocking additional selections in the same dimension',()=>{
-  const facts = ['a','b','c','d'].map((model,i)=>({...row(1000+i,10),model,account:i===3?'other':'only',project:'p'+i,key:'k'+i}));
-  const keys = facts.map(f=>({id:f.key,name:f.key,upstream:'u'}));
-  const q={...query,scope:'platform' as const,account:'only',multi:{model:['a','b']}};
-  const r=summarizeInsights(q,keys,facts);
-  expect(r.options.model).toEqual(['a','b','c']);
-  expect(r.options.project).toEqual(['p0','p1']);
-  expect(r.keys.map(k=>k.id)).toEqual(['k0','k1']);
+it('limits candidates by the other filters without blocking additional selections in the same dimension', () => {
+  const facts = ['a', 'b', 'c', 'd'].map((model, i) => ({
+    ...row(1000 + i, 10),
+    model,
+    account: i === 3 ? 'other' : 'only',
+    project: 'p' + i,
+    key: 'k' + i,
+  }));
+  const keys = facts.map((f) => ({ id: f.key, name: f.key, upstream: 'u' }));
+  const q = { ...query, scope: 'platform' as const, account: 'only', multi: { model: ['a', 'b'] } };
+  const r = summarizeInsights(q, keys, facts);
+  expect(r.options.model).toEqual(['a', 'b', 'c']);
+  expect(r.options.project).toEqual(['p0', 'p1']);
+  expect(r.keys.map((k) => k.id)).toEqual(['k0', 'k1']);
   expect(r.summary.requests).toBe(2);
 });

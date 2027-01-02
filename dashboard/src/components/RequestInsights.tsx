@@ -116,7 +116,7 @@ function AnalysisGrid({
   children: ReactNode;
   report: InsightReport;
   group: Dimension;
-  openAgent?: (id: string) => void;
+  openAgent: (id: string) => void;
   onModel: (id: string) => void;
   today: boolean;
   prior?: InsightReport;
@@ -166,12 +166,21 @@ function AnalysisGrid({
   const [start, setStart] = useState(0);
   const rowHeight = 33;
   const end = windowed ? Math.min(start + 120, rows.length) : rows.length;
-  const positions = useMemo(()=>windowed ? new Map(rows.map((r,n)=>[r.i,n])) : null,[windowed,rows]);
+  const positions = useMemo(
+    () => (windowed ? new Map(rows.map((r, n) => [r.i, n])) : null),
+    [windowed, rows],
+  );
   function windowAt(scroll: number) {
-    setStart(Math.max(0,Math.min(rows.length-120, Math.floor(scroll/rowHeight)-24)));
+    setStart(Math.max(0, Math.min(rows.length - 120, Math.floor(scroll / rowHeight) - 24)));
   }
-  function spacer(n:number){
-    return n>0 && <tr aria-hidden="true"><td colSpan={columns.length+1} style={{height:n*rowHeight,padding:0,border:0}}/></tr>;
+  function spacer(n: number) {
+    return (
+      n > 0 && (
+        <tr aria-hidden="true">
+          <td colSpan={columns.length + 1} style={{ height: n * rowHeight, padding: 0, border: 0 }} />
+        </tr>
+      )
+    );
   }
   function locate(i: number | null) {
     if (i === index) return;
@@ -183,7 +192,7 @@ function AnalysisGrid({
       const height = box.clientHeight - box.querySelector('thead')!.offsetHeight;
       const top = position * rowHeight + (box.querySelector<HTMLElement>('.ri-unplaced')?.offsetHeight ?? 0);
       if (top < box.scrollTop || top + rowHeight > box.scrollTop + height) {
-        box.scrollTop = top - (height-rowHeight)/2;
+        box.scrollTop = top - (height - rowHeight) / 2;
         windowAt(box.scrollTop);
       }
       return;
@@ -210,7 +219,12 @@ function AnalysisGrid({
     <>
       <Plot report={report} lines={active} index={index} hover={locate} onSelect={onSelect} onZoom={onZoom} />
       {children}
-      <div className="ri-scroll ri-grid" ref={grid} onScroll={windowed ? e=>windowAt(e.currentTarget.scrollTop):undefined} onPointerLeave={() => hover(null)}>
+      <div
+        className="ri-scroll ri-grid"
+        ref={grid}
+        onScroll={windowed ? (e) => windowAt(e.currentTarget.scrollTop) : undefined}
+        onPointerLeave={() => hover(null)}
+      >
         <TableFrame
           pagination={false}
           tableClassName=""
@@ -276,7 +290,7 @@ function AnalysisGrid({
             rows.slice(windowed ? start : 0, end).map((g) => (
               <tr
                 key={g.id}
-                style={windowed?{height:rowHeight}:undefined}
+                style={windowed ? { height: rowHeight } : undefined}
                 data-index={g.i ?? undefined}
                 className={index !== null && g.i === index ? 'ri-linked' : undefined}
                 onPointerEnter={() => hover(g.i)}
@@ -292,8 +306,12 @@ function AnalysisGrid({
                     )
                   ) : (
                     <div className="ri-label">
-                      {group === 'model' ? (
-                        <button className="ri-name" onClick={() => onModel(g.id)}>
+                      {group === 'model' || group === 'agent' ? (
+                        <button
+                          className="ri-name"
+                          title={g.id}
+                          onClick={() => (group === 'model' ? onModel(g.id) : openAgent(g.id))}
+                        >
                           {g.name}
                         </button>
                       ) : (
@@ -309,11 +327,6 @@ function AnalysisGrid({
                             ? caption(report, group, g.id)
                             : g.name.trim() || '未命名' + labels[group]}
                         </span>
-                      )}
-                      {openAgent && group === 'agent' && report.accessibleAgents?.includes(g.id) && (
-                        <button aria-label={`${g.name} 全周期`} onClick={() => openAgent(g.id)}>
-                          全周期
-                        </button>
                       )}
                     </div>
                   )}
@@ -331,7 +344,7 @@ function AnalysisGrid({
               </tr>
             ))
           )}
-          {windowed && spacer(rows.length-end)}
+          {windowed && spacer(rows.length - end)}
         </TableFrame>
         {!byTime && (focused ?? report).moreGroups && <small>只列前 {rows.length} 组，可进一步筛选。</small>}
       </div>
@@ -436,7 +449,6 @@ export function RequestInsights({
   name,
   onClose,
 }: Props) {
-  const [inspect, openAgent] = useState<string>();
   const [inspectModel, setModel] = useState<string>();
   const accountIds = account ? [account] : accounts;
   const daily = scope === 'mine' && !accountIds && !onManage;
@@ -446,14 +458,14 @@ export function RequestInsights({
   // Entry constraints are not editable filters. The URL, pickers and grouping
   // bar all derive from the same scope, including nested model reports.
   const locked: Filters = {};
-  if (agent) locked.agent=[agent];
-  if (accountIds) locked.account=accountIds;
-  if (initialKey) locked.key=[initialKey];
-  if (model) locked.model=[model];
-  const dimensions = fields.filter(k=>{
+  if (agent) locked.agent = [agent];
+  if (accountIds) locked.account = accountIds;
+  if (initialKey) locked.key = [initialKey];
+  if (model) locked.model = [model];
+  const dimensions = fields.filter((k) => {
     if (locked[k]) return false;
-    if ((scope==='mine'||scope==='tab') && ['key','upstream','user'].includes(k)) return false;
-    if ((accountIds || initialKey) && ['key','upstream','account'].includes(k)) return false;
+    if ((scope === 'mine' || scope === 'tab') && ['key', 'upstream', 'user'].includes(k)) return false;
+    if ((accountIds || initialKey) && ['key', 'upstream', 'account'].includes(k)) return false;
     return true;
   });
   const [filters, setFilters] = useState<Filters>(fixed?.filters ?? {});
@@ -499,7 +511,8 @@ export function RequestInsights({
     from: rolling ? now - 86400000 : from ? midnight(from, zone) : 0,
     until: to ? Math.min(now + 1, midnight(shiftDate(to, 1), zone)) : now + 1,
   });
-  const range = zoom ?? fixed?.range ?? (daily ? bounds(today,today) : bounds(period.from, period.to, period.rolling));
+  const range =
+    zoom ?? fixed?.range ?? (daily ? bounds(today, today) : bounds(period.from, period.to, period.rolling));
   const params = new URLSearchParams({
     scope,
     ...(group === 'time' ? {} : { group }),
@@ -515,12 +528,11 @@ export function RequestInsights({
     params.delete('group');
   } else {
     const multi: Filters = {};
-    for (const [k, ids] of Object.entries({...filters,...locked})) {
+    for (const [k, ids] of Object.entries({ ...filters, ...locked })) {
       if (ids?.length === 1) params.set(k, ids[0]);
       else if (ids?.length) multi[k as Group] = ids;
     }
     if (Object.keys(multi).length) params.set('multi', JSON.stringify(multi));
-
   }
   const main = useReport(params);
   const report = main.data;
@@ -577,12 +589,12 @@ export function RequestInsights({
       window.removeEventListener('keydown', restore, true);
     };
   }, [zoom]);
-  function canGroup(k:Group,f:Filters) {
-    if (!dimensions.includes(k) || f[k]?.length===1) return false;
-    return !(f.key?.length===1 && k==='upstream');
+  function canGroup(k: Group, f: Filters) {
+    if (!dimensions.includes(k) || f[k]?.length === 1) return false;
+    return !(f.key?.length === 1 && k === 'upstream');
   }
   function apply(f: Filters) {
-    if (group!=='time' && !canGroup(group,f)) setGroup('time');
+    if (group !== 'time' && !canGroup(group, f)) setGroup('time');
     reset();
     setZoom(undefined);
 
@@ -609,9 +621,10 @@ export function RequestInsights({
   ];
   const options = dims.filter(
     (k) =>
-      canGroup(k, filters) && (k === group ||
-        ((personal && ['model', 'project', 'account'].includes(k)) ||
-          (k === 'key' || k === 'upstream' ? !!report?.keys.length : !!report?.options[k]?.length))),
+      canGroup(k, filters) &&
+      (k === group ||
+        (personal && ['model', 'project', 'account'].includes(k)) ||
+        (k === 'key' || k === 'upstream' ? !!report?.keys.length : !!report?.options[k]?.length)),
   );
   const title = titles[scope];
   const tabName = agent ? (report?.names?.agent?.[agent] ?? name) : undefined;
@@ -752,7 +765,12 @@ export function RequestInsights({
     >
       <div className="ri-body" aria-busy={main.isFetching}>
         {!trajectory && filterOptions.current && (
-          <InsightFilters dimensions={dimensions} report={filterOptions.current} filters={filters} apply={apply} />
+          <InsightFilters
+            dimensions={dimensions}
+            report={filterOptions.current}
+            filters={filters}
+            apply={apply}
+          />
         )}
         {!trajectory && compare && (
           <div className="ri-line">
@@ -824,16 +842,14 @@ export function RequestInsights({
                 (report.interval === 'request' ? defaultLines.filter((k) => k !== 'requests') : defaultLines)
               }
               setLines={setLines}
-              today={
-                personal &&
-                !zoom &&
-                periodLabel === '今天' &&
-                !Object.values(filters).some((ids) => ids?.length)
-              }
-              openAgent={free ? openAgent : undefined}
+              today={personal && !zoom && !Object.values(filters).some((ids) => ids?.length)}
+              openAgent={(id) => apply({ ...filters, agent: [id] })}
               onModel={setModel}
               summaryLabel={
-                period.from && period.from === period.to && !zoom && period.from === stamp(now).slice(0, 10)
+                !zoom &&
+                !fixed &&
+                (daily ||
+                  (period.from && period.from === period.to && period.from === stamp(now).slice(0, 10)))
                   ? '今天合计'
                   : '合计'
               }
@@ -911,9 +927,6 @@ export function RequestInsights({
           }}
           onClose={() => setModel(undefined)}
         />
-      )}
-      {inspect && (
-        <RequestInsights scope="tab" agent={inspect} lifetime onClose={() => openAgent(undefined)} />
       )}
     </Dialog>
   );
