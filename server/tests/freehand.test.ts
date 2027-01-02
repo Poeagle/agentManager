@@ -498,6 +498,7 @@ for history in ([], [{'role': 'user', 'content': 'original task'}, {'role': 'ass
   expect(new Set(notes).size).toBe(1);
   expect(notes[0]).toBe(
     'Shorter contexts reduce recurring input costs and help you stay focused. ' +
+    'Progress updates and final answers often capture the key findings from large, reproducible tool outputs in far fewer tokens. ' +
     'Prompt caching rewards unchanged prefixes. ' +
     'In one Astra test, trimming the last six characters from a previous 72K-token input before appending new content reduced cached tokens from 64K to 34K. ' +
     'In transcript.json, [harness] turn N follows model call N and its tool results. ' +

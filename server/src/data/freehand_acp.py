@@ -574,6 +574,7 @@ async def relay(reader, writer):
 
 CONTEXT_GUIDANCE = (
     "Shorter contexts reduce recurring input costs and help you stay focused. "
+    "Progress updates and final answers often capture the key findings from large, reproducible tool outputs in far fewer tokens. "
     "Prompt caching rewards unchanged prefixes. "
     "In one Astra test, trimming the last six characters from a previous 72K-token input "
     "before appending new content reduced cached tokens from 64K to 34K. "
