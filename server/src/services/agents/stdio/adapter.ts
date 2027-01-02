@@ -205,7 +205,8 @@ export function stdioAdapter(
       providerRemoved: (s) => source.removed(s.agent_environment_id ?? ''),
       accountLabel: (s) => {
         if (!s.created_by_user_id) return;
-        const choice = source.choices(s.created_by_user_id, s.agent_environment_id)
+        const choice = (s.agent_environment_id && source.authorizedChoice?.(s.created_by_user_id,s.agent_environment_id)) ||
+          source.choices(s.created_by_user_id, s.agent_environment_id)
           .find((p) => p.id === s.agent_environment_id);
         return choice?.accountName ?? choice?.name;
       },
@@ -216,7 +217,7 @@ export function stdioAdapter(
         const entries = choice.models.map(model => [model, efforts(model)] as const).filter(([, levels]) => levels.length);
         return entries.length ? {...choice, reasoning_efforts: Object.fromEntries(entries)} : choice;
       }),
-      canUse: (env, user) => source.choices(user, env).some((p) => p.id === env),
+      canUse: (env, user) => !!source.authorizedChoice?.(user,env) || source.choices(user, env).some((p) => p.id === env),
       canControl: () => false,
     },
     management: {
@@ -375,7 +376,11 @@ export function stdioAdapter(
         (!value.provider || value.provider === data.provider),
       read: async (c) => {
         const runtime = get(c);
-        const selected = provider(source, c);
+        const {created_by_user_id: owner,agent_environment_id: binding}=c.session;
+        const existing=owner && binding && (!c.environmentAccess || c.environmentAccess(binding))
+          ? source.authorizedChoice?.(owner,binding) : undefined;
+        const selected=existing && !source.choices(owner!,existing.id).length
+          ? {...existing,models:[],defaultModel:''} : provider(source,c);
         const preference = runtime ?? storedModel(id, c);
         const model = preference?.model ?? null;
         const efforts = effortsFor(selected);
@@ -414,8 +419,8 @@ export function stdioAdapter(
           limits: [],
           usage_observed_at: frame?.observed_at ?? null,
           models: choices,
-          loaded: !!model,
-          warning: null,
+          loaded: !!model && choices.length > 0,
+          warning: choices.length ? null : '订阅账号模型目录暂不可用，请稍后刷新',
           native_id: c.nativeId!,
           checked_at: new Date().toISOString(),
         };

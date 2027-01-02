@@ -92,6 +92,8 @@ export interface ModelSource {
   account(user: string, binding: string): ModelAccount;
   bindingFor(id: string): string;
   probe(endpoint: string, key: string): Promise<import('./types.js').AgentProviderDetection>;
+  /** Persisted grant for existing sessions, independent of model discovery. */
+  authorizedChoice?(user: string, binding: string): Pick<ModelChoice, 'id' | 'name' | 'accountName'> | undefined;
   choices(user: string, binding?: string | null, engine?: string): ModelChoice[];
   metadata?(binding: string): StoredProvider['fields'] | undefined;
   removed(binding: string): boolean;
@@ -129,7 +131,7 @@ export interface ModelSource {
 }
 export interface AccountSource extends Pick<
   ModelSource,
-  'choices' | 'account' | 'route' | 'removed' | 'metadata'
+  'choices' | 'authorizedChoice' | 'account' | 'route' | 'removed' | 'metadata'
 > {
   accepts(binding: string): boolean;
   /** Grant-aware login sources expose catalogs without exporting credentials. */

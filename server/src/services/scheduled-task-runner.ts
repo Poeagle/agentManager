@@ -544,6 +544,10 @@ async function executeTask(task: ScheduledTaskRow): Promise<ScheduledDispatch> {
   return sendToExistingSession(task, task.target_session_id);
 }
 
+export function scheduledWorkInProgress() {
+  return inFlight.size > 0 || evaluatingConditions.size > 0;
+}
+
 export function scheduleBusy(id: string) {
   return inFlight.has(id);
 }

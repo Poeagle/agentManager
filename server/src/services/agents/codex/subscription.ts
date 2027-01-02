@@ -401,6 +401,10 @@ export const codexAccounts: AccountSource = {
   usageProviders:subscriptionUsageProviders,
   accountName:binding=>subscriptionAccounts(undefined,binding.slice(9))[0]?.accountName,
   accepts: binding=>binding.startsWith('provider:_sub_'),
+  authorizedChoice(user,binding) {
+    const source=subscriptionSources(user,binding.slice(9))[0];
+    return source && {id:binding,name:source.name,accountName:source.environment.name};
+  },
   choices: (user,only) => subscriptionAccounts(user,only?.slice(9)).map(
     ({alias,name,accountName,catalog})=>({
       id:'provider:'+alias, name, ...(only?{accountName}:{}),
