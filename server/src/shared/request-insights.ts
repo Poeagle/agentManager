@@ -198,7 +198,8 @@ export interface TimelineEvent {
   after?: string;
 }
 export interface CallTrace {
-  calls: CallReading[];
+  /** Internal matching key only; timeline output uses the observed model. */
+  calls: (CallReading & { requestModel?: string })[];
   events: TimelineEvent[];
   limited: boolean;
 }

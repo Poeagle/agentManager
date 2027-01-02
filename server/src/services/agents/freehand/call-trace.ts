@@ -51,6 +51,8 @@ export function readCallTrace(home: string, remote: string): CallTrace | undefin
         result.calls.push({
           at,
           model: typeof model === 'string' && /^[\w./:@+\-]{1,128}$/.test(model) ? model : undefined,
+          ...(typeof x.request_model === 'string' && x.request_model !== model && /^[\w./:@+\-]{1,128}$/.test(x.request_model)
+            ? { requestModel: x.request_model } : {}),
           input: count(x.input_tokens),
           read: count(x.cached_tokens),
           output: count(x.output_tokens),

@@ -44,7 +44,8 @@ export function recoverTraceTools(ctx: AgentContext, series = trace(ctx)) {
   const matches=new Map<number,{row:typeof rows[number];tools?:number}>();
   for (const c of series.calls) {
     if (c.turn || c.duration==null || !c.model || c.input==null || c.read==null || c.output==null) continue;
-    const {model,input,read,output}=c;
+    const {input,read,output}=c;
+    const model=c.requestModel ?? c.model;
     const start=c.at-c.duration;
     const second=Math.floor(start/1000);
     const candidates=[second-1,second,second+1].flatMap(t=>
@@ -196,7 +197,8 @@ export function agentTimeline(
     events.push(...series.events.filter(inside));
     if (!series.calls.length) return;
     detailed.add(source);
-    for (const call of series.calls) if (inside(call)) samples.push({ ...call, source, engine });
+    for (const { requestModel: _requestModel, ...call } of series.calls)
+      if (inside(call)) samples.push({ ...call, source, engine });
   }
   for (const entry of observedTraces(q, ctx, current)) {
     if (engines.size > 64) {

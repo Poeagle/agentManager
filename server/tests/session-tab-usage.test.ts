@@ -778,13 +778,15 @@ it('recovers unique gateway tool counts only from the bound trace without moving
  const home=homeFor('freehand',native),log=new Journal(home,true);
  log.bind({owner,remote:'fixture',environment:'fixture',model:'small'});log.close();
  const dir=home+'/sessions/fixture/log';await mkdir(dir,{recursive:true});
- const model={kind:'model_call',turn:1,ts:101,latency_s:1,status:'completed',input_tokens:20,cached_tokens:10,output_tokens:2,model:'small'};
+ const model={kind:'model_call',turn:1,ts:101,latency_s:1,status:'completed',input_tokens:20,cached_tokens:10,output_tokens:2,model:'small-build',request_model:'small'};
  const rows=[model,{kind:'tool_call',turn:1,ts:101},{...model,turn:2,ts:111},{kind:'turn_end',turn:2,ts:112}];
  await writeFile(dir+'/journal.jsonl',rows.map(x=>JSON.stringify(x)).join('\n')+'\n');
  for(const [i,at] of [100000,110000,110000,120000].entries())recordApiReceipt('provider:fixture',at,'',owner,'small',
   {input_tokens:20,cached_input_tokens:10,output_tokens:2,total_tokens:22},'id'+i,undefined,undefined,
   {engine:'freehand',tab:'recover',native,project:'own',stream:true,status:'success',duration:1000});
- expect(recoverTraceTools(sessionAgentContext(getSession('recover')!))).toBe(1);
+ const ctx=sessionAgentContext(getSession('recover')!);
+ expect(getAgent('freehand').statistics.callTrace!(ctx)?.calls[0].model).toBe('small-build');
+ expect(recoverTraceTools(ctx)).toBe(1);
  expect(recoverTraceTools(sessionAgentContext(getSession('recover')!))).toBe(0);
  expect(getDb().prepare(`SELECT telemetry->>'$.tools' FROM subscription_receipts ORDER BY seq`).pluck().all()).toEqual([1,null,null,null]);
 });
