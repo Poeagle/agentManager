@@ -15,20 +15,9 @@ type UsageEngine={
  summarizeReceiptBatch?(context:string,rows:string):string;
  accountRankingOrders(text:string):string;
  allocatePeriod(text:string):string;
- encodeRows(json:string):string;
- decodeRows(csv:string):string;
- readCsv(path:string):string;
- readCsvTail?(path:string,base:string,offset:number):string|null;
- writeAtomic(path:string,temp:string,body:string):void;
- stageCsv(root:string,temp:string,prefix:string,base:string|null,body:string):string;
- commitCsv(root:string,files:string[],temp:string,manifest:string):void;
  packBlock(text:string):string;
- readSnapshot(path:string):string;
- writeSnapshot(path:string,temp:string,text:string,budget:number):number;
 };
 
-// Load one compatible ABI per worker. Never retry a failed native write using
-// the portable implementation: it may already have committed a generation.
 const library=(()=>{
  try{
   const lib=createRequire(import.meta.url)('../../../node_modules/usage-native.node') as UsageEngine;
@@ -38,8 +27,6 @@ const library=(()=>{
  }
 })();
 export const engine=library&&typeof library.resolveCandidates==='function'&&
- typeof library.accountRankingOrders==='function'&&typeof library.commitCsv==='function'&&existsSync(executable)?library:undefined;
+ typeof library.accountRankingOrders==='function'&&typeof library.packBlock==='function'&&existsSync(executable)?library:undefined;
 export const nativeScanner=engine?executable:undefined;
-// The pre-existing CSV-only library is also built for Windows.
-export const csvCodec=library&&typeof library.encodeRows==='function'?library:undefined;
 if(library&&!engine&&process.platform!=='win32')console.warn('Incomplete usage engine, run build:usage-native');

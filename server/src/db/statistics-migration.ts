@@ -129,7 +129,6 @@ export function installStatisticsStorage(db: Database.Database) {
   }
   createStatisticsStorage(db);
   createStatisticsViews(db);
-  if(oldTable(db,'codex_csv_accounts'))return;
   createUsageStorage(db);
   createUsageViews(db);
   db.exec(`CREATE INDEX IF NOT EXISTS codex_usage_detail_days ON codex_usage_records(account,day) WHERE day IS NOT NULL`);

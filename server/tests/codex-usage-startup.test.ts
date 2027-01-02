@@ -1,52 +1,7 @@
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, writeFileSync, readFileSync, symlinkSync } from 'node:fs';
-import { join } from 'node:path';
 import { it, expect, vi } from 'vitest';
 import { createTestDatabase } from './helpers/database.js';
 import { getDb, closeDb, initDb } from '../src/db/index.js';
 import { startUsageDatabase } from '../src/services/agents/codex/usage-database.js';
-import { usageCsvDirectory } from '../src/services/agents/codex/usage-csv.js';
-
-const hash = (body: string) => createHash('sha256').update(body).digest('hex');
-it('cleans verified previous generations only and reopens from SQLite without CSV', async () => {
-  const fixture = createTestDatabase();
-  try {
-    startUsageDatabase();
-    const db = getDb(),
-      root = usageCsvDirectory('native');
-    mkdirSync(root, { recursive: true });
-    const state = `state-${hash('old')}.csv`,
-      previous = join(root, 'manifest.previous.json');
-    const body = { version: 3, account: 'native', dates: {}, state };
-    writeFileSync(join(root, state), 'old');
-    writeFileSync(previous, JSON.stringify({ ...body, digest: hash(JSON.stringify(body)) }));
-    const other = join(root, 'user.csv');
-    writeFileSync(other, 'export');
-    const link = join(root, `state-${hash('export')}.csv`);
-    symlinkSync(other, link);
-    startUsageDatabase();
-    expect(existsSync(previous)).toBe(true);
-    db.prepare('INSERT INTO usage_imports VALUES(?,?,0,0,0)').run('native', hash('current'));
-    db.prepare('INSERT INTO codex_usage_file_checkpoints VALUES(?,?,?)').run(
-      'native',
-      'file',
-      '{"offset":10}',
-    );
-    closeDb();
-    await initDb(startUsageDatabase);
-    expect(existsSync(join(root, state))).toBe(false);
-    expect(existsSync(previous)).toBe(false);
-    expect(readFileSync(link, 'utf8')).toBe('export');
-    closeDb();
-    await initDb(startUsageDatabase);
-    expect(getDb().prepare('SELECT checkpoint FROM codex_usage_file_checkpoints').pluck().get()).toBe(
-      '{"offset":10}',
-    );
-    expect(existsSync(join(root, 'manifest.json'))).toBe(false);
-  } finally {
-    fixture.cleanup();
-  }
-});
 
 it('revisits the closing day when a midnight quota interval becomes eligible on the following scan', async () => {
   const fixture = createTestDatabase();
@@ -145,38 +100,6 @@ it('revisits the closing day when a midnight quota interval becomes eligible on 
   } finally {
     vi.useRealTimers();
     vi.unstubAllEnvs();
-    fixture.cleanup();
-  }
-});
-
-it('preserves the whole previous generation on a checksum failure and rejects a spoofed report', () => {
-  const fixture = createTestDatabase();
-  try {
-    startUsageDatabase();
-    const dir = usageCsvDirectory('native'),
-      reports = join(dir, '..', 'reports');
-    mkdirSync(dir, { recursive: true });
-    mkdirSync(reports);
-    const date = '2026-01-02',
-      state = `state-${hash('state')}.csv`;
-    const usage = `usage-${date}-${hash('usage')}.csv`,
-      quota = `quota-${date}-${hash('quota')}.csv`;
-    const body = { account: 'native', version: 3, state, dates: { [date]: { usage, quota } } };
-    writeFileSync(
-      join(dir, 'manifest.previous.json'),
-      JSON.stringify({ ...body, digest: hash(JSON.stringify(body)) }),
-    );
-    writeFileSync(join(dir, state), 'state');
-    writeFileSync(join(dir, usage), 'usage');
-    writeFileSync(join(dir, quota), 'changed');
-    const fake = join(reports, hash('fake') + '.report');
-    writeFileSync(fake, 'OCTO-R1\nuser-data\nOCTO-R1\n');
-    getDb().prepare('INSERT INTO usage_imports VALUES(?,?,0,0,0)').run('native', hash('current'));
-    startUsageDatabase();
-    for (const file of [state, usage, quota, 'manifest.previous.json'])
-      expect(existsSync(join(dir, file))).toBe(true);
-    expect(existsSync(fake)).toBe(true);
-  } finally {
     fixture.cleanup();
   }
 });

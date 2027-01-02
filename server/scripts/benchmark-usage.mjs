@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync,mkdirSync,writeFileSync,appendFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {encodeCsv,decodeCsv,receiptColumns,usageCodec} from '../dist/services/agents/codex/usage-csv.js';
 import {localCommandInput,stopResidentScans} from '../dist/services/agents/codex/account-transport.js';
 import {USAGE_SCAN} from '../dist/services/agents/codex/usage-scanner.js';
 
@@ -19,16 +18,6 @@ async function bench(label,run){
 }
 
 const day='2026-12-01',stamp=day+'T10:00:00.000Z';
-const rows=Array.from({length:4000},(_,i)=>[stamp,{hex:i.toString(16).padStart(64,'0')},day,'UTC',day,
- '/data/example/app'+(i%10),'example-model','fast',null,stamp,stamp,
- ...receiptColumns.slice(11,-4).map(()=>1000),JSON.stringify({_session:'fixture-'+i,_timezone:'UTC'}),
- {hex:'a'.repeat(64)},{hex:'b'.repeat(64)},1]);
-const csv=encodeCsv(receiptColumns,rows);
-assert.deepEqual(decodeCsv(csv),rows);
-console.log(usageCodec,rows.length,'rows',Buffer.byteLength(csv),'bytes');
-await bench('write CSV',()=>encodeCsv(receiptColumns,rows));
-await bench('read CSV',()=>decodeCsv(csv));
-
 const home=mkdtempSync(join(tmpdir(),'usage-speed-'));
 try{
  mkdirSync(join(home,'sessions'));

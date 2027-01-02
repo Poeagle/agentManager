@@ -1,17 +1,7 @@
 import {afterEach,expect,it} from 'vitest';
-import {encodeCsv,decodeCsv} from '../src/services/agents/codex/usage-csv.js';
 import * as transport from '../src/services/agents/codex/account-transport.js';
 
 afterEach(async()=>transport.stopResidentScans());
-
-it('matches the original JSON cell encoding for nested, quoted, unicode and nullable values',()=>{
- const rows=Array.from({length:1000},(_,i)=>[i,'中,"文\n😀\\',null,{a:[1e-10,true,'\\"'],b:i}]);
- const csv='a,b,c,d\n'+rows.map(row=>row.map(v=>'"'+JSON.stringify(v).replaceAll('"','""')+'"').join(',')+'\n').join('');
- expect(encodeCsv(['a','b','c','d'],rows)).toBe(csv);
- expect(decodeCsv(csv)).toEqual(rows);
- expect(()=>decodeCsv(csv.slice(0,-1))).toThrow();
- expect(()=>decodeCsv(csv+'"\n')).toThrow();
-});
 
 it('reuses the scanner but isolates requests, restarts on configuration changes and shuts down',async()=>{
  const script=`import sys,os,json

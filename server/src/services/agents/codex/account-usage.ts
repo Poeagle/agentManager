@@ -126,7 +126,7 @@ export function initAccountUsage(){
  db.exec(`INSERT OR IGNORE INTO codex_usage_day_versions(account,day,revision)
    SELECT account,'*',hex(randomblob(16)) FROM codex_usage_snapshots WHERE initialized=1`);
  // Deleted providers no longer appear in the collector's inventory. Only a
- // valid catalog authorizes discarding their pending exports, never the ledger.
+ // valid catalog authorizes discarding their pending interval updates, never the ledger.
  db.transaction(()=>{
   if(!db.prepare("SELECT 1 FROM settings WHERE key='agent_management_codex'").get())return;
   const stale=db.prepare("SELECT account FROM codex_usage_csv_pending WHERE account GLOB 'provider:*'").pluck().all() as string[];

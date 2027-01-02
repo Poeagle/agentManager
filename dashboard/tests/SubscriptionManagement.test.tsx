@@ -136,14 +136,14 @@ it('shows a generation failure when the startup report is unavailable',async()=>
  expect(screen.queryByText('所选范围暂无用量记录')).not.toBeInTheDocument();
 });
 it('keeps logs and cache identifiers out of report text and tooltips',async()=>{
- mockReport({sources:[{environment:'Fixture',history:['/fixture/.codex/sessions','/fixture/.codex/archived_sessions'],cache:'/fixture/usage-csv/account'}],usage:{storage:{kind:'csv',path:'/fixture/usage-csv/account'},progress:{files_complete:6},initialized:true,partial:false,checked_at:null,timezone:'UTC',rows:[]}});
+ mockReport({sources:[{environment:'Fixture',history:['/fixture/.codex/sessions','/fixture/.codex/archived_sessions'],cache:'/fixture/agentmanager.db'}],usage:{storage:{kind:'database',path:'/fixture/agentmanager.db'},progress:{files_complete:6},initialized:true,partial:false,checked_at:null,timezone:'UTC',rows:[]}});
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  const view=render(<QueryClientProvider client={client}><Account id="sources" name="Sources"/></QueryClientProvider>);
  try{await screen.findByText('已更新');expect(screen.getByRole('dialog',{name:'Usage'}).innerHTML).not.toContain('/fixture/');expect(screen.queryByText(/读取 6 个文件/)).toBeNull();expect(screen.queryByRole('progressbar')).toBeNull();}finally{view.unmount();client.clear();}
 });
 
-it.each(['csv','database'] as const)('hides %s storage paths even when expanding the collection timestamp',async kind=>{
- const path=kind==='csv'?'/data/usage-csv/account':'/data/agentmanager.db';
+it('hides database storage paths even when expanding the collection timestamp',async()=>{
+ const path='/data/agentmanager.db',kind='database';
  mockReport({usage:{storage:{kind,path},initialized:true,partial:false,checked_at:'2026-11-14T08:00:00Z',timezone:'UTC',rows:[]}});
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});const view=render(<QueryClientProvider client={client}><Account id="storage" name="Storage"/></QueryClientProvider>);
  try{

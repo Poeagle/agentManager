@@ -1,6 +1,6 @@
 # 用量统计修复验证记录
 
-当前统计以 SQLite 为准，使用 `npm --prefix server run test:usage-native` 验证迁移、重启、账号报表及额度分摊。以下为旧版历史记录，其中 CSV 专项已退役。
+当前统计以 SQLite 为准，使用 `npm --prefix server run test:usage-native` 验证启动、重启、账号报表及额度分摊。以下为旧版历史记录，其中 CSV 专项已退役。
 
 验证分支：`feat/usage-period-csv`。本轮验证同时包含主分支已有的附件、编辑器与批量输入修复，避免覆盖并行任务的改动。
 
@@ -66,11 +66,11 @@ flowchart LR
 | 周周期分配 | 同上 | 中位 91 ms |
 | 月周期分配 | 同上 | 中位 91 ms |
 
-性能测试命令：`npm --prefix server test -- --run tests/codex-usage-csv.test.ts tests/codex-quota-periods.test.ts -t 'archives 100000|handles large' --disableConsoleIntercept`。项目/模型分母汇总采用单次遍历，避免反复复制增长数组。
+性能测试命令：`npm --prefix server test -- --run tests/codex-quota-periods.test.ts -t 'handles large' --disableConsoleIntercept`。项目/模型分母汇总采用单次遍历，避免反复复制增长数组。
 
 ## 存储与恢复边界
 
-CSV 位于数据库同目录 `usage-csv/<账号 ID 的 SHA-256>/`。当天请求和额度采样、历史小时归档、账号小时观测变化由同代 manifest 原子发布，并保留上一代。SQLite 采集、请求身份去重和跨 Engine 索引继续保留，作为兼容与恢复来源；这次并非完全移除 SQLite。
+现行存储与恢复方式见[SQLite 用量账本](codex-account-usage.md#sqlite-用量账本)。
 
 可读 JSONL 支持停机补采；已经删除的原始文件不能凭空恢复。停机期间的周额度历史读数无法通过当前接口回补，不将重启后的读数差伪装成逐小时精确扣费。跨界拆分和项目分配是参考估算。
 

@@ -1,6 +1,5 @@
 import {execFileSync} from 'node:child_process';
-import {createHash} from 'node:crypto';
-import {appendFileSync,mkdirSync,mkdtempSync,readFileSync,renameSync,rmSync,statSync,writeFileSync} from 'node:fs';
+import {appendFileSync,mkdirSync,mkdtempSync,renameSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach,describe,expect,it} from 'vitest';
@@ -140,31 +139,5 @@ describe.skipIf(!engine&&!nativeScanner&&process.env.npm_lifecycle_event!=='test
   const leaves=[a,{...a,tokens:{total_tokens:35,output_tokens:null}},{tokens:{total_tokens:2},estimated_usd:null}];
   const summary=JSON.parse(engine!.summarizePeriods(JSON.stringify([['2026-12-19',null,['k','app','/app'],leaves,true]]),false,5000));
   expect(summary.periods[0]).toEqual({date:'2026-12-19',project_count:1,...aggregateMetrics(leaves)});
- });
-
- it('appends changed snapshot blocks, bounds growth, checks corruption and repairs a torn tail',()=>{
-  const path=join(directory(),'cache'),temp=path+'.tmp';
-  const stable=Array.from({length:12000},(_,i)=>createHash('sha256').update(String(i)).digest('hex')).join('');
-  const save=(n:number)=>engine!.writeSnapshot(path,temp,stable+String(n),1600000);
-  const size=save(0);
-  const next=save(1);
-  expect(next).toBeGreaterThan(size);
-  expect(next-size).toBeLessThan(size/3);
-  expect(engine!.readSnapshot(path)).toEqual(stable+'1');
-  appendFileSync(path,'torn');
-  expect(()=>engine!.readSnapshot(path)).toThrow();
-  for(let i=2;i<12;i++)save(i);
-  expect(statSync(path).size).toBeLessThanOrEqual(1600000);
-  expect(engine!.readSnapshot(path)).toEqual(stable+'11');
- });
-
- it('leaves a committed manifest readable when a staged file is missing',()=>{
-  const home=directory(),file=engine!.stageCsv(home,'first.tmp','state-',null,'x\n"1"\n');
-  engine!.commitCsv(home,[file],'second.tmp','first');
-  expect(()=>engine!.commitCsv(home,['missing'],'third.tmp','second')).toThrow();
-  expect(readFileSync(join(home,'manifest.json'),'utf8')).toBe('first');
-  expect(engine!.readCsv(join(home,file))).toBe('[[1]]');
-  appendFileSync(join(home,file),'torn');
-  expect(()=>engine!.stageCsv(home,'append.tmp','state-',file,'new')).toThrow();
  });
 });

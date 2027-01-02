@@ -383,8 +383,7 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
     for(const row of revisions.iterate({account}) as Iterable<{day:number;n:number;requests:number;last:number}>)
       evidence.set(row.day,JSON.stringify([row.n,row.requests,row.last]));
   }
-  // CSV identified a closed date by its content hash. On SQLite the
-  // collector tracks local dates and the write triggers also cover repairs
+  // The collector tracks local dates and the write triggers also cover repairs
   // to individual receipts, even if the monetary total stays unchanged.
   const dayVersions=new Map<string,string>();
   const windows=new Map<number,string>();
