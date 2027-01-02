@@ -1,3 +1,4 @@
+import { excludesSearch, rememberSearchText } from '../services/history-filter.js';
 import { agentForSession } from '../services/agents/index.js';
 import { sessionAgentId } from '../services/agents/registry.js';
 import { createHash } from 'node:crypto';
@@ -14,6 +15,7 @@ import { sessionAgentContext, sessionWorkspacePath } from '../services/agents/se
 import { nativeConversationId, sessionReadBinding } from '../services/session-identity.js';
 import { sessionRecordArchiveState, sessionRecordDeletionState } from '../services/session-record-deletion.js';
 import { readConversation, type ConversationMessage } from '../services/conversation-reader.js';
+import { withHistoryRead } from '../services/history-read-limit.js';
 import { stat } from 'node:fs/promises';
 import { nativeConversationFile } from '../services/prompt-context.js';
 import { searchDocuments, nativeSearchPage, searchPrepared } from '../services/history-index.js';
@@ -109,7 +111,7 @@ export async function search(
   const { cursor, files } = body;
   if (cursor && cursor.native !== native) return null;
   const query = parseSearch(body.query);
-  const artifacts = media===undefined && sessionWorkspacePath(session) ? tabArtifactDirectory(id) : undefined;
+  const artifacts = media === undefined && sessionWorkspacePath(session) ? tabArtifactDirectory(id) : undefined;
   if (cursor?.archive) {
     if (!archive) return null;
     const page = await searchPrevious(
@@ -131,7 +133,13 @@ export async function search(
       partial: state === 'failed' ? '部分归档暂不可用' : state === 'pending' ? '历史归档中' : undefined,
     };
   }
-  const page = await nativePage(session, present, cursor, media);
+  const page = await nativePage(
+    session,
+    present,
+    cursor,
+    media,
+    turns?.global && !files && !cursor ? query : undefined,
+  );
   if (!page) return null;
   const { generation, hasMore, before, partial, prepared } = page;
   if (turns) for (const row of page.rows) turns.native.push({ ...row, text: row.text.slice(0, 601), cursor });
@@ -143,8 +151,10 @@ export async function search(
         read: async () => row.text,
       }));
   const hits = prepared
-    ? searchPrepared(prepared, query, !!files, !!media)
-    : await searchDocuments(id, docs, query, files);
+    ? await searchPrepared(prepared, query, !!files, !!media)
+    : docs.length
+      ? await searchDocuments(id, docs, query, files)
+      : { rows: [], links: [] };
   return {
     ...hits,
     native,
@@ -157,46 +167,59 @@ export async function search(
         : null,
   };
 }
-async function nativePage(session: Session, present: Present, cursor?: SearchRequest['cursor'], media?: boolean) {
+async function nativePage(
+  session: Session,
+  present: Present,
+  cursor?: SearchRequest['cursor'],
+  media?: boolean,
+  filter?: ReturnType<typeof parseSearch>,
+) {
   const id = session.id,
     native = nativeConversationId(session);
   if (cursor && (cursor.archive || cursor.native !== native)) return null;
   const source = { ...session, cli_type: sessionAgentId(session), project_path: sessionWorkspacePath(session) };
   // Channel receipts can change independently of the native file.
-  const file = session.project_id ? await nativeConversationFile(source).catch(() => null) : null;
-  const revision = async () =>
-    file
-      ? stat(file.path, { bigint: true })
-          .then((s) =>
-            JSON.stringify([
-              media,
-              sessionReadBinding(session),
-              file.path,
-              String(s.ino),
-              String(s.size),
-              String(s.ctimeNs),
-            ]),
-          )
+  const history = agentForSession(session).history;
+  const file = session.project_id && history.file ? await nativeConversationFile(source).catch(() => null) : null;
+  const revision = async () => {
+    if (!session.project_id) return;
+    const value = file
+      ? await stat(file.path, { bigint: true })
+          .then((s) => `${file.path}:${s.dev}:${s.ino}:${s.size}:${s.ctimeNs}`)
           .catch(() => undefined)
-      : undefined;
+      : await history.searchRevision?.(sessionAgentContext(session)).catch(() => undefined);
+    return value && JSON.stringify([media, sessionReadBinding(session), value]);
+  };
   const stamp = await revision();
   let page = stamp ? nativeSearchPage(id, stamp, cursor?.before) : undefined;
   let partial: string | undefined;
+  const key = id + '\0native';
+  if (!page && stamp && filter && (await excludesSearch(key, stamp, filter)))
+    return { rows: [], before: undefined, hasMore: false, generation: null, partial, prepared: [] };
   if (!page) {
-    const data = await readConversation(source, {
-      before: cursor?.before,
-      limit: 80,
-      plainText: true,
-      ...(media && { includeGeneratedImages: true }),
-    });
+    const data = await withHistoryRead(() =>
+      readConversation(source, {
+        before: cursor?.before,
+        limit: 80,
+        plainText: true,
+        ...(media && { includeGeneratedImages: true }),
+      }),
+    );
     if (cursor && data.reset) return null;
     if (!data.available && native) partial = '部分原生记录暂不可读';
     const rows = present(id, native, data.messages)
       .flatMap((m) => publicRow(m, media && id) ?? [])
       .reverse();
     page = { rows, before: data.messages[0]?.id, hasMore: data.has_more, generation: data.generation ?? null };
-    if (data.available && stamp && stamp === (await revision()))
+    if (data.available && stamp && stamp === (await revision())) {
       page = nativeSearchPage(id, stamp, cursor?.before, page) ?? page;
+      if (filter && !page.hasMore && page.prepared)
+        rememberSearchText(
+          key,
+          stamp,
+          page.prepared.map((item) => (item.names ? item.visible + ' ' + item.names : item.visible)),
+        );
+    }
   }
   const { generation, hasMore, before } = page;
   if ((cursor && generation !== cursor.generation) || (hasMore && (!before || before === cursor?.before))) return null;
@@ -213,7 +236,8 @@ export function warmConversationSearch(session: Session, present: Present) {
   setImmediate(async () => {
     try {
       await warmTabHistory(session.id);
-      if (!session.project_id || !agentForSession(session).history.file) return;
+      const history = agentForSession(session).history;
+      if (!session.project_id || (!history.file && !history.searchRevision)) return;
       let cursor: SearchRequest['cursor'];
       for (let n = 0; n < 8; n++) {
         const current = getSession(session.id);

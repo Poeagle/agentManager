@@ -178,6 +178,14 @@ Stop that process and verify the port was released after the run.
 
 ## History scanner
 
+### Agent history load test
+
+Run `HISTORY_LOAD_AGENTS=1000 npm --prefix server test -- tests/history-load.test.ts --reporter verbose` in an isolated worktree. Use `HISTORY_LOAD_DIVERSE=1` as well for a cache pressure run with low repetition. The fixture accepts 2–1,000 agents. It starts a temporary loopback service with its own database and key. Only native file discovery is mocked. Each agent has 50 current messages and 50 messages in a previous encrypted conversation, 2,000 characters each. The default generator repeats mixed Chinese and identifier text within each message. The alternative uses random base64 text. Neither distribution estimates real-world token counts.
+
+The test follows `history.global` dialogue cursors through MCP over HTTP. It checks full coverage, a fresh random miss, an exact quoted miss and a unique hit in the oldest archived turn of the final agent with the correct answer. Compare the first request, the total across all pages, and the page latency distribution separately. The first scan includes loading and indexing. The next scan may start background threads. The test repeats warm lookups, overlaps two scans and reports 50 warm `history.find` requests. A client on the same event loop samples project reads during the scan and fails on HTTP errors. Check loop delay alongside these timings because requests scheduled during a stall can start late. Peak RSS includes the test runner and fixture generation. Timing is diagnostic and depends on machine load and how much fits in memory.
+
+### Native history reader
+
 The serial history worker uses TypeScript to find candidate byte ranges before decoding JSON. The adapter still decides which rows and messages are public. The worker inspects only the bytes actually read, wipes its reusable 4 MiB buffer between requests and keeps the 32 and 128 MiB windows request-local. Reader queue saturation and timeout still return temporary unavailability.
 
 Run `npm --prefix server test -- tests/history-scan.test.ts tests/prompt-context.test.ts` for both file adapters. Use `npm --prefix server run bench:history` to compare whole-window decoding and byte filtering in separate processes. Each variant alternates recent messages and completed turns. Each of three rounds includes six warmups and 300 uncached reads. Check output equality, P95, P99, CPU per request and peak process RSS for dense and long records. This measures file reading and decoding, excluding API and queue time.

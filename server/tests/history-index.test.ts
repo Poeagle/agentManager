@@ -123,3 +123,52 @@ it('stops cold archive searches at the last requested match without indexing the
     expect(result.rows.map((r) => r.id)).toEqual(['0', '2', '3']);
   }
 });
+
+it('excludes only verified misses on the same revision, retaining fuzzy matches and evicting on deletion', async () => {
+  const { rememberSearchText, excludesSearch, startHistoryFilters } = await import('../src/services/history-filter.js');
+  const stop = startHistoryFilters();
+  try {
+    const key = 'compact\0native';
+    const miss = parseSearch('xyz');
+    expect(await excludesSearch(key, 'a', miss)).toBe(false);
+    rememberSearchText(key, 'a', ['闲中间聊', 'ＡＰＩ', '🌊 文件.png']);
+    expect(await excludesSearch(key, 'a', miss)).toBe(true);
+    for (const term of ['闲聊', 'api', '🌊', '文件.png', 'from:ai'])
+      expect(await excludesSearch(key, 'a', parseSearch(term))).toBe(false);
+    expect(await excludesSearch(key, 'a', parseSearch('"闲聊"'))).toBe(true);
+    expect(await excludesSearch(key, 'b', miss)).toBe(false);
+    dropHistoryIndex('compact');
+    expect(await excludesSearch(key, 'a', miss)).toBe(false);
+  } finally {
+    await stop();
+  }
+});
+
+it('releases history read slots on failures, rejects overflow and cancels expired waits', async () => {
+  const { withHistoryRead } = await import('../src/services/history-read-limit.js');
+  const { vi } = await import('vitest');
+  vi.useFakeTimers();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const active = Array.from({ length: 4 }, () => withHistoryRead(() => gate));
+  const read = vi.fn(async () => true);
+  try {
+    const waiting = Promise.allSettled(Array.from({ length: 96 }, () => withHistoryRead(read)));
+    await expect(withHistoryRead(read)).rejects.toMatchObject({ statusCode: 503 });
+    await vi.advanceTimersByTimeAsync(801);
+    expect((await waiting).every((r) => r.status === 'rejected')).toBe(true);
+  } finally {
+    release();
+    await Promise.all(active);
+    vi.useRealTimers();
+  }
+  expect(read).not.toHaveBeenCalled();
+  await expect(
+    withHistoryRead(async () => {
+      throw Error('failed');
+    }),
+  ).rejects.toThrow('failed');
+  await expect(withHistoryRead(read)).resolves.toBe(true);
+});

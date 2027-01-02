@@ -302,7 +302,7 @@ Codex 继续连接独立 Engine。Claude、openCode、dsh、Pi 和 Freehand 用 
 - 宿主断开后保留在途工作，空闲且没有平台连接时退出。更新适配器代码前应等任务完成并正常重启 Web 服务。停止任务、关闭会话、终止宿主或引擎、整机重启仍可能结束本轮。离线数据库维护前须同时确认独立宿主已经退出。
 - 回归覆盖 `agent-runner.test.ts`、`managed-stdio.test.ts` 和 `claude-shutdown.test.ts`。测试默认在进程内使用模拟引擎。跨进程用例显式启动隔离宿主，结束时核对退出和 Socket 释放。
 
-`history.read()` 支持服务端分页；`history.file` 是可选的本地文件策略。
+`history.read()` 支持服务端分页；`history.file` 是可选的本地文件策略。其他存储可通过 `history.searchRevision` 返回公开消息的版本标识。受管标准输入输出适配器核对 SQLite 主文件和 WAL 的身份、大小与变更时间。版本缺失、变化或绑定变化时重新从原生记录读取。
 提供 SDK/HTTP 历史的 Agent 无须伪造 rollout 路径、UUID 或本地 JSONL。
 原生会话标识允许不透明字符串。
 

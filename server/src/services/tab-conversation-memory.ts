@@ -1,4 +1,6 @@
+import { excludesSearch, rememberSearchText } from './history-filter.js';
 import { prepareSearchRow, searchPrepared, type PreparedRow, historySignature, searchDocuments, dropHistoryIndex, warmHistoryIndex } from './history-index.js';
+import { withHistoryRead } from './history-read-limit.js';
 import { turnAt,type TurnLookup } from './history-turns.js';
 import { messageFiles } from './agent-artifacts.js';
 import { parseBriefContext } from '../shared/conversation-brief.js';
@@ -627,7 +629,7 @@ function applyBoundaries(index: Index, rows: ReturnType<typeof pendingBoundaries
   }
 }
 
-function archiveMessageId(source:number, id:string) {
+export function archiveMessageId(source: number, id: string) {
   return source + '-' + createHash('sha256').update(id).digest('hex').slice(0, 32);
 }
 
@@ -920,7 +922,7 @@ export function warmTabHistory(id: string): Promise<void> {
   const pending = warming.get(path);
   if (pending) return pending;
   if (warming.size >= 2) return Promise.resolve();
-  const work = loadSnapshot(path).finally(() => warming.delete(path));
+  const work = withHistoryRead(() => loadSnapshot(path)).finally(() => warming.delete(path));
   warming.set(path, work);
   return work;
 }
@@ -1009,9 +1011,17 @@ export async function searchPrevious(
   const id = context.session.id!,
     path = tabPath(id);
   const snapshot = await currentSnapshot(path);
-  const archive = snapshot?.index ?? (await readIndex(path));
-  if (!snapshot && archive.entries.length) void warmTabHistory(id).catch(() => {});
-  const current = includeCurrent ? undefined : archive.sources.find((s) => s.key === sourceKey(context))?.number;
+  const key = id + '\0archive';
+  const stamp =
+    !snapshot && turns?.global && !before && !files && includeCurrent
+      ? await searchStamp(path, archiveEncryptionEnabled())
+      : undefined;
+  const revision = stamp && JSON.stringify([path, stamp, media, archiveEncryptionEnabled()]);
+  if (revision && (await excludesSearch(key, revision, query))) return { rows: [], links: [], before: null };
+  const archive = snapshot?.index ?? (await withHistoryRead(() => readIndex(path)));
+  if (!snapshot && !turns?.global && archive.entries.length) void warmTabHistory(id).catch(() => {});
+  const current = archive.sources.find((s) => s.key === sourceKey(context))?.number;
+  if (turns) turns.currentSource = current;
   let end = before ? archivePositions(archive).byId.get(before) : archive.entries.length;
   if (end === undefined) return null;
   // Reuse a verified index across sparse pages. Keep dense-result cursors
@@ -1022,7 +1032,7 @@ export async function searchPrevious(
     let bytes = 0;
     while (end > 0 && entries.length < scanLimit) {
       const entry = archive.entries[end - 1];
-      if (parseInt(entry.id, 10) === current) {
+      if (!includeCurrent && parseInt(entry.id, 10) === current) {
         end--;
         continue;
       }
@@ -1034,20 +1044,32 @@ export async function searchPrevious(
     if (!entries.length) return { rows: [], links: [], before: null };
     let result;
     if (snapshot?.rows.has(entries.at(-1)!.id)) {
-      result = searchPrepared(
+      result = await searchPrepared(
         entries.map((e) => snapshot.rows.get(e.id)!),
         query,
         files,
         media,
       );
     } else {
-      const file = await openRegular(dialogueFile(path, archive));
-      try {
-        const docs = archivedDocs(path, entries, pageReader(file, path, !!archive.encrypted, entries), media);
-        result = await searchDocuments(id, docs, query, files);
-      } finally {
-        await file.close();
-      }
+      result = await withHistoryRead(async () => {
+        const file = await openRegular(dialogueFile(path, archive));
+        try {
+          const docs = archivedDocs(path, entries, pageReader(file, path, !!archive.encrypted, entries), media);
+          const texts = revision && !end && !batch && bytes <= 1024 * 1024 ? ([] as string[]) : undefined;
+          const hits = await searchDocuments(id, docs, query, files, 'preview', undefined, texts);
+          // A role, date or signature filter can skip rows. Only a complete,
+          // unchanged archive may rule out a later query.
+          if (
+            revision &&
+            texts?.length === archive.entries.length &&
+            stamp === (await searchStamp(path, !!archive.encrypted))
+          )
+            rememberSearchText(key, revision, texts);
+          return hits;
+        } finally {
+          await file.close();
+        }
+      });
     }
     if (end && !result.rows.length && !result.links.length && batch < 15 && performance.now() - started < 50) continue;
     if (turns && result.rows.length) {
@@ -1057,14 +1079,16 @@ export async function searchPrevious(
         read: async () => {
           const cached = snapshot?.rows.get(entry.id);
           if (cached) return cached.row.text;
-          const handle = await openRegular(dialogueFile(path, archive));
-          try {
-            const read = pageReader(handle, path, !!archive.encrypted, [entry]);
-            const buffer = await read(entry, Math.min(entry.bytes, 16384));
-            return new StringDecoder('utf8').write(buffer);
-          } finally {
-            await handle.close();
-          }
+          return withHistoryRead(async () => {
+            const handle = await openRegular(dialogueFile(path, archive));
+            try {
+              const read = pageReader(handle, path, !!archive.encrypted, [entry]);
+              const buffer = await read(entry, Math.min(entry.bytes, 16384));
+              return new StringDecoder('utf8').write(buffer);
+            } finally {
+              await handle.close();
+            }
+          });
         },
       });
       const { byId } = archivePositions(archive);

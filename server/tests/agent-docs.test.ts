@@ -5805,6 +5805,8 @@ it('returns the question and final together from either side of a turn across na
   for (const stage of ['native', 'cold', 'warm']) {
     if (stage === 'cold') {
       await captureTabConversationMemory(sessionAgentContext(manager.getSession(tabId)!));
+      // Both sources include this turn before in-place compaction removes it.
+      expect(await find('共同词')).toMatchObject({ complete: true, results: [{ kind: 'final' }] });
       getDb().prepare("UPDATE sessions SET native_session_id='after-switch' WHERE id=?").run(tabId);
       reader.mockResolvedValue({
         ...fixture,
@@ -5863,4 +5865,101 @@ it('keeps an older precise match ahead of a page of newer fuzzy hits and can res
   const next = await find(first.more[0].cursor);
   expect(next.complete).toBe(true);
   expect(new Set([...first.results, ...next.results].map((item) => item.text)).size).toBe(17);
+});
+
+it('reuses authorized journal pages across searches and refreshes them after an append in WAL mode', async () => {
+  const { Journal, homeFor } = await import('../src/services/agents/stdio/history.js');
+  const engine = getAgent('freehand');
+  const id = 'journal-search',
+    native = '0e982382-6be3-4810-b135-9fc33826aea8';
+  tab(id, owner, 'p', 'freehand');
+  getDb().prepare("UPDATE sessions SET native_session_id=?,agent_environment_id='fixture' WHERE id=?").run(native, id);
+  const log = new Journal(homeFor('freehand', native), true);
+  try {
+    log.bind({ owner, remote: 'fixture', model: 'fixture', environment: 'fixture' });
+    log.save({ id: 'a'.repeat(32), text: '第一次查询', timestamp: null, role: 'user' });
+    const read = vi.spyOn(engine.history, 'read');
+    const { search } = await import('../src/routes/history-search.js');
+    const session = manager.getSession(id)!;
+    const find = (query: string) => search(session, false, { query }, (_id, _native, rows) => rows, true);
+    expect(await find('第一次')).toMatchObject({ rows: [{ text: '第一次查询' }] });
+    expect(await find('查询')).toMatchObject({ rows: [{ text: '第一次查询' }] });
+    expect(read).toHaveBeenCalledTimes(1);
+    log.save({ id: 'b'.repeat(32), text: '新答复', timestamp: null, role: 'assistant', phase: 'final' });
+    expect(await find('答复')).toMatchObject({ rows: [{ text: '新答复' }] });
+    await expect(
+      search({ ...session, created_by_user_id: other }, false, { query: '查询' }, (_id, _native, rows) => rows, true),
+    ).rejects.toThrow(/归属/);
+  } finally {
+    log.close();
+  }
+});
+
+it('starts the full authorized dialogue batch and its archives without waiting on slower native readers', async () => {
+  const archives = await import('../src/services/tab-conversation-memory.js');
+  const previous = vi.spyOn(archives, 'searchPrevious');
+  for (let i = 0; i < 24; i++) tab('parallel-' + i, owner, 'q');
+  let resume!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const read = vi.spyOn(history, 'readConversation').mockImplementation(async () => {
+    await gate;
+    return {
+      available: true,
+      generation: 'fixture',
+      has_more: false,
+      reset: false,
+      statistics: [],
+      metadata: null,
+      cache_drops: [],
+      messages: [],
+    };
+  });
+  const request = app
+    .inject({
+      url: base + '/memory/global',
+      headers: header('dev-one'),
+      query: { project_id: 'q', q: '并行', category: 'dialogue' },
+    })
+    .then((r) => r.json());
+  try {
+    await vi.waitFor(() => {
+      expect(read).toHaveBeenCalledTimes(4);
+      expect(previous).toHaveBeenCalledTimes(24);
+    });
+    // Ordinary routes must still succeed while every search slot is held.
+    expect((await app.inject({ url: base + '/projects', headers: header('dev-one') })).statusCode).toBe(200);
+  } finally {
+    resume();
+    await request;
+  }
+  expect(read).toHaveBeenCalledTimes(24);
+  expect(await request).toMatchObject({ scanned: 24, next_cursor: expect.any(String) });
+});
+
+it('rechecks every owner after concurrent reads before returning any result', async () => {
+  tab('transfer-a', owner, 'q');
+  tab('transfer-b', owner, 'q');
+  vi.spyOn(history, 'readConversation').mockImplementation(async (session) => {
+    if (session.id === 'transfer-a')
+      getDb().prepare("UPDATE sessions SET created_by_user_id=? WHERE id='transfer-b'").run(other);
+    return {
+      available: true,
+      generation: 'fixture',
+      has_more: false,
+      reset: false,
+      statistics: [],
+      metadata: null,
+      cache_drops: [],
+      messages: [{ id: 'a'.repeat(32), role: 'user', timestamp: null, text: 'restricted phrase' }],
+    };
+  });
+  const response = await app.inject({
+    url: base + '/memory/global',
+    headers: header('dev-one'),
+    query: { project_id: 'q', q: 'restricted', category: 'dialogue' },
+  });
+  expect(response.statusCode).toBe(403);
+  expect(response.body).not.toContain('restricted phrase');
 });

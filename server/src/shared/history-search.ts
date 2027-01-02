@@ -69,17 +69,21 @@ export function plain(value: string) {
 }
 function fuzzy(text: string, term: string): SearchMatch['hits'] | undefined {
   if (term.length < 2 || term.length > 48) return;
+  // Most candidates fail after one or two characters. Materialize offsets
+  // only for a complete match, even when searching a long page of text.
+  const positions = new Array<number>(term.length);
   for (let i = text.indexOf(term[0]); i >= 0; i = text.indexOf(term[0], i + 1)) {
-    const hits: SearchMatch['hits'] = [[i, i + 1]];
-    let at = i + 1;
-    for (let j = 1; j < term.length; j++) {
-      const offset = text.slice(at, at + 9).indexOf(term[j]);
-      if (offset < 0) break;
-      at += offset;
-      hits.push([at, at + 1]);
-      at++;
+    positions[0] = i;
+    let at = i + 1,
+      j = 1;
+    for (; j < term.length; j++) {
+      const end = Math.min(text.length, at + 9);
+      const code = term.charCodeAt(j);
+      while (at < end && text.charCodeAt(at) !== code) at++;
+      if (at === end) break;
+      positions[j] = at++;
     }
-    if (hits.length === term.length) return hits;
+    if (j === term.length) return positions.map((pos) => [pos, pos + 1]);
   }
 }
 export function readingMatch(value: string, terms: string[], quoted: string[] = [], folded = false): SearchMatch | null {

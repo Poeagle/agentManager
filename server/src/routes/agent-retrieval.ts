@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { sessionPresenter } from '../services/session-labels.js';
 import { z } from 'zod';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import { userCanReadArchivedOwnedSession, userProjectIds } from '../auth.js';
+import { sessionToolAccessLookup, userCanReadArchivedOwnedSession, userProjectIds } from '../auth.js';
 import { getDb } from '../db/index.js';
 import { agentDocsTabAccessible } from '../services/agent-docs.js';
 import { workingMemory } from '../services/agent-working-memory.js';
@@ -21,6 +21,8 @@ import {
   channelConversationForSession,
   privateKnowledgeAllowedForTab,
 } from '../services/platform-ai/channel-tabs.js';
+import { archiveMessageId } from '../services/tab-conversation-memory.js';
+import { withHistoryRead } from '../services/history-read-limit.js';
 import { turnAt, type TurnLookup, type TurnPart } from '../services/history-turns.js';
 import {
   searchInput,
@@ -56,8 +58,8 @@ export function retrievalTarget(actor: Actor, id: string) {
 }
 // A batch checks the source once before and after the scan. Each target still
 // has independent ownership, channel, project and deletion checks at both ends.
-function ownedTarget(actor: Actor, id: string) {
-  const target = getSession(id);
+function ownedTarget(actor: Actor, id: string, access?: ReturnType<typeof sessionToolAccessLookup>) {
+  const target = access ? access.session(id) : getSession(id);
   if (
     !target ||
     target.created_by_user_id !== actor.userId ||
@@ -69,7 +71,7 @@ function ownedTarget(actor: Actor, id: string) {
     const channel = channelConversationForSession(id);
     if (!channel || !canReadChannelConversation(channel, actor.userId)) return;
   }
-  if (!agentDocsTabAccessible(target) && !userCanReadArchivedOwnedSession(actor.userId, id)) return;
+  if (!agentDocsTabAccessible(target, 'read', access) && !userCanReadArchivedOwnedSession(actor.userId, id)) return;
   return target;
 }
 export function stillReadable(actor: Actor, prior: Session) {
@@ -270,15 +272,13 @@ export function registerAgentRetrieval(app: FastifyInstance, scope: (req: Fastif
     const scanned: Session[] = [];
     const more: Record<string, unknown>[] = [];
     const started = Date.now();
-    let before = mark.before,
-      position = 0;
     // Use the same order before slicing a dense page and when merging agents.
     const time = (value: unknown) => (typeof value === 'string' ? Date.parse(value) || 0 : 0);
     function compareHits(a: Record<string, unknown>, b: Record<string, unknown>) {
       return (scores.get(a) ?? 40) - (scores.get(b) ?? 40) || time(b.timestamp) - time(a.timestamp);
     }
-    async function inspect(id: string) {
-      const target = ownedTarget(actor, id);
+    async function inspect(id: string, access?: ReturnType<typeof sessionToolAccessLookup>) {
+      const target = ownedTarget(actor, id, access);
       if (!target || (project_id && target.project_id !== project_id)) return;
       scanned.push(target);
       const label = { tab_id: id, project_id: target.project_id, name: present(target).tab_name };
@@ -315,7 +315,9 @@ export function registerAgentRetrieval(app: FastifyInstance, scope: (req: Fastif
         // listing can always be paged directly for unusually wide trees.
         for (let step = 0; step < 5 && folders.length && !reply.raw.destroyed; step++) {
           const { directory, offset, skip } = folders.shift()!;
-          const list = await listArtifacts(id, directory, offset, () => reply.raw.destroyed).catch(() => null);
+          const list = await withHistoryRead(() =>
+            listArtifacts(id, directory, offset, () => reply.raw.destroyed),
+          ).catch(() => null);
           if (!list) {
             more.push({ tab_id: id, action: 'artifacts', directory, partial: '目录不可用' });
             continue;
@@ -342,54 +344,64 @@ export function registerAgentRetrieval(app: FastifyInstance, scope: (req: Fastif
         for (const item of folders) deferred(item.directory, item.offset);
       }
       if ((!history && !files && !attachments && category !== 'artifacts') || mark.directory !== undefined) return;
-      const turns: TurnLookup = { native: [], pairs: new Map() };
-      const matches: { row: SearchPage['rows'][number]; cursor?: SearchCursor }[] = [];
-      const links = new Set<string>();
+      const turns: TurnLookup = { global: !tab_id, native: [], pairs: new Map() };
       const limit = local ? 12 : 6;
-      let cursor = mark.page;
       const native = nativeConversationId(target);
-      // Rank a bounded batch before slicing. A full page of recent fuzzy hits
-      // should not hide a precise archived answer. Resume within the same batch.
-      for (let step = 0; step < (local ? 20 : 8) && !reply.raw.destroyed; step++) {
-        const page = await search(
-          target,
-          true,
-          { query: q, files, cursor },
-          presentConversationMessages,
-          media,
-          turns,
-        ).catch(() => undefined);
-        if (
-          !cursor?.archive &&
-          (page === undefined || (page && (!page.native || (page.partial && !page.rows.length))))
-        ) {
-          if (!page || page.partial) more.push({ tab_id: id, partial: page?.partial ?? '部分原生记录暂不可读' });
-          cursor = { native, archive: true, generation: null, fallback: true };
-          continue;
+      // Native pages and prior sessions have independent cursors. Only steps
+      // within a single source depend on the preceding result.
+      async function scan(start?: SearchCursor) {
+        let cursor = start;
+        const archive = !!start?.archive;
+        const matches: { row: SearchPage['rows'][number]; cursor?: SearchCursor }[] = [];
+        const links: string[] = [];
+        let unavailable = false;
+        for (let step = 0; step < (local ? 20 : 8) && !reply.raw.destroyed; step++) {
+          const page = await search(
+            target!,
+            true,
+            { query: q, files, cursor },
+            presentConversationMessages,
+            media,
+            turns,
+          ).catch(() => undefined);
+          if (!page) {
+            more.push({ tab_id: id, partial: page === undefined ? '部分对话暂不可读' : '对话已变化，请重新检索' });
+            unavailable = true;
+            cursor = undefined;
+            break;
+          }
+          if (page.partial) {
+            more.push({ tab_id: id, action: 'search', mode: 'fulltext', partial: page.partial });
+            unavailable = true;
+          }
+          for (const row of page.rows) {
+            if (!history && !row.files?.some((file) => file.store === (attachments ? 'attachments' : 'artifacts')))
+              continue;
+            matches.push({ row, cursor });
+          }
+          links.push(...page.links);
+          cursor = page.next?.archive === archive ? page.next : undefined;
+          if (!cursor || (archive && matches.length >= limit) || Date.now() - started > 800) break;
         }
-        if (!page) {
-          more.push({ tab_id: id, partial: page === undefined ? '部分对话暂不可读' : '对话已变化，请重新检索' });
-          cursor = undefined;
-          break;
-        }
-        if (page.partial) more.push({ tab_id: id, action: 'search', mode: 'fulltext', partial: page.partial });
-        for (const row of page.rows) {
-          if (!history && !row.files?.some((file) => file.store === (attachments ? 'attachments' : 'artifacts')))
-            continue;
-          matches.push({ row, cursor });
-        }
-        for (const path of page.links) links.add(path);
-        const inArchive = cursor?.archive;
-        cursor = page.next ?? undefined;
-        if (!cursor) break;
-        // If compaction removed the original messages from the active history,
-        // also consult this binding's retained archive on a native miss.
-        if (!inArchive && cursor.archive && !mark.page && !matches.length) cursor = { ...cursor, fallback: true };
-        if ((inArchive && matches.length >= limit) || Date.now() - started > 800) break;
+        return { matches, links, cursor, unavailable };
       }
+      const pages = mark.page
+        ? [await scan(mark.page)]
+        : await Promise.all([scan(), scan({ native, archive: true, generation: null, fallback: true })]);
+      const unavailable = !mark.page?.archive && pages[0].unavailable;
+      const links = new Set(pages.flatMap((page) => page.links));
+      const matches = pages.flatMap((page) => page.matches);
+      // An in-place compaction can leave the same message in both sources.
+      // Deduplicate by immutable message identity, never by similar text.
+      const source = turns.currentSource;
+      const duplicates = new Set<string>();
+      if (source !== undefined)
+        for (const { row } of matches)
+          if (!row.id.startsWith('archive-')) duplicates.add('archive-' + archiveMessageId(source, row.id));
       const chronological = turns.native.reverse();
       const positions = new Map(chronological.map((row, i) => [row.id, i]));
       const ranked = matches
+        .filter(({ row }) => !duplicates.has(row.id))
         .map(({ row, cursor }) => {
           const at = positions.get(row.id);
           const turn =
@@ -422,7 +434,7 @@ export function registerAgentRetrieval(app: FastifyInstance, scope: (req: Fastif
       for (const { row, cursor, turn, score } of unique.slice(skip, skip + limit)) {
         const item = {
           ...label,
-          kind: cursor?.fallback && cursor.generation === null ? 'archive' : row.kind,
+          kind: unavailable && cursor?.archive ? 'archive' : row.kind,
           role: row.kind === 'user' ? 'user' : 'assistant',
           phase: row.kind,
           text: row.text,
@@ -438,33 +450,25 @@ export function registerAgentRetrieval(app: FastifyInstance, scope: (req: Fastif
       for (const path of [...links].slice(Math.max(0, skip - unique.length), Math.max(0, skip + limit - unique.length)))
         results.push({ ...label, kind: 'link', path });
       const within = skip + limit < unique.length + links.size;
-      if (within || cursor) {
+      if (within)
         more.push({
           tab_id: id,
           action,
-          cursor: next({
-            before: 1,
-            project: 0,
-            tab: id,
-            page: within ? mark.page : cursor,
-            skip: within ? skip + limit : 0,
-          }),
+          cursor: next({ before: 1, project: 0, tab: id, page: mark.page, skip: skip + limit }),
         });
-      }
+      else
+        for (const { cursor } of pages)
+          if (cursor) more.push({ tab_id: id, action, cursor: next({ before: 1, project: 0, tab: id, page: cursor }) });
     }
-    for (; position < Math.min(24, targets.length) && !reply.raw.destroyed; position += 4) {
-      const group = targets.slice(position, Math.min(position + 4, 24));
-      const reports = await Promise.allSettled(group.map((t) => inspect(t.id)));
-      reports.forEach((result, i) => {
-        if (result.status === 'rejected' && scanned.some((s) => s.id === group[i].id))
-          more.push({ tab_id: group[i].id, partial: '检索未完成' });
-      });
-      before = group.at(-1)!.position;
-      if (results.length >= 16 || Date.now() - started > 800) {
-        position += group.length;
-        break;
-      }
-    }
+    const group = targets.slice(0, 24);
+    const access = group.length > 1 ? sessionToolAccessLookup(group.map((t) => t.id)) : undefined;
+    const reports = await Promise.allSettled(group.map((t) => inspect(t.id, access)));
+    reports.forEach((result, i) => {
+      if (result.status === 'rejected' && scanned.some((s) => s.id === group[i].id))
+        more.push({ tab_id: group[i].id, partial: '检索未完成' });
+    });
+    const before = group.at(-1)?.position ?? mark.before;
+    const position = group.length;
     if (tab_id && !scanned.length) return reply.code(404).send({ error: '找不到 agent' });
     const scopes =
       tab_id || !include('memory') || filter.role || filter.after !== undefined
@@ -490,12 +494,14 @@ export function registerAgentRetrieval(app: FastifyInstance, scope: (req: Fastif
           partial: data.body_search_limited,
         });
     }
+    // Never reuse the authorization snapshot across asynchronous reads.
+    const recheck = scanned.length > 1 ? sessionToolAccessLookup(scanned.map((s) => s.id)) : undefined;
     const current = local ? new Set<string>() : userProjectIds(actor.userId);
     if (
       (local ? !stillReadable(actor, actor.source) : !canRetrieve(actor)) ||
       (media && !fileAllowed(actor)) ||
       scanned.some((s) => {
-        const now = ownedTarget(actor, s.id);
+        const now = ownedTarget(actor, s.id, recheck);
         return !now || sessionReadBinding(now) !== sessionReadBinding(s);
       }) ||
       searched.some((id) => id && !current.has(id))

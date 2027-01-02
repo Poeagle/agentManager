@@ -1,3 +1,4 @@
+import {startHistoryFilters} from './history-filter.js';
 import {setIndexRunner,type IndexTask} from './history-index.js';
 import {scanBytes} from './history-scan.js';
 import {createServiceReader} from './service-reader.js';
@@ -118,6 +119,7 @@ let historyReader:ReturnType<typeof createServiceReader<HistoryWorkerQuery,Histo
 export function startHistoryReads(){
   if(historyReader)throw new Error('History reader already running');
   const reader=historyReader=createServiceReader<HistoryWorkerQuery,HistoryWorkerResult>('history-tail-worker',512);
+  const stopFilters = startHistoryFilters();
   let sequence=0;
   setIndexRunner(async index=>{
     const reply=await reader.run('index:'+ ++sequence,{index});
@@ -126,7 +128,7 @@ export function startHistoryReads(){
   });
   return async()=>{
     if(historyReader===reader){historyReader=undefined;setIndexRunner();}
-    await reader.stop();
+    await Promise.all([reader.stop(),stopFilters()]);
   };
 }
 

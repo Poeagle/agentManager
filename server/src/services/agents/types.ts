@@ -704,6 +704,8 @@ export interface ProjectConversation {
   model:string|null;
 }
 export interface AgentHistoryPort {
+  /** Non-file readers can identify an unchanged public history without reading messages. */
+  searchRevision?(context: AgentContext): Promise<string | undefined>;
   listProject?(path:string):ProjectConversation[];
   read(
     context: AgentContext,

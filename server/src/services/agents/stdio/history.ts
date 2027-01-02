@@ -3,6 +3,7 @@ import { conversationMessageId } from '../../conversation-reader.js';
 import { publicTokenCounters, tokenFields, type ConversationUsage } from '../../conversation-usage.js';
 import Database from 'better-sqlite3';
 import { join, dirname } from 'node:path';
+import { stat } from 'node:fs/promises';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { config } from '../../../config.js';
 import { NATIVE_SESSION_ID_RE } from '../native-identifiers.js';
@@ -305,6 +306,25 @@ export function storedModel(agent: string, c: AgentContext) {
     log.close();
   }
 }
+// A live writer can append or reuse WAL frames without touching the main file.
+// Check both identities around a verified page read, including checkpoint/removal.
+export async function searchRevision(agent: string, context: AgentContext) {
+  if (!context.nativeId || !NATIVE_SESSION_ID_RE.test(context.nativeId)) return;
+  const path = join(homeFor(agent, context.nativeId), 'public.sqlite');
+  const stamp = async (file: string) => {
+    const s = await stat(file, { bigint: true });
+    return `${s.dev}:${s.ino}:${s.size}:${s.ctimeNs}`;
+  };
+  const [main, wal] = await Promise.all([
+    stamp(path),
+    stamp(path + '-wal').catch((error) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    }),
+  ]);
+  return JSON.stringify([path, main, wal]);
+}
+
 export function readPage(agent: string, c: AgentContext, q: AgentHistoryQuery) {
   if (!c.nativeId || !NATIVE_SESSION_ID_RE.test(c.nativeId)) return null;
   const path = homeFor(agent, c.nativeId);

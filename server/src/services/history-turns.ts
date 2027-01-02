@@ -4,6 +4,8 @@ type Member = Pick<SearchRow, 'id' | 'kind' | 'turnKey'>;
 export type TurnPart = { id: string; cursor?: SearchCursor; read: () => Promise<string> };
 export type Turn = { question?: TurnPart; answer?: TurnPart };
 export type TurnLookup = {
+  global?: boolean;
+  currentSource?: number;
   native: (SearchRow & { cursor?: SearchCursor })[];
   pairs: Map<string, Turn>;
 };

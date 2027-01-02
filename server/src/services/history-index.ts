@@ -1,3 +1,4 @@
+import { dropSearchText } from './history-filter.js';
 import Database from 'better-sqlite3';
 import {
   searchInput,
@@ -108,6 +109,7 @@ export function dropHistoryIndex(tab: string) {
       pageBytes -= value.size;
       pages.delete(key);
     }
+  dropSearchText(tab);
   void dispatchIndex({drop:tab});
 }
 function evict(tab:string) {
@@ -278,11 +280,16 @@ export function prepareSearchRow(row: SearchRow) {
 }
 export type PreparedRow = ReturnType<typeof prepareSearchRow>;
 
-export function searchPrepared(rows: Iterable<PreparedRow>, query: SearchQuery, files: boolean, media: boolean) {
+export async function searchPrepared(rows: Iterable<PreparedRow>, query: SearchQuery, files: boolean, media: boolean) {
   const hits: SearchPage['rows'] = [],
     links: string[] = [];
   const chars = query.terms.join('');
+  let slice = performance.now();
   outer: for (const item of rows) {
+    if (performance.now() - slice >= 3) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      slice = performance.now();
+    }
     const { row, visible, folded, names, bits } = item;
     if (!matchesFilter(query, row.kind === 'user' ? 'user' : 'assistant', row.timestamp)) continue;
     if (!files || !item.overflow)
@@ -334,6 +341,7 @@ export async function searchDocuments(
   files = false,
   mode: 'preview' | 'literal' | 'fulltext' = 'preview',
   maxRows?: number,
+  scannedText?: string[],
 ) {
   const rows: SearchPage['rows'] = [],
     links: string[] = [];
@@ -396,6 +404,7 @@ export async function searchDocuments(
       }
     }
     let text = mode !== 'preview' ? raw : plain(doc.kind === 'user' ? searchInput(raw) : raw);
+    if (scannedText) scannedText.push(doc.files?.length ? text + ' ' + doc.files.map((f) => f.name).join(' ') : text);
     // Exact FTS hits still need verification (grams can occur far apart).
     let match;
     if (literal !== undefined) {
