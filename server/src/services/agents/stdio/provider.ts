@@ -16,11 +16,12 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { AgentContext } from '../types.js';
 
-function failureMessage(result: Response, delegated: boolean, chat: boolean, kind: string, direct: boolean, messages: boolean) {
+export function failureMessage(result: Response, delegated: boolean, chat: boolean, kind: string, direct: boolean, messages: boolean) {
   const status = result.status;
   const stage = delegated ? result.headers.get('x-octo-provider-stage') : null;
   const prefix = 'Provider 请求失败（HTTP ' + status + '）';
   if (stage === 'expired_grant') return prefix + ' · '+kind+' 订阅授权失效，请重新登录该账号';
+  if (stage === 'refresh_after_401') return prefix + ' · 上游返回 HTTP 401 后订阅凭证刷新失败，未重发请求';
   if (stage === 'authorization') return prefix + ' · 订阅授权或刷新失败，请检查账号和认证服务';
   if (stage === 'connection') return prefix + ' · 上游连接中断，提交结果未知，请先核对执行记录';
   if (stage === 'bridge') return prefix + ' · 本机协议转换失败，请检查服务日志';

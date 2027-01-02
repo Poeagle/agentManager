@@ -259,6 +259,7 @@ it('shows individual wait intervals without fetching restricted or expired bodie
     admission_ms: 8,
     gateway_ms: 0,
     upstream_headers_ms: 120,
+    pool_wait_ms: 90,
     first_event_ms: 320,
     first_token_ms: 901,
     duration_ms: 2345,
@@ -286,7 +287,8 @@ it('shows individual wait intervals without fetching restricted or expired bodie
     const timing = screen.getByRole('region', { name: '分段耗时' });
     expect([...timing.querySelectorAll('dd')].map((el) => el.textContent)).toEqual([
       '0 ms',
-      '120 ms',
+      '90 ms',
+      '30 ms',
       '200 ms',
       '581 ms',
     ]);

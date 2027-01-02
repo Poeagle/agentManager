@@ -265,6 +265,17 @@ export function freehandCodec(macMode?: ExecutionMode): RpcCodec {
   };
 }
 
+export function managedRuntime(platform:NodeJS.Platform,host:boolean,exists=existsSync) {
+  const mac = platform === 'darwin';
+  const sandbox = mac ? '/usr/bin/sandbox-exec' : '/usr/bin/bwrap';
+  if (!mac && platform !== 'linux') throw Error('平台托管的 Freehand 仅支持 macOS 和 Linux');
+  if (!host && !exists(sandbox))
+    throw Error(mac ? 'macOS 沙箱缺少 /usr/bin/sandbox-exec' : 'Linux 沙箱缺少 /usr/bin/bwrap，请安装 bubblewrap');
+  if (!exists(command()) || !exists(join(root(), 'bin/python3')))
+    throw Error('Freehand 需要独立的 freehand-ai 0.2.1 Python 环境');
+  return {mac,sandbox};
+}
+
 export const freehand: Driver = {
   nativeMessages: true,
   proxyReason: 'unverified-runtime',
@@ -311,12 +322,7 @@ export const freehand: Driver = {
     const { context, gateway, remote } = setup;
     const home = realpathSync(setup.home);
     const host = setup.executionMode === 'host';
-    const mac = process.platform === 'darwin';
-    const sandbox = mac ? '/usr/bin/sandbox-exec' : '/usr/bin/bwrap';
-    if ((!mac && process.platform !== 'linux') || (!host && !existsSync(sandbox)))
-      throw Error('Freehand 需要 macOS sandbox-exec 或 Linux bubblewrap');
-    if (!existsSync(command()) || !existsSync(join(root(), 'bin/python3')))
-      throw Error('Freehand 需要独立的 freehand-ai 0.2.1 Python 环境');
+    const {mac,sandbox}=managedRuntime(process.platform,host);
     const project = realpathSync(context.projectPath!);
     const venv = realpathSync(root());
     if (

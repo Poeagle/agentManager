@@ -24,6 +24,8 @@ test('compact workspace preserves readable labels, activity details and keyboard
   const {user} = await auth.json();
   await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});
   const projects: Array<{id:string;name:string}> = [];
+  const schedules:string[]=[];
+  try {
   for (const name of ['dolphindb_manager','backuprestore','octoally-app','xeleQuote','modulepublish']) {
     const path = join(process.cwd(),'.test-data','e2e','compact',name);
     mkdirSync(path,{recursive:true});
@@ -59,11 +61,13 @@ test('compact workspace preserves readable labels, activity details and keyboard
     name: '会话绑定验证', prompt: 'fixture', schedule_kind: 'interval', schedule_value: '60', timezone: 'UTC', enabled: false,
   } });
   expect(schedule.ok()).toBeTruthy();
+  schedules.push((await schedule.json()).task.id);
   const secondSchedule = await page.request.post('/api/scheduled-tasks', { data: {
     project_id: projects[0].id, target_type: 'existing', target_session_id: 'compact-23',
     name: '同一 agent 的停用任务', prompt: 'fixture', schedule_kind: 'interval', schedule_value: '60', timezone: 'UTC', enabled: false,
   } });
   expect(secondSchedule.ok()).toBeTruthy();
+  schedules.push((await secondSchedule.json()).task.id);
   await page.request.put('/api/user-state/app',{data:{value:{projectTabs:projects.map(project=>({projectId:project.id,projectName:project.name})),activeTab:`project-${projects[0].id}`}}});
   await page.request.put(`/api/user-state/${encodeURIComponent(`project:${projects[0].id}`)}`,{data:{value:{
     activeMode:'terminal',terminalInstances:labels.map((label,index)=>({id:`compact-${index}`,label,customLabel:label})),
@@ -633,6 +637,18 @@ test('compact workspace preserves readable labels, activity details and keyboard
     await page.request.delete(`/api/sessions/${session.id}`);
   }
 
+  } finally {
+    for (const id of schedules) await page.request.delete('/api/scheduled-tasks/'+id);
+    for (const project of projects) {
+      const result=await page.request.get('/api/sessions?project_id='+project.id);
+      const {sessions}=await result.json();
+      for (const row of sessions) {
+        if (row.project_id===project.id && row.id.startsWith('compact-'))
+          expect((await page.request.delete('/api/sessions/'+row.id)).ok()).toBeTruthy();
+      }
+      expect((await page.request.delete('/api/projects/'+project.id)).ok()).toBeTruthy();
+    }
+  }
 });
 
 test('toggles nested agents after refresh and keeps children visible when the parent closes', async ({ page }) => {

@@ -151,6 +151,8 @@ it('classifies every registered API route and rejects obsolete dashboard operati
       {endpoint_id:'GET /api/agent-management/customer-keys/:id/calls',invoke:true}]);
     expect(catalog.describe('GET /api/agent-management/customer-keys/:id/calls',{settings:'write'})?.parameters)
       .toContain('upstream_headers_ms');
+    expect(catalog.describe('GET /api/agent-management/customer-keys/:id/calls',{settings:'write'})?.parameters)
+      .toContain('pool_wait_ms');
     expect(catalog.search('客户 Key 逐次调用记录',{settings:'write'},1,'GET')).toMatchObject([
       {endpoint_id:'GET /api/agent-management/customer-keys/:id/calls',invoke:true}]);
     const content = 'GET /api/agent-management/customer-keys/:id/calls/:call';

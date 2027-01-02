@@ -16,6 +16,7 @@ test('conversation controls share the project toolbar and rich content remains n
   writeFileSync(join(projectPath,'etc','security','limits.conf'),'fixture\n'.repeat(33)+'anchor-line\n'+'fixture\n'.repeat(66));
   const {project}=await(await page.request.post('/api/projects',{data:{name:'Reading controls',path:projectPath}})).json();
   const {session}=await(await seedConversation(page, project.id)).json();
+  try {
   const native='019ff001-9999-7999-8999-999999999999';const dir=join(root,'home/.codex/sessions');mkdirSync(dir,{recursive:true});const log=join(dir,`rollout-reading-${native}.jsonl`);
   let ordinal=0;const entry=(type:string,payload:unknown)=>JSON.stringify({type,timestamp:new Date(Date.UTC(2026,9,29,10,0,ordinal++)).toISOString(),payload})+'\n';
   const code=`const result = ${JSON.stringify('长代码需要横向滚动'.repeat(20))};\nconsole.log(result);`;
@@ -856,7 +857,11 @@ test('conversation controls share the project toolbar and rich content remains n
   const old=global.getByRole('button',{name:/问题 2：分析第/});
   await expect(old).toBeVisible();
   const reads:string[]=[];
-  page.on('request',request=>{if(request.url().includes('/conversation'))reads.push(request.url());});
+  const targetPath='/api/sessions/'+encodeURIComponent(session.id)+'/conversation';
+  page.on('request',request=>{
+    const url=new URL(request.url());
+    if(url.pathname===targetPath || url.pathname.startsWith(targetPath+'/')) reads.push(url.pathname+url.search);
+  });
   await old.click();
   const windowDialog=page.getByRole('dialog',{name:'原消息与上下文'});
   await expect(windowDialog.getByText('问题 2',{exact:true})).toBeInViewport();
@@ -869,7 +874,10 @@ test('conversation controls share the project toolbar and rich content remains n
   await input.fill('from:me "新增历史消息 118"');
   await expect(global.getByRole('button',{name:'新增历史消息 118'})).toBeVisible();
   await page.keyboard.press('Escape');
-  await page.request.delete(`/api/sessions/${session.id}`);
+  } finally {
+    await page.request.delete(`/api/sessions/${session.id}`);
+    await page.request.delete(`/api/projects/${project.id}`);
+  }
 });
 
 test('linked thumbnails sit eight pixels apart on wide screens and wrap by their painted size', async ({page}) => {

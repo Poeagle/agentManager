@@ -2843,3 +2843,44 @@ it('backs off failed standby, rechecks admin access and releases an expired manu
     vi.useRealTimers();
   }
 });
+
+it('records subscription pool wait independently of response time',async()=>{
+  const {subscriptionDispatcher,createSubscriptionDispatcher}=await import('../src/services/agents/codex/subscription-transport.js');
+  const key=await subscriptionKey();
+  const single=createSubscriptionDispatcher(1);
+  const dispatch=vi.spyOn(subscriptionDispatcher,'dispatch').mockImplementation(single.dispatch.bind(single));
+  let release!:()=>void, arrived!:()=>void;
+  const held=new Promise<void>(resolve=>{release=resolve;});
+  const ready=new Promise<void>(resolve=>{arrived=resolve;});
+  const http=createServer(async(req,res)=>{
+    req.resume();
+    arrived();
+    await held;
+    res.writeHead(200,{'content-type':'text/event-stream'});
+    res.end('data: {"type":"response.completed","response":{}}\n\n');
+  });
+  http.listen(0,'127.0.0.1');
+  await once(http,'listening');
+  const origin='http://127.0.0.1:'+(http.address() as any).port;
+  upstream.mockImplementation((_url,init)=>network(origin+'/responses',init));
+  try {
+    const first=send(key,question).then(r=>r.statusCode);
+    await ready;
+    const second=send(key,question).then(r=>r.statusCode);
+    await vi.waitFor(()=>expect(dispatch).toHaveBeenCalledTimes(2));
+    await new Promise(resolve=>setTimeout(resolve,60));
+    release();
+    expect(await first).toBe(200);
+    expect(await second).toBe(200);
+    const page=await app.inject({url:url+'/'+key.id+'/calls',headers:{cookie:admin}});
+    const [queued,free]=page.json().calls;
+    expect(free.pool_wait_ms).toBe(0);
+    expect(queued.pool_wait_ms).toBeGreaterThanOrEqual(50);
+    expect(queued.upstream_headers_ms).toBeGreaterThanOrEqual(queued.pool_wait_ms);
+  } finally {
+    release();
+    dispatch.mockRestore();
+    await single.destroy();
+    await new Promise(resolve=>http.close(resolve));
+  }
+});

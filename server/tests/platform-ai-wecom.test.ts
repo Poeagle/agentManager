@@ -20,7 +20,8 @@ import { authHook, createSession, createUser, setProjectToolAccess } from '../sr
 import { closeDb, getDb, initDb } from '../src/db/index.js';
 import { platformAiRoutes } from '../src/routes/platform-ai.js';
 import { getBotTransport } from '../src/services/platform-ai/channel-runtime.js';
-import { compactText, decodeCallback, deliverMessage, getChannel, saveChannel } from '../src/services/platform-ai/channels.js';
+import { acceptChannelMessage } from '../src/services/platform-ai/ingress.js';
+import { compactText, decodeCallback, decodeQqMessage, deliverMessage, getChannel, saveChannel } from '../src/services/platform-ai/channels.js';
 import { publishMessage } from '../src/services/platform-ai/live.js';
 import { enqueueNotice, receiveMessage, getConversation, trackTask } from '../src/services/platform-ai/store.js';
 import { WecomBotManager } from '../src/services/platform-ai/wecom-bot.js';
@@ -417,6 +418,159 @@ function channelNativeFixture(answer: (sessionId:string,text:string,clientId:str
     return true;
   });
 }
+
+it.each(['qq', 'wecom_bot'] as const)('replies before a single delegated task finishes and delivers its result once (%s)', async kind => {
+  vi.mocked(channelSession.readOrQueueChannelReport).mockRestore();
+  const channel = kind === 'qq'
+    ? saveChannel({name:'QQ fixture',kind,enabled:true,config:{app_id:'fixture',transport:'websocket'},secrets:{app_secret:'fixture'}})
+    : bot();
+  bind(channel.id);
+  const sent: Array<{content:string; message?:string}> = [];
+  vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+    if (url.includes('getAppAccessToken')) return Response.json({access_token:'fixture'});
+    const body = JSON.parse(options.body as string);
+    const path = new URL(url).pathname;
+    expect(path).toBe('/v2/groups/fixture-group/messages');
+    sent.push({content:body.markdown.content,message:body.msg_id});
+    return Response.json({id:'fixture-receipt'});
+  });
+  if (kind === 'wecom_bot') {
+    manager.start();
+    await connected(channel.id);
+  }
+  const db = getDb();
+  db.prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('dispatch-project','Dispatch',?,?)").run(databaseDir,member);
+  setProjectToolAccess({projectId:'dispatch-project',userId:member,canSession:true,canTerminal:true,sessionClients:['codex'],grantedBy:admin});
+  db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,agent_id,native_session_id,created_by_user_id)
+    VALUES('project-worker','dispatch-project','Worker','running','session','codex','codex','worker-native',?)`).run(member);
+  vi.spyOn(sessionManager,'spawnSession').mockImplementation(async id => {
+    db.prepare("UPDATE sessions SET native_session_id='coordinator-native',status='running' WHERE id=?").run(id);
+  });
+  const engine = getAgent('codex');
+  vi.spyOn(engine.runtime,'read').mockImplementation(async context => ({
+    source:'fixture',session_id:context.nativeId,state:'idle',observed_at:null,last_activity_at:null,reason:'',
+  }));
+  vi.spyOn(engine.input,'hasQueuedFollowUp').mockResolvedValue(false);
+  const messages: AgentMessage[] = [];
+  vi.spyOn(conversationReader,'readConversation').mockResolvedValue({
+    messages,metadata:null,cache_drops:[],statistics:[],reset:false,generation:'fixture',available:true,has_more:false,
+  });
+  const followup = '现在进展如何？';
+  const submit = vi.spyOn(engine.input,'submit').mockImplementation(async (context,content,clientId) => {
+    if (context.nativeId === 'worker-native') return true;
+    if (!clientId) throw Error('Missing channel input receipt');
+    messages.push({id:'input-'+clientId,role:'user',text:content,client_id:clientId,turn_id:clientId,timestamp:null,
+      queued:content === followup});
+    return content === followup ? 'queued' : true;
+  });
+  async function receive(id: string, content: string) {
+    const inboundCount = () => db.prepare('SELECT count(*) FROM platform_ai_messages WHERE external_id=?').pluck().get(id);
+    if (kind === 'qq') {
+      const event = decodeQqMessage({op:0,t:'GROUP_AT_MESSAGE_CREATE',
+        d:{id,group_openid:'fixture-group',author:{member_openid:'wx-member'},content}})!;
+      expect(acceptChannelMessage(channel,event).duplicate).toBe(false);
+      expect(acceptChannelMessage(channel,event).duplicate).toBe(true);
+    } else {
+      const frame = inbound(id,'wx-member','fixture-group');
+      frame.body.text.content = content;
+      send(frame); send(frame);
+      await expect.poll(inboundCount).toBe(1);
+    }
+    expect(inboundCount()).toBe(1);
+    return db.prepare('SELECT id,conversation_id FROM platform_ai_messages WHERE external_id=?').get(id) as
+      {id:string;conversation_id:string};
+  }
+  async function tick() { worker.tick(); await worker.drain(); }
+  async function waitForInput(id: string) {
+    await expect.poll(async () => {
+      await tick();
+      return messages.some(row => row.client_id === id);
+    }).toBe(true);
+  }
+  const first = await receive('dispatch-input','把检查交给项目 agent');
+  await waitForInput(first.id);
+  const coordinator = getConversation(first.conversation_id)!.session_id!;
+  async function reconcile() {
+    channelSession.wakeChannelSession(coordinator);
+    await channelSession.reconcileChannelSession(coordinator,Date.now());
+    await tick();
+  }
+  const post = (id: string, payload: object) => app.inject({
+    method:'POST',url:'/api/agent-docs/messages',payload,headers:{
+      authorization:'Bearer '+agentDocsLaunch(sessionManager.getSession(id)!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION,
+    },
+  });
+  const task = {request_id:'single-dispatch',target_tab_ids:['project-worker'],intent:'task',text:'检查并回传'};
+  const dispatch = await post(coordinator,task);
+  expect(dispatch.json().result.results[0]).toMatchObject({status:'submitted'});
+  expect((await post(coordinator,task)).json()).toEqual(dispatch.json());
+  const reply_to = dispatch.json().result.results[0].message_id;
+  const partial = '已交给项目 agent，收到结果后会回报。';
+  const firstFinal = '项目 agent 已收到检查任务。';
+  const followupFinal = '检查仍在进行。';
+  const progress = '项目进展：已完成第一项检查。';
+  const final = '项目结论：全部通过。';
+  const finalStreams = () => frames.filter(frame => frame.body?.stream?.finish)
+    .map(frame => [frame.headers.req_id,frame.body.stream.content]);
+  const proactive = () => frames.filter(frame => frame.cmd === 'aibot_send_msg').map(frame => frame.body.markdown.content);
+  function assistant(turn: string, phase: 'commentary' | 'final', content: string) {
+    messages.push({id:phase+'-'+turn,role:'assistant',turn_id:turn,phase,text:content,timestamp:null});
+  }
+  assistant(first.id,'commentary',partial);
+  await reconcile();
+  if (kind === 'qq') expect(sent.map(row=>row.content)).toEqual([partial]);
+  else await expect.poll(() => frames.filter(frame => frame.body?.stream?.content === partial)
+    .map(frame => [frame.headers.req_id,frame.body.stream.finish]), {timeout:3000}).toEqual([['request-dispatch-input',false]]);
+
+  const second = await receive('ordinary-followup',followup);
+  await waitForInput(second.id);
+  expect(messages.find(row=>row.client_id===second.id)?.queued).toBe(true);
+  assistant(first.id,'final',firstFinal);
+  await reconcile();
+  messages.find(row=>row.client_id===second.id)!.queued = false;
+  assistant(second.id,'final',followupFinal);
+  await reconcile();
+  expect(db.prepare("SELECT count(*) FROM agent_docs_handoffs WHERE reply_to=? AND intent='result'").pluck().get(reply_to)).toBe(0);
+  if (kind === 'qq') expect(sent.map(row=>row.content)).toEqual([partial,firstFinal,followupFinal]);
+  else expect(finalStreams()).toEqual([['request-dispatch-input',firstFinal],['request-ordinary-followup',followupFinal]]);
+
+  async function report(intent: 'progress' | 'result', result: string) {
+    const payload = {request_id:'project-'+intent,reply_to,intent,text:result};
+    const reply = await post('project-worker',payload);
+    expect(reply.json().result.results[0]).toMatchObject({status:'stored'});
+    expect((await post('project-worker',payload)).json()).toEqual(reply.json());
+    await tick();
+    await tick();
+    const evaluation = messages.find(row=>row.role==='user' && row.text.includes(result));
+    expect(evaluation?.client_id).toBeTruthy();
+    assistant(evaluation!.client_id!,'final',result);
+    await reconcile();
+  }
+  await report('progress',progress);
+  await report('result',final);
+  const duplicate = await post('project-worker',{request_id:'duplicate-result',reply_to,intent:'result',text:'第二份结论'});
+  expect(duplicate.json().result.results[0]).toMatchObject({status:'rejected',code:'result_already_reported'});
+  await reconcile();
+
+  if (kind === 'qq') {
+    expect(sent.map(row=>row.content)).toEqual([partial,firstFinal,followupFinal,expect.stringContaining(progress),expect.stringContaining(final)]);
+    expect(sent.slice(0,3).map(row=>row.message)).toEqual(['dispatch-input','dispatch-input','ordinary-followup']);
+    expect(db.prepare(`SELECT json_extract(reply_context,'$.kind') AS kind FROM platform_ai_outbox
+      WHERE conversation_id=? AND dedupe_key LIKE 'channel-handoff%'`).all(first.conversation_id))
+      .toEqual([{kind:null},{kind:null}]);
+    expect(JSON.parse(getConversation(first.conversation_id)!.reply_context).kind).toBe('group');
+  } else {
+    expect(finalStreams()).toEqual([['request-dispatch-input',firstFinal],['request-ordinary-followup',followupFinal]]);
+    expect(proactive()).toEqual([expect.stringContaining(progress),expect.stringContaining(final)]);
+  }
+  expect(submit.mock.calls.filter(([context])=>context.nativeId==='worker-native')).toHaveLength(1);
+  expect(submit.mock.calls.filter(([,text])=>text===followup)).toHaveLength(1);
+  expect(db.prepare("SELECT intent FROM agent_docs_handoffs WHERE reply_to=? ORDER BY rowid").all(reply_to))
+    .toEqual([{intent:'progress'},{intent:'result'}]);
+  expect(db.prepare(`SELECT status,json_extract(reply_context,'$.sent_at') AS sent_at FROM platform_ai_outbox
+    WHERE conversation_id=? ORDER BY rowid`).all(first.conversation_id)).toEqual(
+      Array.from({length:kind==='qq'?5:4},()=>({status:'sent',sent_at:expect.any(String)})));
+});
 
 describe('WeCom quoted notification direct routing',()=>{
  it.each(['continue','ambiguous','uncertain','stale','unknown-route'])('routes a normal turn with references to delivered notices: %s', async scenario => {

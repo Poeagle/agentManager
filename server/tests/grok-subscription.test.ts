@@ -294,3 +294,45 @@ it('reads the weekly Grok allowance and refreshes a rejected token once', async 
     db.cleanup();
   }
 });
+
+it('reports delegated bridge stages and never replays an uncertain request',async()=>{
+  const {failureMessage}=await import('../src/services/agents/stdio/provider.js');
+  const db = createTestDatabase();
+  const app = Fastify();
+  try {
+    updateAgentManagement('codex', current => ({
+      ...current,
+      providers: [{ id: 'grok', name: 'Grok', kind: 'responses', enabled: true, fields: {
+        baseUrl: 'https://cli-chat-proxy.grok.com/v1', protocol: 'responses', authMode: 'grok_subscription',
+      } }],
+    }));
+    saveGrokCredential('grok', { accessToken: 'fixture', refreshToken: 'fixture', expiresAt: Date.now() + 3600000, email: '' });
+    await app.register(codexProviderProxyPlugin, { prefix: '/api' });
+
+    const send=()=>app.inject({method:'POST',url:'/api/codex-providers/grok/v1/responses',
+      headers:{authorization:'Bearer '+deriveAgentSecret('codex-responses-bridge:grok')},
+      payload:{model:'grok-4.7',input:'fixture',stream:false}});
+    for(const [mode,count,message] of [
+      ['initial',0,/授权或刷新失败/],['retry',1,/401.*刷新失败/],
+      ['http',1,/上游服务返回 HTTP 502/],['network',1,/连接中断.*未知/],['ok',1,null],
+    ] as const){
+      saveGrokCredential('grok',{accessToken:'fixture',refreshToken:'fixture',
+        expiresAt:Date.now()+(mode==='initial'?1:3600000),email:''});
+      let posts=0;
+      vi.stubGlobal('fetch',vi.fn(async(url)=>{
+        if (!String(url).includes('/responses')) return new Response('private',{status:503});
+        posts++;
+        if(mode==='network') throw new Error('private');
+        return mode==='ok'?Response.json({output:[]}):new Response('private',{status:mode==='retry'?401:502});
+      }));
+      const result=await send();
+      expect(posts,mode).toBe(count);
+      expect(result.statusCode,mode).toBe(message?502:200);
+      if(message){
+        const response=new Response(null,{status:502,headers:{'x-octo-provider-stage':String(result.headers['x-octo-provider-stage'])}});
+        expect.soft(failureMessage(response,true,false,'Grok',false,false),mode).toMatch(message);
+        expect(result.body).not.toContain('private');
+      }
+    }
+  } finally {vi.unstubAllGlobals();await app.close();db.cleanup();}
+});

@@ -50,6 +50,7 @@ export interface ModelRequestTiming {
     headers: Record<string, string>;
     payload: string;
   }): void;
+  poolWait?(ms: number): void;
   /** Transport-added headers, when exposed by the client. */
   sentHeaders?(pairs: string[]): void;
   headers(upgrade?: 101): void;

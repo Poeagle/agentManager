@@ -19,6 +19,7 @@ export type Call = {
   duration_ms: number | null;
   admission_ms?: number | null;
   gateway_ms?: number | null;
+  pool_wait_ms?: number | null;
   upstream_headers_ms?: number | null;
   first_event_ms?: number | null;
   first_token_ms: number | null;

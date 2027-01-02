@@ -1,5 +1,5 @@
 import WebSocket from 'ws';
-import { Agent, buildConnector } from 'undici';
+import { Agent, Client, Pool, type Dispatcher, buildConnector } from 'undici';
 import { ModelSetupError } from '../model-source.js';
 
 const transient = new Set([
@@ -43,15 +43,43 @@ export function subscriptionConnector(dial = buildConnector({ timeout: 7000 })):
   };
 }
 
+// Pool forwards the same dispatch options to a client, synchronously when free
+// and on drain when saturated. Keep the observer off the wire and per request.
+const assigned = Symbol('poolAssigned');
+class SubscriptionClient extends Client {
+  override dispatch(options: Dispatcher.DispatchOptions & { [assigned]?: () => void }, handler: Dispatcher.DispatchHandlers) {
+    options[assigned]?.();
+    return super.dispatch(options, handler);
+  }
+}
+
+export function observePool(onWait?: (ms: number) => void) {
+  if (!onWait) return subscriptionDispatcher;
+  const dispatch: Dispatcher['dispatch'] = (options, handler) => {
+    let queuedAt: number | undefined;
+    const tagged = { ...options, [assigned]: () => onWait(queuedAt == null ? 0 : performance.now() - queuedAt) };
+    const ready = subscriptionDispatcher.dispatch(tagged, handler);
+    queuedAt = performance.now();
+    return ready;
+  };
+  return { dispatch };
+}
+
 // Dedicated to the fixed subscription origin. Keep idle TLS connections warm
 // between turns and do not pipeline non-idempotent operations.
-export const subscriptionDispatcher = new Agent({
+export const createSubscriptionDispatcher = (connections:number) => new Agent({
   connect: subscriptionConnector(),
-  connections: 32,
+  connections,
+  factory: (origin, options) => new Pool(origin, {
+    ...options,
+    factory: (url, config) => new SubscriptionClient(url, config),
+  }),
   pipelining: 1,
   keepAliveTimeout: 60000,
   keepAliveMaxTimeout: 60000,
 });
+
+export const subscriptionDispatcher=createSubscriptionDispatcher(32);
 
 export const subscriptionEndpoint = 'https://chatgpt.com/backend-api/codex/responses';
 

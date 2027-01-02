@@ -150,18 +150,29 @@ test('platform font previews, reverts, persists and falls back',async({page},tes
  await page.reload();await expect.poll(bodyFont).toBe(systemFont);expect(writes).toHaveLength(0);
 });
 
-test('file preview fragment navigation stays in the sandbox', async ({page}) => {
+for (const width of [1420,390]) test('file preview fragment navigation stays in the sandbox '+width, async ({page}) => {
+  await page.setViewportSize({width,height:780});
   await page.route('**/fragment-host', route => route.fulfill({contentType:'text/html',body:'<iframe sandbox="allow-scripts"></iframe>'}));
   await page.goto('/fragment-host');
   await page.evaluate(async () => {
     const modulePath = '/src/lib/html-preview.ts';
     const {buildHtmlPreview} = await import(modulePath);
-    const result = await buildHtmlPreview('<a href="#code">代码与公式</a><div style="height:900px"></div><pre id="code">print(42)</pre>', '/demo/file.html', '/demo', {}, new AbortController().signal);
+    window.addEventListener('message',event=>{
+      if(event.data?.type==='octoally-preview-link') document.body.dataset.link=event.data.href;
+    });
+    const result = await buildHtmlPreview('<a href="#code">代码与公式</a><div style="height:900px"></div><pre id="code">print(42)</pre><math><mi>x</mi></math><button onclick="this.textContent=42">计算</button><a href="guide.html">文档</a>', '/demo/file.html', '/demo', {}, new AbortController().signal);
     document.querySelector('iframe')!.srcdoc = result.html;
   });
   const frame = page.frameLocator('iframe');
   await frame.getByText('代码与公式').click();
   await expect(frame.locator('#code')).toBeInViewport();
+  await expect(frame.locator('math')).toHaveCount(1);
+  await frame.getByText('计算').click();
+  await expect(frame.locator('button')).toHaveText('42');
+  await frame.getByText('文档').click();
+  await expect(page.locator('body')).toHaveAttribute('data-link','guide.html');
+  expect(await frame.locator('pre').evaluate(el=>[location.href,window.origin,el.textContent]))
+    .toEqual(['about:srcdoc#code','null','print(42)']);
   await expect(page).toHaveURL(/fragment-host$/);
 });
 

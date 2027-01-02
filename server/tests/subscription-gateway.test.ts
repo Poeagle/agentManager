@@ -304,6 +304,10 @@ it.each(['pi', 'deepseek', 'opencode', 'freehand'])(
     });
     expect(upstream.mock.calls.map(([, init]) => new Headers(init.headers).get(state)))
       .toEqual([null, 'fixture-state', null]);
+    const sessions = upstream.mock.calls.map(([, init]) => new Headers(init.headers).get('session_id'));
+    expect(sessions[0]).toMatch(/^[0-9a-f]{16}$/);
+    expect(sessions[1]).toBe(sessions[0]);
+    expect(sessions[2]).not.toBe(sessions[0]);
     const turns = upstream.mock.calls.map(([, init]) => JSON.parse(new Headers(init.headers).get('x-codex-turn-metadata')!));
     expect(turns[0]).toMatchObject({
       installation_id: expect.any(String),

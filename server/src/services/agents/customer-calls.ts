@@ -16,7 +16,7 @@ export async function customerCalls(key: string, user: string, before: number, l
     .prepare(
       `SELECT c.id,c.started_at,c.ip,c.cache_session,c.client_agent,c.model,c.protocol,c.stream,c.http_status,c.failure_stage,
    CASE WHEN c.status='running' AND c.started_at<? THEN 'unknown' ELSE c.status END status,
-   c.admission_ms,c.gateway_ms,c.upstream_headers_ms,c.first_event_ms,
+   c.admission_ms,c.gateway_ms,c.upstream_headers_ms,c.pool_wait_ms,c.first_event_ms,
    c.duration_ms,c.first_token_ms,c.tokens_per_second,c.input_tokens,c.cached_tokens,c.output_tokens,c.reasoning_tokens,
    EXISTS(SELECT 1 FROM customer_call_content WHERE call_id=c.id) AS has_content
    FROM customer_model_calls c WHERE c.key_id=? AND c.id<? ORDER BY c.id DESC LIMIT ?`,
@@ -121,10 +121,12 @@ export function captureCustomerCall(
   let firstEvent: number | null = null;
   // Subtract completed HTTP waits on reauthorization. Round only at the
   // boundaries so the displayed intervals always sum to the recorded TTFT.
+  let poolWait: number | null = null;
   let waited = 0;
   let sent = 0;
   let upgrade: 101 | undefined;
   const timing: ModelRequestTiming = {
+    poolWait(ms) { poolWait = (poolWait ?? 0) + ms; },
     sending(attempt) {
       // On explicit rejection or WebSocket fallback, retain the final attempt.
       if (attempt) {
@@ -211,7 +213,7 @@ export function captureCustomerCall(
     const updated = db
       .prepare(
         `UPDATE customer_model_calls SET status=?,http_status=?,failure_stage=?,duration_ms=?,stream=COALESCE(?,stream),
-     admission_ms=?,gateway_ms=?,upstream_headers_ms=?,first_event_ms=?,
+     admission_ms=?,gateway_ms=?,upstream_headers_ms=?,pool_wait_ms=?,first_event_ms=?,
      first_token_ms=?,tokens_per_second=?,input_tokens=?,cached_tokens=?,output_tokens=?,reasoning_tokens=?
      WHERE key_id=? AND id=?`,
       )
@@ -224,6 +226,7 @@ export function captureCustomerCall(
         Math.round(start - received),
         gateway,
         http === null ? null : headers,
+        poolWait == null ? null : Math.round(poolWait),
         firstEvent,
         first === undefined ? null : Math.round(first - start),
         speed,
