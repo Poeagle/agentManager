@@ -19,7 +19,7 @@ import {
 } from './agents/gateway-receipts.js';
 import { usageTimezone, usageReceipts } from './agents/index.js';
 
-import { scopedReceipts, type InsightAccess } from './scoped-insights.js';
+import { insightAgents, scopedReceipts, type InsightAccess } from './scoped-insights.js';
 import { agentTimeline } from './agent-timeline.js';
 const day = 86400000;
 const cap = 50000;
@@ -96,12 +96,14 @@ function aggregate(rows: Fact[], span: number): InsightMetrics {
     elapsed = 0;
   const times: number[] = [],
     edges: number[] = [],
-    units = new Set<string>();
-  for (const { tokens: t, timing: m, cost, requests: n, at } of rows) {
+    units = new Map<string, Fact[]>();
+  for (const row of rows) {
+    const { tokens: t, timing: m, cost, requests: n, at } = row;
     requests += n;
     if (cost?.amount != null) {
       priced += n;
-      units.add(cost.unit);
+      if (!units.has(cost.unit)) units.set(cost.unit, []);
+      units.get(cost.unit)!.push(row);
     }
     if (!m) continue;
     if (m.status === 'success') success++;
@@ -161,7 +163,14 @@ function aggregate(rows: Fact[], span: number): InsightMetrics {
     ),
     counted: rows.reduce((n, r) => n + (r.tokens.total_tokens != null ? r.requests : 0), 0),
     tools: sum((r) => r.tools),
-    unit: mixed ? undefined : [...units][0],
+    unit: mixed ? undefined : units.keys().next().value,
+    // A unit bucket contains only its own priced receipts. Its denominators must
+    // never include another currency's requests or an unpriced receipt.
+    ...(mixed && {costByUnit: [...units.keys()].sort().map(unit => {
+      const {cost, inputCost, cacheCost, outputCost, costPerRequest, perMillion, priced} =
+        aggregate(units.get(unit)!, span);
+      return {unit, cost, inputCost, cacheCost, outputCost, costPerRequest, perMillion, priced};
+    })}),
     total,
     fresh,
     input,
@@ -278,7 +287,7 @@ function activityNames(
       const id = row[field];
       if (!id || visible.has(id) || !ids.has(id)) continue;
       const entry = activity.get(id);
-      if (!entry || row.at < entry.first.at) activity.set(id, { first: row, last: row.at });
+      if (!entry || row.at < entry.first.at) activity.set(id, { first: row, last: row.at, agent: row.agent, model: row.model });
     }
     const labels = new Map<string, string>();
     const counts = new Map<string, number>();
@@ -288,7 +297,7 @@ function activityNames(
       const range =
         start === end ? start : start + '–' + (start.slice(0, 5) === end.slice(0, 5) ? end.slice(-8) : end);
       const name = agent && names.agent && Object.hasOwn(names.agent, agent) ? names.agent[agent] : undefined;
-      const label = [range, name || model].filter(Boolean).join(' · ');
+      const label = [name, range, !name && model].filter(Boolean).join(' · ');
       const n = (counts.get(label) ?? 0) + 1;
       counts.set(label, n);
       labels.set(id, n === 1 ? label : `${label} (${n})`);
@@ -329,7 +338,7 @@ export function summarizeInsights(
   const options = Object.fromEntries(
     [...sets].map(([k, s]) => [k, [...s].sort().slice(0, 1000)]),
   ) as InsightReport['options'];
-  const span = query.until - query.from;
+  const span = query.until - (query.from || selected[0]?.at || 0);
   const interval =
     query.interval !== 'auto'
       ? query.interval
@@ -430,8 +439,9 @@ export function summarizeInsights(
 export function readInsights(query: InsightQuery, access?: InsightAccess) {
   if (query.scope !== 'upstream') {
     if (!access) throw new Error('Missing usage scope');
-    const { keys, facts, names, partial } = scopedReceipts(query, access, cap);
+    const { keys, facts, names, partial, accessibleAgents } = scopedReceipts(query, access, cap);
     const report = summarizeInsights(query, keys, facts, partial, names);
+    report.accessibleAgents = accessibleAgents;
     if (query.timeline && query.scope === 'tab' && access.context)
       report.timeline = agentTimeline(query, access.context, facts, partial);
     return report;
@@ -522,5 +532,6 @@ export function readInsights(query: InsightQuery, access?: InsightAccess) {
       });
     }
   }
-  return summarizeInsights(query, keys, facts, partial);
+  const { agents, accessibleAgents } = insightAgents(facts, access?.viewer);
+  return { ...summarizeInsights(query, keys, facts, partial, {agent:agents}), accessibleAgents };
 }

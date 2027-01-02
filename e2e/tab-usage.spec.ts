@@ -51,7 +51,7 @@ test('shows lifetime usage with children after tab changes and reload',async({pa
   await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});
   await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});
   await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{
-    terminalInstances:[{id:parent,label:'专项父 agent'},{id:child,label:'专项子 agent'},{id:independent,label:'独立标签'}],
+    terminalInstances:[{id:parent,label:'专项父 agent',customLabel:'UI'},{id:child,label:'专项子 agent'},{id:independent,label:'独立标签'}],
     activeTerminalId:parent,explorerInstances:[],hiddenSessionIds:[],
   }}});
   await page.goto('/');
@@ -60,16 +60,25 @@ test('shows lifetime usage with children after tab changes and reload',async({pa
   await expect(today).toHaveAttribute('title',/2,000,000 tokens.*1 次请求/);
   await today.click();
   const insights=page.getByRole('dialog',{name:'agent 用量分析'});
-  await expect(insights.locator('.ri-kpis')).toContainText('2M');
-  await expect(insights.locator('.ri-kpis')).toContainText('0.4');
-  await expect(insights.locator('.ri-kpis')).not.toContainText('6M');
+  await expect(insights.locator('.ri-sum')).toContainText('2M');
+  await expect(insights.locator('.ri-sum')).toContainText('0.4');
+  await expect(insights.locator('.ri-sum')).not.toContainText('6M');
   await expect(insights).not.toContainText('当前 agent');
   await expect(insights).not.toContainText('agent 用量分析');
   await expect(insights).not.toContainText('数据覆盖');
   await expect(insights.locator('header').getByRole('group',{name:'分析主题'})).toBeVisible();
-  expect((await insights.locator('.ri-kpis').boundingBox())!.y-(await insights.boundingBox())!.y).toBeLessThan(65);
+  expect((await insights.locator('.ri-dual').boundingBox())!.y-(await insights.boundingBox())!.y).toBeLessThan(65);
   await expect(insights.getByRole('table',{name:'用量分布'})).not.toContainText(nativeParent.slice(0,8));
   await expect(insights.getByRole('button',{name:/^(性能|可靠性|吞吐)$/})).toHaveCount(0);
+  const dimensions=insights.getByRole('group',{name:'分组维度'});
+  await dimensions.getByRole('button',{name:'原生会话'}).click();
+  await expect.soft(insights.getByRole('table',{name:'用量分布'})).toContainText('UI',{timeout:1500});
+  await expect(insights.getByRole('button',{name:'全周期',exact:true})).toBeVisible();
+  await insights.getByRole('button',{name:'全周期',exact:true}).click();
+  await expect(insights.locator('.ri-sum')).toContainText('4M');
+  await expect(insights.getByRole('table',{name:'用量分布'})).toContainText('UI');
+  await insights.getByRole('button',{name:/^时间范围/}).click();
+  await page.getByRole('button',{name:'今天',exact:true}).click();
   await insights.getByRole('button',{name:'轨迹',exact:true}).click();
   const timeline=insights.getByRole('region',{name:'agent 轨迹'});
   await expect(timeline).toContainText('2M');
@@ -92,7 +101,7 @@ test('shows lifetime usage with children after tab changes and reload',async({pa
   await expect(graph).toBeInViewport();
   expect(await timeline.evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBeTruthy();
   await page.setViewportSize({width:1280,height:850});
-  await insights.getByRole('button',{name:'缓存',exact:true}).click();
+  await insights.getByRole('button',{name:'用量',exact:true}).click();
   await expect(insights.getByRole('table',{name:'用量分布'})).toBeVisible();
   await insights.getByRole('button',{name:'关闭agent 用量分析'}).click();
   const total=page.getByLabel('agent 累计用量').filter({visible:true});

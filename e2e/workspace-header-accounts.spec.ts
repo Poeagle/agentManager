@@ -251,56 +251,100 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   }
   await globalButton.click();
   const globalAnalysis=page.getByRole('dialog',{name:'全局分析',exact:true});
-  await expect(globalAnalysis.getByRole('button',{name:'概览',exact:true})).toBeVisible();
+  await expect(globalAnalysis.getByRole('button',{name:'刷新',exact:true})).toBeVisible();
   await globalAnalysis.getByRole('button',{name:'关闭全局分析'}).click();
   const endpoint='**/api/agent-management/upstreams/insights?**';
+  let resume!:()=>void;
+  const pending = new Promise<void>(resolve=>{resume=resolve;});
   await page.route(endpoint, async route=>{
-    const metrics=(requests:number)=>({requests,priced:requests,input:requests*9000,output:requests*1000,total:requests*10000,
+    const metrics=(requests:number)=>({requests,priced:requests,input:requests*9000,read:requests*8000,fresh:requests*1000,output:requests*1000,total:requests*10000,
       cost:requests*.01,perMillion:1,costPerRequest:0.01,hit:92,rpm:requests/1440,tools:requests*2});
     const at=Date.UTC(2027,0,1,0);
     const points=[32,48,115,77,69,91,145,215,78,130].map((n,i)=>({...metrics(n),at:at+i*3600000,until:at+(i+1)*3600000,hit:80+n%20}));
     const groups=[['Atlas',560],['Nova',255],['Orbit',125],['Spark',60]].map(([name,n])=>({id:name,name,...metrics(Number(n))}));
-    await route.fulfill({json:{points,summary:metrics(1000),options:{model:groups.map(g=>g.id)},groups,
+    const dimension=new URL(route.request().url()).searchParams.get('group');
+    if(dimension==='project') await pending;
+    const options={model:groups.map(g=>g.id),project:['work'],agent:['tab'],session:['native'],turn:['t'],engine:['e'],account:['a'],effort:['low'],context:['small'],cacheState:['命中']};
+    const many=Array.from({length:20},(_,i)=>({id:'p'+i,name:'Project '+i,...metrics(50)}));
+    const mixed={mixed:true,cost:null,perMillion:null,costPerRequest:null,costByUnit:[{unit:'CNY',priced:200,cost:4,perMillion:2,costPerRequest:.02},{unit:'USD',priced:800,cost:8,perMillion:1,costPerRequest:.01}]};
+    const fees=dimension==='effort';
+    await route.fulfill({json:{points:fees?points.map(p=>({...p,...mixed})):points,summary:{...metrics(1000),...(fees?mixed:{})},options,accessibleAgents:['tab'],names:{agent:{tab:'UI'}},
+      groups:dimension==='project'?many:fees?[{...metrics(1000),...mixed,id:'low',name:'low'}]:dimension==='agent'?[{...metrics(1000),id:'tab',name:'UI'}]:groups,
       keys:[],rows:[],count:1000,page:1,interval:'hour',timezone:'Asia/Shanghai'}});
   });
   await globalButton.click();
-  const themes=globalAnalysis.getByRole('group',{name:'分析主题'});
-  await expect(themes.getByRole('button')).toHaveCount(5);
-  await expect(globalAnalysis.getByRole('columnheader').first()).toHaveText('模型');
-  await expect(globalAnalysis.locator('.ri-kpis')).toContainText('缓存率92%');
-  await expect(globalAnalysis.locator('.ri-kpis')).toContainText('每百万 Token 费用1');
-  await expect(globalAnalysis.locator('.ri-kpis')).toContainText('平均每次费用0.01');
-  await themes.getByRole('button',{name:'请求次数'}).click();
-  const trend=globalAnalysis.getByRole('slider');
-  await expect(trend.locator('rect')).toHaveCount(10);
-  await expect(globalAnalysis).toContainText('峰值 15:00 · 215 次');
-  const shares=globalAnalysis.getByRole('region',{name:'模型 · 请求占比'});
-  await expect(shares.locator('.ri-slice').first()).toContainText('56%');
-  await expect(globalAnalysis.getByRole('table').getByRole('row').nth(1)).toContainText('Atlas');
+  const grid=globalAnalysis.getByRole('table',{name:'用量分布'});
+  const trend=globalAnalysis.getByRole('slider',{name:'多指标趋势'});
+  const metric=(name:string)=>grid.getByRole('checkbox',{name,exact:true});
+  await expect(grid.getByRole('columnheader').first()).toContainText('时间');
+  await expect(grid.getByRole('row')).toHaveCount(12);
+  await expect(globalAnalysis.locator('.ri-sum')).toContainText('92%');
+  await expect(globalAnalysis.locator('.ri-sum')).toContainText('1,000');
+  await expect(globalAnalysis.locator('.ri-sum')).toContainText('0.01');
+  await expect(trend.locator('.ri-combo')).toHaveCount(2);
+  await expect(trend.locator('[data-series="read"]')).toBeVisible();
+  await page.setViewportSize({width:1366,height:900});
+  await trend.press('ArrowRight');
+  await globalAnalysis.screenshot({path:test.info().outputPath('default.png')});
+  await trend.press('Home');
+  await expect(metric('输出')).not.toBeChecked();
+  await metric('输出').check();
+  await expect(trend.locator('[data-series="output"]')).toBeVisible();
+  await trend.press('ArrowRight');
+  for(const text of ['09:00','请求次数 48','缓存读取 384K','未缓存输入 48K','输出 48K','缓存率 88%','预估费用 0.48']) await expect(trend).toContainText(text);
+  const line=grid.locator('tr.ri-linked');
+  await expect(line).toContainText('09:00');
+  await expect(line).toContainText('432K');
+  await expect(line).toContainText('0.48');
+  await expect(line).toContainText('88%');
+  await expect(trend.locator('.ri-cursor')).toHaveCount(2);
+  await globalAnalysis.screenshot({path:test.info().outputPath('combined.png')});
+  for(const k of ['输出','请求次数','缓存读取','未缓存输入'])await metric(k).uncheck();
+  await expect(trend.locator('.ri-combo')).toHaveCount(1);
+  await expect(trend.locator('[data-series="requests"]')).toHaveCount(0);
+  await expect(grid.getByRole('columnheader',{name:/请求次数/})).toBeVisible();
+  for(const k of ['请求次数','缓存读取','未缓存输入'])await metric(k).check();
+  await grid.getByRole('button',{name:'请求次数排序'}).click();
+  await expect(grid.locator('tbody tr').first()).toContainText('215');
+  await expect(metric('请求次数')).toBeChecked();
+  await globalAnalysis.getByRole('button',{name:'模型',exact:true}).click();
+  await expect(grid.locator('tbody tr').first()).toContainText('Atlas');
+  await expect(grid.locator('tbody tr').first()).toContainText('56%');
   for (const width of [1366,390,320,900]) {
     await page.setViewportSize({width,height:850});
-    await expect(themes.getByRole('button',{name:'缓存',exact:true})).toBeInViewport({ratio:1});
     await expect(globalAnalysis.getByRole('button',{name:'关闭全局分析'})).toBeInViewport({ratio:1});
-    expect(await globalAnalysis.locator('header').evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
-    const headerCells=globalAnalysis.getByRole('columnheader');
-    await expect(headerCells.nth(2)).toHaveText('请求占比');
-    if (width===390) {
-      await expect(headerCells.nth(2)).toBeInViewport({ratio:1});
-      const refresh=await globalAnalysis.getByRole('button',{name:'刷新',exact:true}).boundingBox();
-      const range=await globalAnalysis.getByRole('button',{name:/^时间范围/}).boundingBox();
-      expect(Math.abs(refresh!.y-range!.y)).toBeLessThan(2);
-    }
+    for(const part of ['header','.ri-body']) expect(await globalAnalysis.locator(part).evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+    expect(await grid.locator('tbody .ri-name').first().evaluate(el=>el.clientHeight)).toBeLessThan(28);
     await globalAnalysis.screenshot({path:test.info().outputPath(`requests-${width}.png`)});
   }
-  await themes.getByRole('button',{name:'Token'}).click();
-  await expect(trend.locator('rect')).toHaveCount(20);
-  await themes.getByRole('button',{name:'缓存'}).click();
-  await expect(trend.locator('path')).toHaveCount(1);
-  await expect(globalAnalysis.locator('.ri-shares')).toHaveCount(0);
-  await themes.getByRole('button',{name:'请求次数'}).click();
-  await shares.locator('.ri-slice').first().click();
+  await grid.getByText('Atlas',{exact:true}).click();
   await expect(globalAnalysis.locator('.ri-path')).toHaveCount(0);
-  await expect(globalAnalysis.locator('.ri-kpis')).toContainText('1,000');
+  const dims=globalAnalysis.getByRole('group',{name:'分组维度'});
+  await expect.soft(dims).not.toContainText('模型请求 · 按',{timeout:100});
+  await expect.soft(dims.getByRole('combobox')).toHaveCount(0,{timeout:100});
+  const stable=async()=>[Math.round((await globalAnalysis.boundingBox())!.y),await dims.evaluateAll(els=>els.length?Math.round(els[0].getBoundingClientRect().y):-1)];
+  const initial=await stable();
+  await dims.getByRole('button',{name:'项目'}).click();
+  try {
+    await page.waitForTimeout(150);
+    expect.soft(await stable()).toEqual(initial);
+    await expect.soft(globalAnalysis.getByRole('slider')).toBeVisible({timeout:100});
+  } finally {resume();}
+  await expect(globalAnalysis.getByRole('columnheader').first()).toHaveText('项目');
+  expect.soft(await stable()).toEqual(initial);
+  await dims.getByRole('button',{name:'推理档位'}).click();
+  await expect(globalAnalysis.getByLabel('费用币种')).toContainText('人民币 4');
+  await globalAnalysis.getByLabel('费用币种').selectOption('USD');
+  await expect(globalAnalysis.locator('.ri-sum')).toContainText('≈8');
+  await expect(grid).toContainText('0.01');
+  await globalAnalysis.getByLabel('费用币种').selectOption('CNY');
+  await expect(globalAnalysis.locator('.ri-sum')).toContainText('≈4');
+  await expect(grid).toContainText('0.02');
+  await expect(globalAnalysis.getByRole('slider')).toBeVisible();
+  await dims.getByRole('button',{name:'agent',exact:true}).click();
+  await globalAnalysis.getByRole('button',{name:'UI 全周期'}).click();
+  await expect(page.getByRole('dialog',{name:'agent 用量分析'}).getByRole('button',{name:/时间范围.*全部历史/})).toBeVisible();
+  await page.getByRole('button',{name:'关闭agent 用量分析'}).click();
   await globalAnalysis.getByRole('button',{name:'关闭全局分析'}).click();
   await page.unroute(endpoint);
   await expect(dialog.getByRole('tab')).toHaveCount(names.length + 2);

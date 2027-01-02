@@ -32,7 +32,12 @@ export type InsightQuery = Partial<Record<Facet, string>> & {
   page: number;
   limit: number;
 };
+export type UnitCost = Pick<InsightMetrics,
+  'cost' | 'inputCost' | 'cacheCost' | 'outputCost' | 'costPerRequest' | 'perMillion' | 'priced'
+> & { unit: string };
 export interface InsightMetrics {
+  /** Present only when no single currency represents all priced rows. */
+  costByUnit?: UnitCost[];
   requests: number;
   tools: number | null;
   unit?: string;
@@ -89,6 +94,7 @@ export interface InsightRow extends Partial<Record<Facet, string>>, InsightMetri
 }
 export interface InsightReport {
   timeline?: AgentTimeline;
+  accessibleAgents?: string[];
   timezone: string;
   interval: Exclude<Interval, 'auto'>;
   summary: InsightMetrics;

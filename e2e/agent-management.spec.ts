@@ -264,15 +264,15 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     await analysis.getByLabel('原生会话').selectOption('session-A');
     await analysis.getByRole('button',{name:'应用筛选'}).click();
     await analysis.getByRole('button',{name:/请求明细/}).click();
-    await expect(analysis.locator('tbody tr')).toHaveCount(3);
+    await expect(analysis.getByRole('table',{name:'请求明细'}).locator('tbody tr')).toHaveCount(3);
     const insightBounds=(await plotArea.boundingBox())!;
     await plotArea.click({position:{x:insightBounds.width/7,y:30}});
-    await expect(analysis.locator('tbody tr')).toHaveCount(1);
-    await analysis.locator('tbody tr').first().click();
-    await expect(analysis.locator('tbody button').first()).toHaveAttribute('aria-expanded','true');
-    await expect(analysis.locator('tbody')).not.toContainText(String(at+10000));
-    await analysis.getByRole('button',{name:'费用',exact:true}).click();
-    await expect(analysis.locator('tbody')).toContainText('<0.01');
+    await expect(analysis.getByRole('table',{name:'请求明细'}).locator('tbody tr')).toHaveCount(1);
+    await analysis.getByRole('table',{name:'请求明细'}).locator('tbody tr').first().click();
+    await expect(analysis.getByRole('table',{name:'请求明细'}).locator('tbody button').first()).toHaveAttribute('aria-expanded','true');
+    await expect(analysis.getByRole('table',{name:'请求明细'}).locator('tbody')).not.toContainText(String(at+10000));
+
+    await expect(analysis.getByRole('table',{name:'请求明细'}).locator('tbody')).toContainText('<0.01');
     await expect(analysis.getByText('按自然日对账')).toHaveCount(0);
     const before=page.viewportSize()!;
     await page.setViewportSize({width:390,height:750});
@@ -281,7 +281,7 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     const pos=(await picker.boundingBox())!;
     expect(pos.x+pos.width).toBeLessThanOrEqual(390);
     await picker.getByRole('button',{name:'近 7 天'}).click();
-    await expect(analysis.locator('tbody tr')).toHaveCount(3);
+    await expect(analysis.getByRole('table',{name:'请求明细'}).locator('tbody tr')).toHaveCount(3);
     await expect(analysis.getByRole('button',{name:'下一页'})).toBeInViewport();
     await analysis.getByRole('button',{name:'移除原生会话'}).click();
     await analysis.getByRole('button',{name:/时间范围/}).click();

@@ -238,6 +238,8 @@ JSON
 ## 上游请求趋势
 
 用 `upstream.insights` 分析用量，先选 scope，再选 group：
+- 按平台标签名查全周期：用 `{"scope":"mine","group":"agent"}` 或已授权的 agent 列表确认 ID，`names.agent` 优先使用平台标签名，`accessibleAgents` 为本报表中有读取权限的标签 ID，最终以 tab 接口授权为准。用 `{"scope":"tab","agent":"<ID>","from":0,"group":"model"}` 查该标签至今的所有已保留用量，含新开前的记录。`group=session` 是细分原生会话，不是平台标签；不得按同名合并。检查 `truncated`。
+- 多币种：例如 `{"scope":"mine","group":"model","interval":"hour"}`。当 `mixed=true` 时合计金额为 null，读对应 `summary/points/groups/comparison` 的 `costByUnit[]`，每项有 `unit/cost/priced/inputCost/cacheCost/outputCost/costPerRequest/perMillion`，均价分母只计本单位的已计价样本。单币种仍读直接字段。对比时按单位匹配，不按数组位置，不合计异币；缺值不是零。
 - 追踪同一个 agent 跨会话的输入与缓存变化：`freehand mcp call agent_manager platform_api '{"action":"call","resource":"upstream","operation":"insights","query":{"scope":"tab","agent":"<agent ID>","timeline":"1","from":0,"limit":1}}'`。需要访问该 agent，不加模型等筛选。`from` / `until` 为毫秒，默认近 24 小时。`timeline.calls` 按时间排列，`segment` 标记原生会话段；`input/read/fresh` 为总输入、缓存命中、未命中（含写入），缺值为 null，`turn:true` 是整轮结算，不能拆成逐请求。`timeline.events` 仅使用观测事件，`edit` 表示原生上下文编辑，`brief/compact/new` 表示简要压缩、压缩、新开；模型变化只能证明前后不同。对比同段相邻请求定位缓存回落、输入骤降和同单位单次费用变化，不以降幅断言裁剪，不将轨迹叠加计费。`limited` 时缩短时段；历史未采集的事件可能缺失。
 
 

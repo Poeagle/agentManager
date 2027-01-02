@@ -170,15 +170,14 @@ test('daily use groups in a centered dialog and updates from another project', a
   const analysis=page.getByRole('dialog',{name:'我的用量分析'});
   expect(await dialog.getByRole('button',{name:'分析',exact:true}).evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
   await dialog.getByRole('button',{name:'分析',exact:true}).click();
-  await expect(analysis.locator('.ri-kpis')).toContainText('97.88%');
+  await expect(analysis.locator('.ri-sum')).toContainText('97.88%');
   await analysis.screenshot({path:test.info().outputPath('overview.png')});
-  const themes=analysis.getByRole('group',{name:'分析主题'});
-  await themes.getByRole('button',{name:'请求次数',exact:true}).click();
+  await analysis.getByRole('button',{name:'模型',exact:true}).click();
   const ranking=analysis.getByRole('table',{name:'用量分布'});
   await expect(ranking.getByRole('columnheader').first()).toHaveText('模型');
   await expect(ranking).toContainText('请求占比');
   await expect(ranking).toContainText('100%');
-  await themes.getByRole('button',{name:'概览'}).click();
+
   await expect(analysis.getByRole('table',{name:'请求明细'})).toHaveCount(0);
   await analysis.getByRole('button',{name:'模型',exact:true}).click();
   await ranking.getByText('gpt-6.2-sol',{exact:false}).first().click();
@@ -188,10 +187,9 @@ test('daily use groups in a centered dialog and updates from another project', a
     await expect(ranking.getByRole('columnheader').first()).toHaveText(dimension);
     await ranking.locator('tbody td').first().click();
     await expect(analysis.locator('.ri-path')).toHaveCount(0);
-    await expect(analysis.locator('.ri-kpis')).toContainText('97.88%');
+    await expect(analysis.locator('.ri-sum')).toContainText('97.88%');
   }
-  await analysis.getByRole('button',{name:'费用',exact:true}).click();
-  await expect(analysis.getByRole('button',{name:'费用',exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(analysis.getByRole('checkbox',{name:'预估费用'})).toBeChecked();
   await analysis.getByRole('button',{name:'对比上期'}).click();
   await expect(analysis.getByText('对比期',{exact:true})).toBeVisible();
   await analysis.getByRole('button',{name:'关闭我的用量分析'}).click();

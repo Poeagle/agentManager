@@ -16,7 +16,15 @@ const labels = {
   context: '输入规模',
   cacheState: '缓存状态',
 };
-const units = { auto: '自动', request: '逐请求', minute: '分钟', hour: '小时', day: '日', week: '周', month: '月' };
+const units = {
+  auto: '自动',
+  request: '逐请求',
+  minute: '分钟',
+  hour: '小时',
+  day: '日',
+  week: '周',
+  month: '月',
+};
 const metrics = {
   fresh: '未缓存输入',
   input: '输入',
@@ -30,8 +38,8 @@ const metrics = {
   inputCost: '未缓存输入费用',
   cacheCost: '缓存费用',
   outputCost: '输出费用',
-  costPerRequest: '平均每次费用',
-  perMillion: '每百万 Token 费用',
+  costPerRequest: '每次费用',
+  perMillion: '每百万费用',
   ttft: '平均首字延迟 (ms)',
   duration: '平均耗时 (ms)',
   p50: '首字中位数 (ms)',
@@ -41,7 +49,7 @@ const metrics = {
   throttleRate: '限流率',
   interruptRate: '中断率',
   retryRate: '重试率',
-  requests: '模型请求',
+  requests: '请求次数',
   tools: '工具调用',
   success: '成功',
   failed: '失败',
@@ -53,21 +61,34 @@ const metrics = {
   peak: '峰值并发',
 };
 type Metric = keyof typeof metrics;
-const views = {
-  概览: ['hit', 'perMillion', 'costPerRequest', 'requests', 'total', 'cost'],
-  Token: ['input', 'output', 'total'],
-  请求次数: ['requests', 'total', 'cost'],
-  费用: ['cost', 'perMillion', 'costPerRequest', 'inputCost', 'cacheCost', 'outputCost'],
-  缓存: ['hit', 'input', 'read', 'fresh', 'write', 'cacheCost'],
-} satisfies Record<string, Metric[]>;
-type Mode = keyof typeof views;
+export const series = {
+  input: '#5268ce',
+  read: '#17998d',
+  fresh: '#5084e0',
+  write: '#ab7955',
+  output: '#ca5083',
+  hit: '#8047ca',
+  requests: '#4287bf',
+  cost: '#d96113',
+  perMillion: '#9f7436',
+  total: '#227f91',
+  costPerRequest: '#bb5972',
+};
+export type Series = keyof typeof series;
+export const defaultLines: Series[] = ['read', 'fresh', 'hit', 'requests', 'cost'];
 const rate = (k: Metric) => k.endsWith('Rate') || k === 'hit';
 function value(row: InsightMetrics, k: Metric) {
   const v = row[k];
-  if (v == null || (row.requests === row.unknown && ['failed', 'success', 'interrupted', 'throttled'].includes(k)))
+  if (
+    v == null ||
+    (row.requests === row.unknown && ['failed', 'success', 'interrupted', 'throttled'].includes(k))
+  )
     return '—';
   if (k === 'requests' || k === 'tools') return v.toLocaleString('en-US');
-  if (rate(k)) return usagePercent(v, 2).replace(/\.00%$/, '%').replace(/(\.\d)0%$/, '$1%');
+  if (rate(k))
+    return usagePercent(v, 2)
+      .replace(/\.00%$/, '%')
+      .replace(/(\.\d)0%$/, '$1%');
   if (/cost|million/i.test(k)) return (row.priced < row.requests ? '≈' : '') + numeric(v);
   if (['p50', 'p95', 'ttft', 'duration', 'tps', 'rpm'].includes(k))
     return v > 0 && v < 0.01 ? '<0.01' : String(+v.toFixed(2));
@@ -100,4 +121,4 @@ function midnight(day: string, zone: string) {
 }
 type Bounds = { from: number; until: number };
 
-export { units, metrics, views, rate, labels, value, clock, midnight, type Bounds, type Mode, type Metric };
+export { units, metrics, labels, value, clock, midnight, type Bounds, type Metric };

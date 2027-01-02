@@ -5,7 +5,8 @@ import type { AgentContext } from './agents/types.js';
 import { agentForSession, dailyLedger, usageEnvironments } from './agents/index.js';
 import { getDb } from '../db/index.js';
 import { statisticsSchemas } from '../db/statistics-database.js';
-import { userProjectIds } from '../auth.js';
+import { sessionPresenter } from './session-labels.js';
+import { readableSessionLevels, userProjectIds } from '../auth.js';
 import { ownedToday, sidebarAgents, visibleEngines } from './user-daily-usage.js';
 import { projectBindings } from './daily-usage-bindings.js';
 import { dailyActor, dailyAttribution } from './daily-usage-facts.js';
@@ -69,6 +70,23 @@ function keyWindows() {
     resolve: (env: string, at: number) =>
       routes.get(env)?.find((w) => at >= w.from && at < w.until)?.id ?? '',
   };
+}
+
+// Receipt attribution alone does not grant access to a tab or its saved label.
+export function insightAgents(facts: Fact[], viewer?: string) {
+  const agents: Record<string, string> = Object.create(null);
+  const ids = [...new Set(facts.flatMap(f => f.agent ? [f.agent] : []))];
+  if (!viewer || !ids.length) return { agents, accessibleAgents: [] };
+  const sessions = getDb().prepare(`SELECT id, project_id, created_by_user_id, mode, substr(task,1,160) task
+    FROM sessions WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)) as {
+      id: string; project_id: string | null; created_by_user_id: string | null; mode: string; task: string;
+    }[];
+  const allowed = readableSessionLevels(viewer, sessions);
+  const present = sessionPresenter(viewer);
+  for (const session of sessions) {
+    if (allowed.has(session.id)) agents[session.id] = present(session).tab_name;
+  }
+  return { agents, accessibleAgents: Object.keys(agents) };
 }
 
 export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAccess, cap: number) {
@@ -252,18 +270,8 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
     ...labels('SELECT id,name FROM projects WHERE id IN (SELECT value FROM json_each(?))', 'project'),
     'virtual:superAgent': 'superAgent',
   };
-  names.agent = Object.fromEntries(
-    (
-      db
-        .prepare(
-          `SELECT id,substr(task,1,80) name FROM sessions WHERE id IN (SELECT value FROM json_each(@agents)) AND ${global ? '1' : 'project_id IN (SELECT value FROM json_each(@projects))'}`,
-        )
-        .all({ agents: ids('agent'), projects: JSON.stringify([...allowedProjects]) }) as {
-        id: string;
-        name: string;
-      }[]
-    ).map((r) => [r.id, r.name]),
-  );
+  const { agents, accessibleAgents } = insightAgents(facts, viewer);
+  names.agent = agents;
   if (global)
     names.user = labels(
       'SELECT id,username name FROM users WHERE id IN (SELECT value FROM json_each(?))',
@@ -277,5 +285,5 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
     if (f.agent && channels.has(f.agent)) names.agent![f.agent] = channels.get(f.agent)!;
     if (q.account && f.account === (groups.get(q.account) ?? q.account)) f.account = q.account;
   }
-  return { keys, names, facts, partial };
+  return { keys, names, facts, partial, accessibleAgents };
 }

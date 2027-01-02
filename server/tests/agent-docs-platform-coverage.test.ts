@@ -2097,6 +2097,10 @@ it('discovers personal analytics via platform_api without inheriting the upstrea
  try{
   await client.connect(new StreamableHTTPClientTransport(new URL(base+'/api/agent-docs/mcp'),{requestInit:{headers:{authorization:'Bearer '+memberToken}}}));
   const call=(args:Record<string,unknown>)=>client.callTool({name:'platform_api',arguments:args});
+  for (const query_text of ['agent 全周期','跨币种费用']) {
+    const found=await call({action:'search',query_text,limit:1});
+    expect(found.structuredContent).toMatchObject({endpoints:[{endpoint_id:'GET /api/agent-management/upstreams/insights',invoke:true}]});
+  }
   const timeline=await call({action:'search',query_text:'agent 轨迹',limit:1});
   expect(timeline.structuredContent).toMatchObject({endpoints:[{endpoint_id:'GET /api/agent-management/upstreams/insights',invoke:true}]});
   const counts=await call({action:'search',query_text:'模型请求次数',limit:1});

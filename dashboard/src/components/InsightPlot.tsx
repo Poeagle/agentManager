@@ -1,367 +1,323 @@
-import { useRef, useState } from 'react';
-import type { Group, InsightPoint, InsightReport } from '../../../server/src/shared/request-insights';
-import { formatUsageTokens, usagePercent, numeric } from './usage-report-data';
-import { type Metric, type Bounds, clock, metrics, labels, value, rate, units } from './insight-metrics';
-import { caption } from './InsightFilters';
-const colors = ['#3979d9', '#209e91', '#d58131', '#8969bb', '#999da5'];
-const parts: Partial<Record<Metric, Metric[]>> = {
-  total: ['input', 'output'],
-  cost: ['inputCost', 'cacheCost', 'outputCost'],
-  input: ['fresh', 'read', 'write'],
-};
-// Only split additive totals when the parts reconcile. Never infer missing slices.
-function reconciles(total: number | null, values: (number | null)[]) {
-  return (
-    total != null &&
-    values.every((n) => n != null && n >= 0) &&
-    Math.abs(values.reduce<number>((sum, n) => sum + (n ?? 0), 0) - total) <= 1e-9 * Math.abs(total)
-  );
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { InsightReport, InsightPoint } from '../../../server/src/shared/request-insights';
+import { type Bounds, clock, metrics, series, type Series, value } from './insight-metrics';
+import { formatUsageTokens, numeric } from './usage-report-data';
+
+const tokenKeys: Series[] = ['read', 'fresh', 'write', 'input', 'output', 'total'];
+const bars = new Set<Series>(['read', 'fresh', 'write', 'requests']);
+// A lane can have at most two scales. Rates and unit prices are never added
+// to absolute values. When only two units remain they share one lane.
+export function lanes(checked: Series[]) {
+  const axes = [tokenKeys, ['hit'], ['requests'], ['cost'], ['perMillion'], ['costPerRequest']] as Series[][];
+  const active = axes.map((axis) => axis.filter((k) => checked.includes(k))).filter((axis) => axis.length);
+  return active.filter((_, i) => i % 2 === 0).map((_, i) => active.slice(i * 2, i * 2 + 2));
 }
-export function Shares({ report, primary, group }: { report: InsightReport; primary: Metric; group: Group }) {
-  const total = report.summary[primary];
-  if (
-    !total ||
-    report.truncated ||
-    report.moreGroups ||
-    !report.groups?.length ||
-    rate(primary) ||
-    ![
-      'cost',
-      'requests',
-      'total',
-      'tools',
-      'read',
-      'write',
-      'fresh',
-      'input',
-      'output',
-      'failed',
-      'throttled',
-      'retries',
-      'interrupted',
-      'cacheCost',
-      'outputCost',
-      'inputCost',
-    ].includes(primary)
-  )
-    return null;
-  if (
-    !reconciles(
-      total,
-      report.groups.map((g) => g[primary]),
-    )
-  )
-    return null;
-  const rows = report.groups
-    .map((g) => ({
-      id: g.id,
-      name: group === 'status' && g.id ? caption(report, group, g.id) : g.name,
-      n: g[primary]!,
-    }))
-    .filter((g) => g.n > 0)
-    .sort((a, b) => b.n - a.n);
-  if (rows.length < 2) return null;
-  const slices = rows.slice(0, 5);
-  if (rows.length > 5) slices[4] = { id: '', name: '其他', n: rows.slice(4).reduce((s, g) => s + g.n, 0) };
-  let end = 0;
-  const gradient = slices.map(({ n }, i) => {
-    const start = end;
-    end += (100 * n) / total;
-    return `${colors[i]} ${start}% ${end}%`;
-  });
-  const title = `${labels[group]} · ${primary === 'requests' ? '请求' : metrics[primary]}占比`;
+export function pointLabel(
+  report: InsightReport,
+  stamp: (n: number) => string,
+  p: InsightPoint,
+  full = false,
+) {
+  const from = stamp(p.at),
+    until = stamp(p.until);
+  const sameDay = stamp(report.points[0].at).slice(0, 10) === stamp(report.points.at(-1)!.at).slice(0, 10);
+  switch (report.interval) {
+    case 'month':
+      return from.slice(0, 7);
+    case 'week':
+    case 'day':
+      return from.slice(0, 10);
+    case 'request':
+      return from.slice(full && !sameDay ? 5 : 11, full ? 23 : 19);
+    default:
+      return from.slice(sameDay ? 11 : 5, 16) + (full ? ' – ' + until.slice(11, 16) : '');
+  }
+}
+function ceiling(n: number) {
+  if (!n) return 1;
+  const unit = 10 ** Math.floor(Math.log10(n / 4));
+  return Math.ceil(n / 4 / unit) * 4 * unit;
+}
+function scale(points: InsightPoint[], axis: Series[]) {
+  if (axis[0] === 'hit') return 100;
+  let peak = 0;
+  for (const p of points) {
+    let stack = 0;
+    for (const k of axis) {
+      const v = p[k] ?? 0;
+      if (bars.has(k)) stack += v;
+      else peak = Math.max(peak, v);
+    }
+    peak = Math.max(peak, stack);
+  }
+  if (axis[0] === 'requests' && peak < 4) return 4;
+  return ceiling(peak);
+}
+function tick(k: Series, n: number) {
+  if (k === 'hit') return n + '%';
+  return tokenKeys.includes(k) || k === 'requests' ? formatUsageTokens(n) : numeric(n);
+}
+// Keep the expensive paths stationary while moving the cursor.
+const Traces = memo(function Traces({
+  points,
+  axis,
+  x,
+  maximum,
+  width,
+  continuous,
+}: {
+  points: InsightPoint[];
+  axis: Series[];
+  x: number[];
+  maximum: number;
+  width: number;
+  continuous: boolean;
+}) {
+  const top = points.map(() => 0);
   return (
-    <section className="ri-shares" aria-label={title}>
-      <i aria-hidden style={{ background: `conic-gradient(${gradient.join(',')})` }} />
-      <div>
-        <small>{title}</small>
-        {slices.map(({ name, n }, i) => (
-          <div className="ri-slice" key={i} title={name}>
-            <i style={{ background: colors[i] }} />
-            <span>{name}</span>
-            {usagePercent((100 * n) / total)}
+    <>
+      {axis.map((k) => {
+        const bar = bars.has(k);
+        const dots: number[] = [];
+        const path = points
+          .map((p, i) => {
+            if (p[k] == null) return '';
+            const height = (100 * p[k]) / maximum;
+            if (bar) {
+              const base = 100 - top[i];
+              top[i] += height;
+              return `M${x[i] - width / 2} ${base}v${-height}h${width}v${height}Z`;
+            }
+            const connected =
+              i > 0 && points[i - 1][k] != null && (continuous || points[i - 1].until >= p.at);
+            if (
+              points.length < 72 ||
+              (!connected &&
+                (!points[i + 1] || points[i + 1][k] == null || (!continuous && p.until < points[i + 1].at)))
+            )
+              dots.push(i);
+            return `${connected ? 'L' : 'M'}${x[i]} ${100 - height}`;
+          })
+          .join('');
+        return (
+          <div key={k} style={{ color: series[k] }}>
+            <svg data-series={k} viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+              <path
+                d={path}
+                vectorEffect="non-scaling-stroke"
+                fill={bar ? 'currentColor' : 'none'}
+                opacity={bar ? 0.65 : 1}
+                stroke={bar ? 'none' : 'currentColor'}
+                strokeWidth="2.2"
+                strokeLinejoin="round"
+              />
+            </svg>
+            {dots.map((i) => (
+              <i key={i} style={{ left: x[i] / 10 + '%', bottom: (100 * points[i][k]!) / maximum + '%' }} />
+            ))}
           </div>
-        ))}
-      </div>
-    </section>
+        );
+      })}
+    </>
   );
-}
+});
 export function Plot({
   report,
-  primary,
+  lines,
+  index,
+  hover,
   onSelect,
   onZoom,
 }: {
   report: InsightReport;
-  primary: Metric;
+  lines: Series[];
+  index: number | null;
+  hover: (i: number | null) => void;
   onSelect: (p: InsightPoint) => void;
-  onZoom: (range: Bounds) => void;
+  onZoom: (b: Bounds) => void;
 }) {
-  const [hover, setHover] = useState<number | null>(null);
+  const { points, interval } = report;
+  const stamp = useMemo(() => clock(report.timezone), [report.timezone]);
   const [drag, start] = useState<number | null>(null);
-  const ref = useRef<HTMLDivElement>(null);
-  const { points, timezone } = report;
-  if (points.length < 2) return null;
-  const stamp = clock(timezone),
-    first = points[0].at,
-    last = points.at(-1)!.at,
-    span = last - first;
-  const x = (p: InsightPoint) => (span ? (p.at - first) / span : 0.5);
-  const bars =
-    report.interval !== 'request' &&
-    [
-      'total',
-      'input',
-      'output',
-      'cost',
-      'requests',
-      'tools',
-      'failed',
-      'retries',
-      'interrupted',
-      'throttled',
-      'fresh',
-      'write',
-      'read',
-    ].includes(primary);
-  const candidate = parts[primary];
-  const show =
-    bars &&
-    candidate &&
-    points.every(
-      (p) =>
-        p[primary] == null ||
-        reconciles(
-          p[primary],
-          candidate.map((k) => p[k]),
-        ),
-    )
-      ? candidate
-      : [primary];
-  const color = (k: Metric) => colors[show.indexOf(k)];
-  const observed = points.filter((p) => p[primary] != null && value(p, primary) !== '—');
-  if (observed.length < 2) return null;
-  const peak = observed.reduce((a, b) => (a[primary]! >= b[primary]! ? a : b));
-  const maximum = peak[primary]!;
-  if (!maximum && !rate(primary)) return null;
-  const max = rate(primary) ? 100 : maximum;
-
-  const formatTick = (at: number) =>
-    stamp(at).slice(
-      span >= 86400000 ? 5 : 11,
-      span >= 86400000 * 3 ? 10 : span < 60000 ? 23 : span < 3600000 ? 19 : 16,
-    );
-  const peakTime = stamp(peak.at).slice(
-    stamp(first).slice(0, 10) === stamp(last).slice(0, 10) ? 11 : 5,
-    report.interval === 'request' ? 19 : ['day', 'week', 'month'].includes(report.interval) ? 10 : 16,
+  const plot = useRef<HTMLDivElement>(null);
+  const [pixels, resize] = useState(600);
+  const last = points.length - 1;
+  const visible = last >= 0 && lines.length > 0;
+  useLayoutEffect(() => {
+    if (!visible || !plot.current) return;
+    const observer = new ResizeObserver(([entry]) => resize(entry.contentRect.width));
+    observer.observe(plot.current);
+    return () => observer.disconnect();
+  }, [visible]);
+  const axes = useMemo(
+    () => lanes(lines).map((lane) => lane.map((keys) => ({ keys, max: scale(points, keys) }))),
+    [lines, points],
   );
-  const ticks = Array.from(new Set([0, 0.25, 0.5, 0.75, 1].map((t) => Math.round(t * (points.length - 1)))));
-  const current = hover == null ? null : points[hover];
+  const { x, width } = useMemo(() => {
+    // Requests are ordinal. Calendar buckets retain gaps, including idle hours.
+    const ordinal = interval === 'request';
+    const step = {
+      minute: 60000,
+      hour: 3600000,
+      day: 86400000,
+      week: 604800000,
+      month: 2592000000,
+      request: 1,
+    }[interval];
+    const span = ordinal ? points.length : points.length ? points[last].at - points[0].at + step : 1;
+    const x = points.map((p, i) => (1000 * (ordinal ? i + 0.5 : p.at - points[0].at + step / 2)) / span);
+    return { x, width: Math.min(45, Math.max(0.26, (480 * step) / span)) };
+  }, [points, interval, last]);
+  if (!visible) return null;
+  const current = index == null ? undefined : points[index];
+  const pos = current ? x[index!] / 10 : 0;
+  const label = (i: number) => pointLabel(report, stamp, points[i]);
+  const tickGap = ((label(0).length * 7 + 10) * 1000) / Math.max(pixels, 1);
+  const ticks = [0];
+  for (let i = 1; i <= last; i++)
+    if (x[i] - x[ticks.at(-1)!] >= tickGap && (i === last || x[last] - x[i] >= tickGap)) ticks.push(i);
   function nearest(client: number) {
-    const rect = ref.current!.getBoundingClientRect(),
-      pos = (client - rect.left) / Math.max(rect.width, 1);
-    let lo = 0,
-      hi = points.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (x(points[mid]) < pos) lo = mid + 1;
-      else hi = mid;
+    const box = plot.current!.getBoundingClientRect();
+    const target = (1000 * (client - box.left)) / box.width;
+    let l = 0,
+      r = last;
+    while (l < r) {
+      const m = (l + r) >> 1;
+      if (x[m] < target) l = m + 1;
+      else r = m;
     }
-    return lo > 0 && pos - x(points[lo - 1]) < x(points[lo]) - pos ? lo - 1 : lo;
+    return l > 0 && target - x[l - 1] < x[l] - target ? l - 1 : l;
   }
   return (
-    <div className="ri-trend">
-      <div className="ri-keys">
-        <span>
-          {metrics[primary]} · {report.interval === 'request' ? '逐请求' : '按' + units[report.interval]}
-        </span>
-        {show.length > 1 &&
-          show.map((k) => (
-            <span key={k}>
-              <i style={{ background: color(k) }} />
-              {metrics[k]}
-            </span>
-          ))}
-        {!report.limited && !report.truncated && !rate(primary) && observed.some((p) => p[primary] !== maximum) && (
-          <span className="ri-peak">
-            峰值 {peakTime} · {value(peak, primary)}
-            {primary === 'requests' ? ' 次' : ''}
-          </span>
-        )}
-      </div>
-      <div
-        className="ri-plot"
-        ref={ref}
-        role="slider"
-        aria-label={metrics[primary] + '趋势'}
-        tabIndex={0}
-        aria-valuemin={first}
-        aria-valuemax={last}
-        aria-valuenow={current?.at ?? first}
-        aria-valuetext={stamp(current?.at ?? first) + ' · ' + value(current ?? points[0], primary)}
-        onKeyDown={(e) => {
-          if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
-            e.preventDefault();
-            setHover(Math.min(points.length - 1, Math.max(0, (hover ?? 0) + (e.key === 'ArrowLeft' ? -1 : 1))));
-          }
-          if (e.key === 'Enter') onSelect(current ?? points[0]);
-          if (e.key === 'Escape') setHover(null);
-        }}
-        onPointerDown={(e) => {
-          if (e.button !== 0) return;
-          ref.current?.setPointerCapture?.(e.pointerId);
-          start(nearest(e.clientX));
-          setHover(nearest(e.clientX));
-        }}
-        onPointerMove={(e) => setHover(nearest(e.clientX))}
-        onPointerLeave={() => {
-          if (drag == null) setHover(null);
-        }}
-        onPointerCancel={() => start(null)}
-        onPointerUp={(e) => {
-          if (drag == null || !points[drag]) return;
-          const i = nearest(e.clientX);
-          start(null);
-          if (i === drag) onSelect(points[i]);
-          else onZoom({ from: points[Math.min(i, drag)].at, until: points[Math.max(i, drag)].until });
-        }}
-      >
-        <div className="ri-track">
-          <small>
-            {max < 1 ? numeric(max) : formatUsageTokens(max)}
-            {rate(primary) ? '%' : ''}
-          </small>
-          <small>0</small>
-          <svg viewBox="0 0 1000 100" preserveAspectRatio="none" width="100%" height="100%" aria-hidden>
-            {bars
-              ? points.map((p, i) => {
-                  if (p[primary] == null || value(p, primary) === '—') return null;
-                  const width = Math.max(
-                    0.5,
-                    Math.min(
-                      40,
-                      (740 *
-                        Math.min(
-                          p.until - p.at,
-                          points[i + 1] ? points[i + 1].at - p.at : Infinity,
-                          i ? p.at - points[i - 1].at : Infinity,
-                        )) /
-                        span,
-                    ),
-                  );
-                  let bottom = 100;
-                  return (
-                    <g key={p.at}>
-                      {show.map((k) => {
-                        const height = (100 * (p[k] ?? 0)) / (max || 1);
-                        bottom -= height;
-                        return (
-                          <rect
-                            key={k}
-                            x={Math.max(0, Math.min(1000 - width, x(p) * 1000 - width / 2))}
-                            y={bottom}
-                            width={width}
-                            height={height}
-                            fill={color(k)}
-                          />
-                        );
-                      })}
-                    </g>
-                  );
-                })
-              : show.map((k) => {
-                  let line = false;
-                  const path = points
-                    .map((p, idx) => {
-                      if (p[k] == null) {
-                        line = false;
-                        return '';
-                      }
-                      const command =
-                        report.interval !== 'request' && line && p.at === points[idx - 1]?.until ? 'L' : 'M';
-                      line = true;
-                      return `${command}${(x(p) * 1000).toFixed(2)} ${(100 - (p[k] * 100) / (max || 1)).toFixed(2)}`;
-                    })
-                    .join(' ');
-                  return (
-                    <path
-                      key={k}
-                      d={path}
-                      stroke={color(k)}
-                      fill="none"
-                      strokeWidth="1.7"
-                      vectorEffect="non-scaling-stroke"
-                    />
-                  );
-                })}
-          </svg>
-          {!bars &&
-            show.flatMap((k) =>
-              points.map((p, i) =>
-                p[k] != null &&
-                (report.interval === 'request' ||
-                  points.length < 40 ||
-                  hover === i ||
-                  p.at !== points[i - 1]?.until ||
-                  (points[i - 1]?.[k] == null && points[i + 1]?.[k] == null)) ? (
-                  <i
-                    key={k + i}
-                    style={{
-                      left: x(p) * 100 + '%',
-                      bottom: (p[k] * 100) / (max || 1) + '%',
-                      background: color(k),
-                    }}
-                  />
-                ) : null,
-              ),
+    <div
+      className="ri-dual"
+      role="slider"
+      aria-label="多指标趋势"
+      tabIndex={0}
+      aria-valuemin={0}
+      aria-valuemax={last}
+      aria-valuenow={index ?? 0}
+      aria-valuetext={[
+        label(index ?? 0),
+        ...lines.map((k) => metrics[k] + ' ' + value(current ?? points[0], k)),
+      ].join(' · ')}
+      onKeyDown={(e) => {
+        if (['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) {
+          e.preventDefault();
+          hover(
+            e.key === 'Home'
+              ? 0
+              : e.key === 'End'
+                ? last
+                : Math.max(0, Math.min(last, (index ?? 0) + (e.key === 'ArrowRight' ? 1 : -1))),
+          );
+        }
+        if (e.key === 'Escape') hover(null);
+        if (e.key === 'Enter') onSelect(current ?? points[0]);
+      }}
+      onPointerLeave={() => {
+        if (drag == null) hover(null);
+      }}
+      onPointerCancel={() => {
+        start(null);
+        hover(null);
+      }}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        const i = nearest(e.clientX);
+        start(i);
+        hover(i);
+      }}
+      onPointerMove={(e) => hover(nearest(e.clientX))}
+      onPointerUp={(e) => {
+        if (drag == null) return;
+        start(null);
+        const i = nearest(e.clientX);
+        if (drag === i) onSelect(points[i]);
+        else onZoom({ from: points[Math.min(i, drag)].at, until: points[Math.max(i, drag)].until });
+      }}
+    >
+      {axes.map((lane, n) => (
+        <div key={n} className="ri-combo">
+          <div className="ri-legends">
+            {lane.map(({ keys }, j) => (
+              <div key={j}>
+                {keys.length > 1 && tokenKeys.includes(keys[0]) && (
+                  <b>{keys.every((k) => bars.has(k)) ? '输入 Token' : 'Token'}</b>
+                )}
+                {keys.map((k) => (
+                  <span key={k} style={{ color: bars.has(k) ? undefined : series[k] }}>
+                    <i className={bars.has(k) ? '' : 'ri-line-key'} style={{ background: series[k] }} />
+                    {metrics[k]} {value(current ?? report.summary, k)}
+                  </span>
+                ))}
+              </div>
+            ))}
+          </div>
+          <div className="ri-field" ref={n === 0 ? plot : undefined}>
+            {current && <div className="ri-cursor" style={{ left: pos + '%', width: width / 7 + '%' }} />}
+            {drag != null && current && (
+              <div
+                className="ri-drag"
+                style={{ left: Math.min(x[drag] / 10, pos) + '%', width: Math.abs(x[drag] / 10 - pos) + '%' }}
+              />
             )}
-        </div>
-        {points.map((p) =>
-          p.events?.length ? <span className="ri-event" key={p.at} style={{ left: x(p) * 100 + '%' }} /> : null,
-        )}
-        {drag != null && points[drag] && current && (
-          <div
-            className="ri-drag"
-            style={{
-              left: Math.min(x(current), x(points[drag])) * 100 + '%',
-              width: Math.abs(x(current) - x(points[drag])) * 100 + '%',
-            }}
-          />
-        )}
-        {current && (
-          <>
-            <div className="ri-guide" style={{ left: x(current) * 100 + '%' }} />
-            <section className="ri-tip" style={x(current) > 0.5 ? { right: '50%' } : { left: '50%' }}>
-              <b>{stamp(current.at).slice(5, report.interval === 'request' ? 23 : 16)}</b>
-              {current.events?.join(' · ')}
-              {[primary, ...show.filter((k) => k !== primary)].map((k) => (
-                <div key={k}>
-                  {metrics[k]}
-                  <strong>{value(current, k)}</strong>
+            {lane.map(({ keys, max }, j) => (
+              <div key={j}>
+                <div
+                  className={j ? 'ri-scale ri-right' : 'ri-scale'}
+                  style={{ color: j ? series[keys[0]] : undefined }}
+                >
+                  {[4, 3, 2, 1, 0].map((t) => (
+                    <span key={t}>{tick(keys[0], (max * t) / 4)}</span>
+                  ))}
                 </div>
-              ))}
-            </section>
-          </>
-        )}
-        <div className="ri-ticks">
-          {ticks.map((idx, i) => {
-            const pos = x(points[idx]);
-            if (i && i < ticks.length - 1 && (pos < 0.16 || pos > 0.84 || pos - x(points[ticks[i - 1]]) < 0.16))
-              return null;
-            return (
-              <span
-                key={idx}
-                style={{
-                  left: pos * 100 + '%',
-                  transform: `translateX(${i === 0 ? 0 : i === ticks.length - 1 ? -100 : -50}%)`,
-                }}
-              >
-                {formatTick(points[idx].at)}
-              </span>
-            );
-          })}
+                <Traces
+                  axis={keys}
+                  maximum={max}
+                  points={points}
+                  x={x}
+                  width={width}
+                  continuous={interval === 'request'}
+                />
+                {current &&
+                  keys.map(
+                    (k) =>
+                      !bars.has(k) &&
+                      current[k] != null && (
+                        <i
+                          className="ri-node"
+                          key={k}
+                          style={{
+                            color: series[k],
+                            left: pos + '%',
+                            bottom: (100 * current[k]) / max + '%',
+                          }}
+                        />
+                      ),
+                  )}
+              </div>
+            ))}
+            {n === axes.length - 1 && (
+              <div className="ri-axis">
+                {ticks.map((i) => (
+                  <span
+                    key={i}
+                    style={{
+                      left: x[i] / 10 + '%',
+                      visibility: current && Math.abs(pos - x[i] / 10) < tickGap / 10 ? 'hidden' : undefined,
+                    }}
+                  >
+                    {label(i)}
+                  </span>
+                ))}
+                {current && <strong style={{ left: pos + '%' }}>{label(index!)}</strong>}
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      ))}
     </div>
   );
 }

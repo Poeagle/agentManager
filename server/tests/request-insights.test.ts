@@ -123,3 +123,17 @@ it('weights model cost by request count and suppresses incomplete averages', () 
   delete b.cost;
   expect(summarizeInsights(q, [], [a, b]).summary).toMatchObject({ costPerRequest: null, perMillion: null });
 });
+
+it('keeps currency subtotals and correct denominators in mixed points and groups before paging', () => {
+  const a = {...row(1000, 10), model:'A'};
+  const b = {...row(2000, 90), model:'A', cost:{unit:'CNY',amount:1,breakdown:{input:0.5,cache:0.25,output:0.25,reasoning:null}}};
+  const r = summarizeInsights({...query,interval:'hour',group:'model',limit:1}, [], [a,b,b]);
+  for(const item of [r.summary,r.groups[0],r.points[0]]){
+    expect(item.cost).toBeNull();
+    expect(item.costByUnit).toMatchObject([
+      {unit:'CNY',cost:2,costPerRequest:1,perMillion:10000,cacheCost:0.5},
+      {unit:'USD',cost:0.12,costPerRequest:0.12,perMillion:6000},
+    ]);
+  }
+  expect(r.rows[0].costByUnit).toBeUndefined();
+});
