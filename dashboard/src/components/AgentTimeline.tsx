@@ -5,7 +5,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AgentTimeline as Timeline, TimelineEvent } from '../../../server/src/shared/request-insights';
 import { formatUsageTokens as tokens, usagePercent, numeric } from './usage-report-data';
 import { usePhoneTable } from './use-phone-table';
-import { clock, tableAmount, type Bounds } from './insight-metrics';
+import { axisNumber, clock, tableAmount, type Bounds } from './insight-metrics';
 
 type Point = Timeline['calls'][number];
 const events: Record<TimelineEvent['kind'], string> = {
@@ -27,6 +27,33 @@ const lines = [
   ['fresh', '非缓存输入', '#5084e0'],
 ] as const;
 const rate = (p: Point) => (p.input && p.read != null ? (p.read / p.input) * 100 : null);
+// Bucket only the painted overview. Cursor, brush, events and rows retain
+// the original ordinal domain. Summed reads / summed inputs weight the rate.
+function phoneOverview(data: Point[]) {
+  if (data.length <= 300) return data;
+  const bins = 96;
+  return Array.from({ length: bins }, (_, i) => {
+    const start = Math.floor((i * data.length) / bins),
+      end = Math.floor(((i + 1) * data.length) / bins);
+    let input = 0,
+      read = 0,
+      cost = 0;
+    for (let j = start; j < end; j++) {
+      const p = data[j];
+      input += p.input ?? NaN;
+      read += p.read ?? NaN;
+      cost += p.cost ?? NaN;
+    }
+    const size = end - start;
+    return {
+      ...data[start],
+      segment: 0,
+      input: Number.isFinite(input) ? input / size : null,
+      read: Number.isFinite(read) ? read / size : null,
+      cost: Number.isFinite(cost) ? cost / size : undefined,
+    };
+  });
+}
 function ceiling(n: number) {
   const unit = 10 ** Math.floor(Math.log10(n / 4));
   return Math.ceil(n / 4 / unit) * 4 * unit;
@@ -97,41 +124,41 @@ export function AgentTimeline({
     locate,
     (first, last) => onZoom?.({ from: data[first].at, until: data[last].at + 1 }),
   );
+  const overview = useMemo(() => (phone ? phoneOverview(data) : data), [phone, data]);
+  const dense = overview !== data;
   const { max, costMax, paths, unit, hasInput } = useMemo(() => {
     let top = 1,
       cost = 0,
       hasInput = false;
     const units = new Set<string>();
-    for (const p of data) {
+    for (const p of overview) {
       if (p.input != null) {
         top = Math.max(top, p.input);
         hasInput = true;
       }
-      if (p.cost != null) {
-        cost = Math.max(cost, p.cost);
-        units.add(p.unit ?? '');
-      }
+      if (p.cost != null) cost = Math.max(cost, p.cost);
     }
+    for (const p of data) if (p.cost != null) units.add(p.unit ?? '');
     const max = ceiling(top),
       costMax = cost && units.size === 1 ? ceiling(cost) : 0;
     const unit = units.has('USD') ? '$' : [...units][0];
     const paths =
       data.length < 2 ? null : (
         <svg width="100%" height="100%" viewBox="0 0 1000 150" preserveAspectRatio="none" aria-hidden="true">
-          <path fill="#5084e04a" d={curve(data, (p) => (p.read != null ? p.input : null), max, true)} />
-          <path fill="#169987a0" d={curve(data, (p) => p.read, max, true)} />
+          <path fill="#5084e04a" d={curve(overview, (p) => (p.read != null ? p.input : null), max, true)} />
+          <path fill="#169987a0" d={curve(overview, (p) => p.read, max, true)} />
           <path
             fill="none"
             vectorEffect="non-scaling-stroke"
             stroke="#3979db"
-            d={curve(data, (p) => p.input, max)}
+            d={curve(overview, (p) => p.input, max)}
           />
           <path
             fill="none"
             vectorEffect="non-scaling-stroke"
             stroke="#8047ca"
             strokeWidth="1.6"
-            d={curve(data, rate, 100)}
+            d={curve(overview, rate, 100)}
           />
           {!!costMax && (
             <path
@@ -139,13 +166,13 @@ export function AgentTimeline({
               vectorEffect="non-scaling-stroke"
               stroke="#d96113"
               strokeWidth="1.6"
-              d={curve(data, (p) => p.cost, costMax)}
+              d={curve(overview, (p) => p.cost, costMax)}
             />
           )}
         </svg>
       );
     return { max, costMax, unit, paths, hasInput };
-  }, [data]);
+  }, [data, overview]);
   const marks = useMemo(
     () =>
       timeline.events.map((e) => {
@@ -169,7 +196,7 @@ export function AgentTimeline({
     if (end > 0)
       for (const e of marks)
         if (e.kind !== 'edit' && e.index <= end && e.at >= data[0].at)
-          bins.set(Math.round((e.index * 1000) / end), e);
+          bins.set(Math.round((e.index * (phone ? 48 : 1000)) / end), e);
     return [...bins.values()].map((e) => (
       <span
         key={e.index}
@@ -178,7 +205,7 @@ export function AgentTimeline({
         title={e.label}
       />
     ));
-  }, [marks, data, end]);
+  }, [marks, data, end, phone]);
   const length = details ? data.length : marks.length;
   const rowHeight = 36,
     windowSize = 36;
@@ -234,6 +261,7 @@ export function AgentTimeline({
         ))}
     </div>
   );
+  const levels = phone ? [4, 2, 0] : [4, 3, 2, 1, 0];
   const crossDay = point && date(data[0].at).slice(0, 10) !== date(data[end].at).slice(0, 10);
   return (
     <section aria-label="agent 轨迹" className="ri-timeline">
@@ -242,15 +270,28 @@ export function AgentTimeline({
       {point && (
         <>
           <div className="ri-line ri-sample" aria-live="polite">
-            <span>{date(point.at).slice(5, 23)}</span>
-            {point.model && <span>{point.model}</span>}
-            {byTurn && point.requests != null && <span>{point.requests} 次请求</span>}
+            {phone && (
+              <div className="ri-reading-time">
+                <span>{date(point.at).slice(5, 19)}</span>
+                <span>{timezone === 'Asia/Shanghai' ? '北京时间' : timezone}</span>
+                <span title={point.model}>{point.model}</span>
+                {byTurn && point.requests != null && <span>{point.requests} 次</span>}
+              </div>
+            )}
+            {!phone && (
+              <>
+                <span>{date(point.at).slice(5, 23)}</span>
+                {point.model && <span>{point.model}</span>}
+                {byTurn && point.requests != null && <span>{point.requests} 次请求</span>}
+              </>
+            )}
             {lines.map(
               ([key, title, color]) =>
                 point[key] != null && (
                   <span key={key}>
                     <i style={{ background: color }} />
-                    {title} {index === focus && prior?.[key] != null ? `${tokens(prior[key])} → ` : ''}
+                    {title}{' '}
+                    {!phone && index === focus && prior?.[key] != null ? `${tokens(prior[key])} → ` : ''}
                     {tokens(point[key])}
                   </span>
                 ),
@@ -258,17 +299,31 @@ export function AgentTimeline({
             {rate(point) != null && (
               <span style={{ color: '#8047ca' }}>
                 缓存率{' '}
-                {index === focus && prior && rate(prior) != null ? `${usagePercent(rate(prior))} → ` : ''}
+                {!phone && index === focus && prior && rate(prior) != null
+                  ? `${usagePercent(rate(prior))} → `
+                  : ''}
                 {usagePercent(rate(point))}
               </span>
             )}
             {point.cost != null && (
               <span style={{ color: '#d96113' }}>
-                费用 {index === focus && prior?.cost != null ? `${numeric(prior.cost)} → ` : ''}
+                费用 {!phone && index === focus && prior?.cost != null ? `${numeric(prior.cost)} → ` : ''}
                 {numeric(point.cost)}
               </span>
             )}
           </div>
+          {phone && end > 0 && hasInput && (
+            <div className="ri-trace-caption">
+              <span>输入 Token</span>
+              <span>{dense ? (byTurn ? '分段均值 · 轮次' : '分段均值 · 请求') : ''}</span>
+              <span>
+                <span style={{ color: '#8047ca' }}>缓存率</span>
+                {costMax > 0 && (
+                  <span style={{ color: '#d96113' }}> · 费用{unit ? ' (' + unit + ')' : ''}</span>
+                )}
+              </span>
+            </div>
+          )}
           {end > 0 && hasInput && (
             <div
               className="ri-plot ri-trace"
@@ -293,27 +348,27 @@ export function AgentTimeline({
               }}
               {...handlers}
             >
-              <div className="ri-track">
+              <div className={'ri-track' + (costMax ? ' ri-with-cost' : '')}>
                 <div className="ri-axis-col input">
                   <b>输入 Token</b>
-                  {[4, 3, 2, 1, 0].map((n) => (
-                    <span key={n}>{tokens((max * n) / 4)}</span>
+                  {levels.map((n) => (
+                    <span key={n}>{phone ? axisNumber((max * n) / 4) : tokens((max * n) / 4)}</span>
                   ))}
                 </div>
                 <div className="ri-axis-col hit">
                   <b>缓存率</b>
-                  {[100, 75, 50, 25, 0].map((n) => (
-                    <span key={n}>{n}%</span>
+                  {levels.map((n) => (
+                    <span key={n}>{n * 25}%</span>
                   ))}
                 </div>
                 {!!costMax && (
                   <div className="ri-axis-col cost">
                     <b>{byTurn ? '每轮' : '单次'}费用</b>
-                    {[4, 3, 2, 1, 0].map((n) => (
+                    {levels.map((n) => (
                       <span key={n}>
-                        {unit === '$' ? '$' : ''}
-                        {Number(((costMax * n) / 4).toPrecision(3))}
-                        {unit === '$' ? '' : unit}
+                        {!phone && unit === '$' ? '$' : ''}
+                        {phone ? axisNumber((costMax * n) / 4) : Number(((costMax * n) / 4).toPrecision(3))}
+                        {phone || unit === '$' ? '' : unit}
                       </span>
                     ))}
                   </div>
@@ -335,11 +390,15 @@ export function AgentTimeline({
                 </small>
               </div>
               <div className="ri-ticks">
-                {Array.from({ length: Math.min(5, data.length) }, (_, i) => (
-                  <span key={i}>
-                    {date(data[Math.round((i * end) / Math.min(4, end))].at).slice(crossDay ? 5 : 11, 19)}
-                  </span>
-                ))}
+                {phone
+                  ? [0, end].map((i) => (
+                      <span key={i}>{date(data[i].at).slice(crossDay ? 5 : 11, crossDay ? 16 : 19)}</span>
+                    ))
+                  : Array.from({ length: Math.min(5, data.length) }, (_, i) => (
+                      <span key={i}>
+                        {date(data[Math.round((i * end) / Math.min(4, end))].at).slice(crossDay ? 5 : 11, 19)}
+                      </span>
+                    ))}
               </div>
             </div>
           )}

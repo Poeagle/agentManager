@@ -984,7 +984,11 @@ it('recovers incomplete input evidence only for the bound user on matching accou
  }finally{sql.mockRestore();}
 });
 
-it('groups directory users without a platform account, but keeps verified senders on shared projects',async()=>{
+it.each(['legacy','sqlite'])('groups directory users without a platform account, but keeps verified senders on shared projects (%s)',async(storage)=>{
+ if(storage==='sqlite'){
+  const {startUsageDatabase}=await import('../src/services/agents/codex/usage-database.js');
+  startUsageDatabase();
+ }
  const {accountCycle}=await import('../src/services/agents/codex/account-cycle.js');
  const {usageRequestKey}=await import('../src/services/agents/codex/usage-storage.js');
  initAccountUsage();
@@ -1052,6 +1056,7 @@ it('groups directory users without a platform account, but keeps verified sender
  const after=rankingPage(updated,{account:'native',dimension:'user',day:next},false).rows;
  expect(after.find(row=>row.name==='daily-other')?.requests).toBe(3);
  expect(after.find(row=>row.name==='alice')?.requests).toBe(1);
+ if(storage==='sqlite')return;
  const {startUsageArchive}=await import('../src/services/agents/codex/usage-archive.js');
  vi.useFakeTimers({toFake:['Date']});
  try{

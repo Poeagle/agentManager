@@ -138,6 +138,11 @@ test('last month, user ranking, sampled requests and adjacent detail pages share
      await expect(mobile.getByRole('columnheader')).toHaveCount(4);
      await expect(mobile.getByRole('columnheader')).toHaveText(['项目',/金额/,/总 Token/,/缓存率/]);
      await dialog.screenshot({path:test.info().outputPath('compact-'+width+'.png')});
+     const axes=dialog.locator('.ri-mobile-axis span');
+     expect(await axes.evaluateAll(els=>els.every(el=>{
+       const r=el.getBoundingClientRect();
+       return r.left>=0 && r.right<=innerWidth && r.height<=15;
+     }))).toBeTruthy();
      expect(await mobile.evaluate(table=>{
        const grid=table.closest('.ri-grid')!;
        return Math.max(grid.scrollWidth-grid.clientWidth,
@@ -146,6 +151,30 @@ test('last month, user ranking, sampled requests and adjacent detail pages share
      await dims.getByRole('button',{name:'时间'}).click();
    }
    await trigger.click();
+   const search=dialog.getByRole('searchbox',{name:'搜索筛选项'});
+   if(width<700){
+     await expect(search).not.toBeFocused({timeout:1500});
+     await search.click();
+     expect(await search.evaluate(e=>parseFloat(getComputedStyle(e).fontSize))).toBeGreaterThanOrEqual(16);
+     expect(await search.evaluate(e=>getComputedStyle(e).outlineStyle)).toBe('none');
+     await page.evaluate(()=>{
+       const viewport=window.visualViewport!;
+       Object.defineProperty(viewport,'height',{value:310, configurable:true});
+       viewport.dispatchEvent(new Event('resize'));
+     });
+     const form=dialog.locator('.ri-filter-panel');
+     const apply=dialog.getByRole('button',{name:'应用',exact:true});
+     await expect.poll(()=>apply.evaluate(el=>el.getBoundingClientRect().bottom)).toBeLessThan(310);
+     expect(await form.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+     await form.screenshot({path:test.info().outputPath('filter-'+width+'.png')});
+     await search.fill('订阅');
+     await expect(dialog.getByLabel('团队 API')).toHaveCount(0);
+     await search.fill('');
+     await page.evaluate(()=>{
+       Reflect.deleteProperty(window.visualViewport!,'height');
+       window.visualViewport!.dispatchEvent(new Event('resize'));
+     });
+   }else await expect(search).toBeFocused();
    await expect(dialog.getByLabel('团队 API')).toBeInViewport({ratio:1});
    await expect(dialog.getByLabel('订阅 · example')).toBeInViewport({ratio:1});
    expect(await header.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);

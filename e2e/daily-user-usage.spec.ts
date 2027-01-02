@@ -329,7 +329,15 @@ test('daily use groups in a centered dialog and updates from another project', a
     await channelTrigger.click();
 
     await expect(analysis.getByRole('table',{name:'用量分布'})).toBeVisible();
-    await analysis.screenshot({path:test.info().outputPath('overview-'+width+'.png')});
+    if (width<400) {
+      await analysis.getByRole('button',{name:'项目',exact:true}).click();
+      await expect(analysis.locator('.ri-field')).toBeVisible();
+      await analysis.screenshot({path:info.outputPath('overview-'+width+'.png')});
+      expect(await analysis.locator('.ri-field').evaluate(el=>el.clientWidth/el.parentElement!.clientWidth)).toBeGreaterThan(0.75);
+      const targets=analysis.locator('.ri-dim button, .ri-controls button, .ri-controls select, .ri-filter-trigger');
+      expect(await targets.evaluateAll(els=>Math.min(...els.map(el=>el.getBoundingClientRect().height)))).toBeGreaterThanOrEqual(30);
+      expect(await analysis.locator('.ri-phone-grid:visible').first().evaluate(grid=>grid.scrollWidth-grid.clientWidth)).toBeLessThanOrEqual(1);
+    }
     await expect(analysis.getByRole('button',{name:'关闭我的用量分析'})).toBeInViewport({ratio:1});
     expect(await analysis.locator('.ri-body').evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
     await byEngine.click();

@@ -752,7 +752,8 @@ button.ri-inline {
 .ri-filter-list label:hover {background:var(--bg-secondary)}
 .ri-filter-list input,.ri-row-check {margin:0;accent-color:var(--accent);width:15px;height:15px;flex:none;cursor:pointer}
 .ri-filter-search {padding:5px 8px;background:var(--bg-secondary);border-radius:6px;color:var(--text-secondary)}
-.ri-filter-search input {flex:1;min-width:0;border:0;background:transparent;outline:none;font:inherit;color:var(--text-primary)}
+ .ri-dialog .ri-filter-search input {flex:1;height:28px;min-height:0;padding:0;border-radius:0;min-width:0;border:0;background:transparent;outline:none;font:inherit;color:var(--text-primary)}
+.ri-dialog .ri-filter-search input:focus-visible {outline:none}
 .ri-filter-search:focus-within {box-shadow:inset 0 0 0 1px var(--accent)}
 .ri-filter-tools {border-top:1px solid var(--border);padding-top:6px;gap:2px}
 .ri-filter-tools span {margin-right:auto;font-size:12px;color:var(--text-secondary)}
@@ -905,3 +906,96 @@ button.ri-inline {
  font-variant-numeric:tabular-nums;
 }
 .ri-dialog .ri-timeline .ri-phone-events td button {font-size:inherit;padding:0;max-width:100%}
+
+/* Phone charts share a single gutter on each side. Labels at the same
+   height describe the same grid line and are keyed to the legend. */
+@media (max-width:767px), (pointer:coarse) and (max-width:960px) and (max-height:500px) {
+ .dialog-backdrop:has(> .ri-dialog) {padding-inline:5px}
+ .manager-dialog.ri-dialog {width:100%;height:96dvh;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+ .manager-dialog.ri-dialog > header,.manager-dialog.ri-dialog > div:last-child {padding-inline:7px}
+ .manager-dialog.ri-dialog > header {align-items:flex-start;gap:3px}
+ .ri-dialog .ri-toolbar {gap:3px;font-size:11px}
+ .ri-dialog .ri-toolbar strong {font-size:12px;max-width:32vw}
+ .ri-dialog .ri-toolbar :is(select,button),.ri-dialog .ri-dim button,.ri-dialog .ri-pages button {
+   min-height:31px;min-width:30px;padding:3px 5px;font-size:11px;line-height:1.2;justify-content:center;
+ }
+ .ri-dialog .ri-toolbar .ri-controls {gap:3px}
+ .ri-dialog .ri-toolbar .ri-filter-panel {left:0;max-width:calc(100% + 28px);width:340px;padding:8px;gap:5px}
+ .ri-dialog .ri-filter-search {flex:none;padding-block:3px}
+ .ri-dialog .ri-filter-search input {font-size:16px}
+ .ri-dialog .ri-filter-search input::placeholder {font-size:13px}
+ .ri-dialog .ri-filter-tools {flex:none;gap:2px;padding-top:4px}
+ .ri-dialog .ri-filter-tools button {min-height:34px;padding-inline:6px;font-size:12px}
+ .ri-dialog .ri-filter-list {min-height:0}
+ .ri-dialog .ri-filter-list label {min-height:36px;font-size:13px;padding:5px}
+ .ri-dialog .ri-filter-list input {width:17px;height:17px}
+ .ri-dialog .ri-toolbar .ri-filter-trigger {max-width:34%;font-size:11px}
+ .ri-dialog .ri-filters {gap:4px}
+ .ri-dialog .ri-dim {margin:1px 0 3px;padding-top:3px;gap:2px}
+ .ri-dialog .ri-dim button {padding-inline:6px;font-size:11.5px}
+ .ri-dialog .ri-phone-grid {font-size:clamp(10.5px,2.95vw,12px)}
+ .ri-dialog .ri-phone-grid :is(th,td) {padding-block:3px;height:32px}
+ .ri-dialog .ri-phone-grid :is(th,td):first-child {width:36%}
+ .ri-dialog .ri-phone-grid :is(th,td):nth-child(2) {width:19%}
+ .ri-dialog .ri-phone-grid :is(th,td):nth-child(3) {width:24%}
+ .ri-dialog .ri-phone-grid :is(th,td):nth-child(4) {width:21%}
+ .ri-dialog .ri-phone-grid th {padding-block:0;font-size:11px}
+ .ri-dialog .ri-phone-grid th button.ri-sort {opacity:1;width:100%;text-align:right;min-height:30px}
+ .ri-dialog .ri-phone-grid .ri-label button[aria-expanded] {min-width:18px;min-height:27px;font-size:16px}
+ .ri-dialog .ri-phone-grid .ri-label {gap:0}
+ .ri-dialog .ri-phone-grid tr[data-index] td,.ri-dialog .ri-phone-grid tr[data-rank] td {height:33px}
+ .ri-dialog .ri-timeline .ri-trace-table tr:not([aria-hidden]) td {height:36px}
+ .ri-dialog .ri-body .ri-legend {justify-content:flex-start;min-height:26px;font-size:11px;gap:4px;padding:0 1px}
+ .ri-dialog .ri-legends {display:grid;grid-template-columns:repeat(3, minmax(0,1fr));gap:0 2px;position:relative}
+ .ri-legends small {position:absolute;top:100%;left:50%;transform:translateX(-50%);white-space:nowrap;font-size:10px}
+ .ri-dialog .ri-combo {grid-template-columns:clamp(34px,9.8vw,44px) minmax(0,1fr) clamp(37px,10vw,44px);row-gap:35px}
+ .ri-dialog .ri-field {background-size:100% 50%;height:clamp(115px,23dvh,203px)}
+ .ri-mobile-axis {grid-row:2;grid-column:1;position:relative;font-size:11px;line-height:13px;font-variant-numeric:tabular-nums}
+ .ri-mobile-axis.ri-right {grid-column:3;padding:0}
+ .ri-mobile-axis > div {position:absolute;right:3px;transform:translateY(-50%);display:grid;justify-items:end}
+ .ri-mobile-axis.ri-right > div {right:auto;left:3px;justify-items:start}
+ .ri-mobile-axis span {white-space:nowrap}
+ .ri-dialog .ri-mobile-axis .ri-mobile-units {
+   display:flex;gap:6px;top:-33px;left:0;right:auto;transform:none;font-weight:500
+ }
+ .ri-dialog .ri-mobile-axis.ri-right .ri-mobile-units {right:0;left:auto}
+ .ri-dialog .ri-toolbar:has(.ri-controls .ri-compact) .ri-controls {display:contents}
+ .ri-dialog .ri-toolbar:has(.ri-controls .ri-compact) .ri-controls .usage-range-button {margin-left:auto}
+ .ri-dialog .ri-toolbar:has(.ri-controls .ri-compact) .ri-controls > * {flex-shrink:0}
+ .ri-dialog .ri-toolbar:has(.ri-controls .ri-compact) .ri-filters {order:4}
+ .ri-dialog .ri-toolbar:has(.ri-controls .ri-compact) > small {order:5}
+ .ri-dialog .ri-toolbar:has(.ri-controls .ri-compact) .ri-controls .ri-compact {min-width:28px}
+ .ri-dialog .ri-axis {inset-block-start:calc(100% + 4px);font-size:10px}
+ .ri-dialog .ri-dual {padding-bottom:25px}
+ .ri-dialog .ri-timeline {flex:1 1 auto;min-height:0}
+ .ri-dialog .ri-timeline .ri-sample {
+   flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:4px 11px;
+   font-size:11px;line-height:16px;margin:2px 0 6px;min-height:auto;
+ }
+ .ri-dialog .ri-sample > span {white-space:nowrap}
+ .ri-reading-time {display:flex;flex:1 0 100%;gap:10px;min-width:0;color:var(--text-secondary)}
+ .ri-reading-time span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+ .ri-reading-time span:first-child {flex:none}
+ .ri-trace-caption {display:flex;justify-content:space-between;flex:none;font-size:11px;line-height:16px;color:var(--text-secondary)}
+ .ri-trace-caption span:first-child {color:#3979db}
+ .ri-dialog .ri-timeline .ri-trace {margin:17px clamp(38px,10vw,47px) 28px clamp(33px,9.8vw,45px);flex:none}
+ .ri-dialog .ri-track {height:clamp(128px,25dvh,242px);background-size:100% 50%}
+ .ri-dialog .ri-timeline .ri-axis-col {font-size:11px;line-height:14px;font-weight:500}
+ .ri-dialog .ri-axis-col.input {right:calc(100% + 4px)}
+ .ri-dialog .ri-axis-col b {display:none}
+ .ri-dialog .ri-axis-col:is(.hit,.cost) {left:calc(100% + 4px);width:auto;align-items:flex-start}
+ .ri-dialog .ri-with-cost .hit {transform:translateY(-7px)}
+ .ri-dialog .ri-with-cost .cost {transform:translateY(7px)}
+ .ri-dialog .ri-track .ri-trace-zone {display:none}
+ .ri-dialog .ri-timeline .ri-mark {top:auto;bottom:0;height:5px;border-left:1px solid #bd8440}
+ .ri-dialog .ri-timeline .ri-ticks {font-size:10px;top:calc(100% + 7px)}
+ .ri-dialog .ri-timeline .ri-ticks span:last-child {display:inline}
+ .ri-dialog .ri-timeline .ri-scroll {min-height:106px}
+ .ri-dialog .ri-body:has(.ri-timeline) {overflow-y:auto}
+ .ri-dialog .ri-timeline .ri-dim {flex:none}
+ .ri-dialog .ri-scroll {scrollbar-gutter:auto}
+ .ri-dialog .ri-timeline .ri-sample {column-gap:9px}
+ .ri-dialog .ri-timeline .ri-sample i {width:7px;margin-right:3px}
+ .ri-dialog .ri-toolbar:has(.ri-tabs) .ri-controls {gap:2px}
+ .ri-dialog .ri-toolbar .ri-tabs button {min-width:28px;padding-inline:3px}
+}

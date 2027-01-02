@@ -1,5 +1,6 @@
 import { ChevronDown, Search } from 'lucide-react';
-import { useState, useRef, useEffect } from 'react';
+import { usePhoneTable } from './use-phone-table';
+import { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import type { Group } from '../../../server/src/shared/request-insights';
 import {
   caption,
@@ -25,6 +26,33 @@ export function InsightFilters({
   const [draft, set] = useState<string[]>([]);
   const [search, find] = useState('');
   const root = useRef<HTMLDivElement>(null);
+  const phone = usePhoneTable();
+  const panel = useRef<HTMLFormElement>(null);
+  // Safari can pan the visual viewport as well as reducing its height.
+  // Keep the actions visible and let only the choices scroll.
+  useLayoutEffect(() => {
+    const form = panel.current;
+    const viewport = window.visualViewport;
+    if (!open || !phone || !form || !viewport) return;
+    const anchor = form.offsetParent;
+    if (!anchor) return;
+    const fit = () => {
+      const bounds = anchor.getBoundingClientRect();
+      const bottom = viewport.offsetTop + viewport.height - 8;
+      const top = Math.max(viewport.offsetTop + 6, Math.min(bounds.bottom + 4, bottom - 185));
+      form.style.top = top - bounds.top + 'px';
+      form.style.maxHeight = Math.min(420, bottom - top) + 'px';
+    };
+    fit();
+    viewport.addEventListener('resize', fit);
+    viewport.addEventListener('scroll', fit);
+    return () => {
+      viewport.removeEventListener('resize', fit);
+      viewport.removeEventListener('scroll', fit);
+      form.style.removeProperty('top');
+      form.style.removeProperty('max-height');
+    };
+  }, [phone, open]);
   const trigger = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     if (!open) return;
@@ -115,6 +143,7 @@ export function InsightFilters({
       })}
       {open && (
         <form
+          ref={panel}
           className="ri-filter-panel"
           style={{ left }}
           onSubmit={(e) => {
@@ -125,17 +154,17 @@ export function InsightFilters({
             }
           }}
         >
-          <div className="ri-filter-search">
+          <label className="ri-filter-search">
             <Search size={14} />
             <input
               type="search"
-              autoFocus
+              autoFocus={!phone}
               aria-label="搜索筛选项"
               placeholder={open === 'provider' ? '搜索账号、Provider 或模型' : '搜索' + labels[open]}
               value={search}
               onChange={(e) => find(e.target.value)}
             />
-          </div>
+          </label>
           <div className="ri-filter-list" key={open}>
             {ids.map((id) => (
               <label key={id}>

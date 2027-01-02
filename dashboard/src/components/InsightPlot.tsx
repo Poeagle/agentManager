@@ -1,7 +1,17 @@
+import { usePhoneTable } from './use-phone-table';
 import { useInsightBrush } from './use-insight-brush';
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { InsightReport, InsightPoint } from '../../../server/src/shared/request-insights';
-import { type Bounds, clock, metrics, pointLabel, series, type Series, value } from './insight-metrics';
+import {
+  type Bounds,
+  axisNumber,
+  clock,
+  metrics,
+  pointLabel,
+  series,
+  type Series,
+  value,
+} from './insight-metrics';
 import { formatUsageTokens, numeric } from './usage-report-data';
 
 const tokenKeys: Series[] = ['read', 'fresh', 'write', 'input', 'output', 'total'];
@@ -119,6 +129,7 @@ export function Plot({
   onSelect: (p: InsightPoint) => void;
   onZoom: (b: Bounds) => void;
 }) {
+  const phone = usePhoneTable();
   const { points, interval } = report;
   const stamp = useMemo(() => clock(report.timezone), [report.timezone]);
   const plot = useRef<HTMLDivElement>(null);
@@ -192,6 +203,35 @@ export function Plot({
   }
   function axisLabels(right: boolean) {
     const side = axes.filter((a) => !!a.right === right);
+    if (phone && side.length) {
+      const primary = side.find((a) => a.label === 'Token' || a.label === '缓存率');
+      const ordered = primary ? [primary, ...side.filter((a) => a !== primary)] : side;
+      return (
+        <div className={'ri-mobile-axis' + (right ? ' ri-right' : '')}>
+          <div className="ri-mobile-units">
+            {ordered.map(({ label, keys }) => (
+              <span key={label} style={{ color: series[keys[0]] }}>
+                {label}
+              </span>
+            ))}
+          </div>
+          {[4, 2, 0].map((t) => (
+            <div key={t} style={{ top: 100 - t * 25 + '%' }}>
+              {ordered.map(({ label, keys, max }) => {
+                const n = (max * t) / 4;
+                const text = tick(keys[0], n);
+                const short = keys[0] === 'hit' ? text : axisNumber(n);
+                return (
+                  <span key={label} title={label + ' ' + text} style={{ color: series[keys[0]] }}>
+                    {short}
+                  </span>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      );
+    }
     return (
       !!side.length && (
         <div className={'ri-scale' + (right ? ' ri-right' : '')}>
@@ -268,7 +308,7 @@ export function Plot({
               {metrics[k]} <b style={{ color: series[k] }}>{value(current ?? report.summary, k)}</b>
             </button>
           ))}
-          <small>{current ? pointLabel(report, stamp, current, true) : '合计'}</small>
+          {!phone && <small>{current ? pointLabel(report, stamp, current, true) : '合计'}</small>}
         </div>
         {axisLabels(false)}
         <div className="ri-field" ref={plot}>

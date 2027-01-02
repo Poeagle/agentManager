@@ -119,3 +119,21 @@ it('invalidates cached SQL hours on receipt correction, move and deletion', asyn
   db.prepare('DELETE FROM codex_usage_records WHERE at=?').run(later);
   expect(totals(Date.parse(later))).toEqual([]);
 });
+
+it('reuses unchanged closed SQLite rankings but refreshes a corrected receipt and the open day', async () => {
+  const { startUsageDatabase } = await import('../src/services/agents/codex/usage-database.js');
+  const { buildRankingIndex } = await import('../src/services/agents/codex/account-cycle.js');
+  legacy(2);
+  await initDb(startUsageDatabase);
+  const checked_at = '2025-01-04T17:00:00Z';
+  const closed = { date: day, checked_at, timezone: 'UTC', observed: null, partial: false };
+  const days = [{ ...closed, date: '2025-01-04' }, closed];
+  const first = buildRankingIndex('native', days);
+  const again = buildRankingIndex('native', days, first);
+  expect(again.dates[day].orders === first.dates[day].orders).toBe(true);
+  expect(again.dates[days[0].date].orders).not.toBe(first.dates[days[0].date].orders);
+  getDb().prepare('UPDATE codex_usage_records SET input_tokens=11, total_tokens=13 WHERE at=?').run(at);
+  const updated = buildRankingIndex('native', days, again);
+  expect(updated.dates[day].orders).not.toEqual(first.dates[day].orders);
+  expect(updated.dates[day].orders).toEqual(buildRankingIndex('native', days).dates[day].orders);
+});

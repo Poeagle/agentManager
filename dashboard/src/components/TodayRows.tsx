@@ -106,7 +106,7 @@ function Rows({
       <Fragment key={path}>
         <tr>
           <td>
-            <div className="ri-label" style={{ paddingInlineStart: depth * 12 }}>
+            <div className="ri-label" style={{ paddingInlineStart: depth * (phone ? 6 : 12) }}>
               {children?.length ? (
                 <button
                   aria-expanded={expanded}
@@ -128,7 +128,9 @@ function Rows({
                   {name}
                 </button>
               ) : (
-                <span className="ri-name">{name}</span>
+                <span className="ri-name" title={name}>
+                  {name}
+                </span>
               )}
               {plan && <small>{plan}</small>}
             </div>

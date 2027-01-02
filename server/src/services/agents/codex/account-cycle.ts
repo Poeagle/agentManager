@@ -64,6 +64,7 @@ function ledgerReceipts(account:string,day:RankingDay|undefined,weekly:Weekly){
   // timezone offsets and DST, then select exactly that day in the ledger.
   const start=day?Date.parse(day.date)-86400000:Date.parse(weekly!.cycle.start_at);
   const end=day?Math.min(start+3*86400000,Date.parse(day.checked_at)+1):Date.parse(weekly!.cycle.checked_at)+1;
+  const index=usesUsageDatabase(db)?'INDEXED BY '+(day?'codex_usage_detail_days':'usage_analysis_time'):'';
   return dailyStatement(db,`${accountSenders(db)}
     SELECT CAST(round(unixepoch(l.at,'subsec')*1000) AS INTEGER) at_ms,l.hour,u.username sender,
       CASE WHEN s.actor IS NULL AND NOT EXISTS (
@@ -71,7 +72,7 @@ function ledgerReceipts(account:string,day:RankingDay|undefined,weekly:Weekly){
       ) AND NOT EXISTS (
         SELECT 1 FROM codex_usage_conflicts c WHERE c.account=l.account AND c.event_id=l.event_id
       ) THEN 1 ELSE 0 END allow_directory,l.cwd,l.model,l.tier,l.input_tokens,l.cached_input_tokens,l.output_tokens,l.reasoning_output_tokens,l.total_tokens
-    FROM ${day&&accountIndex(db.name)?'usage_dated':'codex_usage_records'} l
+    FROM ${day&&accountIndex(db.name)?'usage_dated':'codex_usage_records'} l ${index}
     LEFT JOIN senders s ON s.event_id=l.event_id LEFT JOIN users u ON u.id=s.actor
     WHERE l.account=@account AND (@account<>'native' OR l.provider IS NOT 'native') AND l.day IS NOT NULL AND ${day?'l.day=@date AND (l.at IS NULL OR julianday(l.at)<=julianday(@last))':`l.at IS NOT NULL
       AND julianday(l.at)>=julianday(@first) AND julianday(l.at)<=julianday(@last) ORDER BY julianday(l.at)`}`)
@@ -457,7 +458,8 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
   }
   const within=(f:Fact)=>f.metrics.last_active_ms!>=start&&f.metrics.last_active_ms!<=end;
   let csv:ReturnType<typeof dailyManifest>=null;
-  try{if(!usesUsageDatabase(db))csv=preview??dailyManifest(account);}catch{/* Ledger repair is pending. */}
+  const sql=usesUsageDatabase(db);
+  try{if(!sql)csv=preview??dailyManifest(account);}catch{/* Ledger repair is pending. */}
   if(csv&&(csv.source!==usageIdentity(getCodexEnvironment(account))||csv.checkpoint!==days[0]?.checked_at))csv=null;
   // The statistics index also receives delayed platform evidence. Invalidate
   // neighbouring local dates when a UTC receipt bucket changes.
@@ -466,14 +468,50 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
   // per-day counts so SQLite never materializes the global source view.
   const historyStart=performance.now();
   const schemas=statisticsSchemas(db);
-  const revisions=dailyStatement(db,`SELECT day,sum(n) n,sum(requests) requests,max(last) last FROM (
-    ${schemas.map(schema=>`SELECT d.day,count(*) n,sum(d.requests) requests,max(d.last_ms) last
+  if(sql){
+    // A sender correction can leave counts, amounts and last activity
+    // unchanged. Include the source, receipt version and live/retained owner.
+    const sources=dailyStatement(db,schemas.map(schema=>`SELECT d.day,s.source,s.revision,hex(v.revision),
+      d.requests,d.last_ms,t.id,t.created_by_user_id,t.project_id,
+      (SELECT group_concat(h.owner_id) FROM session_tab_usage_sources h WHERE h.source=s.source)
       FROM ${schema}.statistics_daily d JOIN ${schema}.session_statistics_sources s USING(source)
-      WHERE s.agent='codex' AND s.environment=@account GROUP BY d.day`).join(' UNION ALL ')}
-    ) GROUP BY day`);
-  for(const row of revisions.iterate({account}) as Iterable<{day:number;n:number;requests:number;last:number}>)
-    evidence.set(row.day,JSON.stringify([row.n,row.requests,row.last]));
-  const context=createHash('sha256').update(JSON.stringify([rankingRulesVersion,usageRateVersion(),csv?.timezone,
+      LEFT JOIN ${schema}.statistics_report_versions v USING(source)
+      LEFT JOIN sessions t ON t.native_session_id=s.native_id AND t.agent_id=s.agent
+        AND coalesce(t.agent_environment_id,'native')=s.environment
+      WHERE s.agent='codex' AND s.environment=@account`).join(' UNION ALL ')+' ORDER BY 1,2,7');
+    let date:number|undefined,hash=createHash('sha256');
+    for(const row of sources.raw().iterate({account}) as Iterable<[number,...unknown[]]>){
+      if(row[0]!==date){
+        if(date!=null)evidence.set(date,hash.digest('hex'));
+        date=row[0];
+        hash=createHash('sha256');
+      }
+      hash.update(JSON.stringify(row));
+    }
+    if(date!=null)evidence.set(date,hash.digest('hex'));
+  }else{
+    const revisions=dailyStatement(db,`SELECT day,sum(n) n,sum(requests) requests,max(last) last FROM (
+      ${schemas.map(schema=>`SELECT d.day,count(*) n,sum(d.requests) requests,max(d.last_ms) last
+        FROM ${schema}.statistics_daily d JOIN ${schema}.session_statistics_sources s USING(source)
+        WHERE s.agent='codex' AND s.environment=@account GROUP BY d.day`).join(' UNION ALL ')}
+      ) GROUP BY day`);
+    for(const row of revisions.iterate({account}) as Iterable<{day:number;n:number;requests:number;last:number}>)
+      evidence.set(row.day,JSON.stringify([row.n,row.requests,row.last]));
+  }
+  // CSV identified a closed date by its content hash. On SQLite the
+  // collector tracks local dates and the write triggers also cover repairs
+  // to individual receipts, even if the monetary total stays unchanged.
+  const dayVersions=new Map<string,string>();
+  const windows=new Map<number,string>();
+  if(sql&&days.length){
+    for(const [day,revision] of db.prepare('SELECT day,revision FROM codex_usage_day_versions WHERE account=?')
+      .raw().iterate(account) as Iterable<[string,string]>)dayVersions.set(day,revision);
+    for(const [utc,version] of db.prepare(`SELECT CAST(hour/24 AS INTEGER),group_concat(hex(revision),'')
+      FROM (SELECT hour,revision FROM usage_hours WHERE account=? ORDER BY hour) GROUP BY 1`)
+      .raw().iterate(account) as Iterable<[number,string]>)windows.set(utc,createHash('sha256').update(version).digest('hex'));
+  }
+  const reusableSql=sql&&!db.prepare('SELECT 1 FROM codex_usage_conflicts WHERE account=? LIMIT 1').get(account);
+  const context=createHash('sha256').update(JSON.stringify([rankingRulesVersion,usageRateVersion(),csv?.timezone??days[0]?.timezone,dayVersions.get('*'),
     db.prepare('SELECT name,path FROM projects ORDER BY id').all(),
     db.prepare('SELECT id,username FROM users ORDER BY id').all()])).digest('hex');
   // Preserve the full platform-session window even on small refreshes.
@@ -508,24 +546,26 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
     const nextDay=new Date(midnight+86400000).toISOString().slice(0,10);
     const first=localZone?Date.parse(date+'T00:00:00'):midnight-86400000;
     const last=localZone?Date.parse(nextDay+'T00:00:00'):midnight+2*86400000;
-    const recentBindings=recent&&date<openDate?bindings.all({account,low:utc-1,high:utc+1,first,last}) as {native_id:string}[]:null;
+    const recentBindings=!sql&&recent&&date<openDate?bindings.all({account,low:utc-1,high:utc+1,first,last}) as {native_id:string}[]:null;
     // Only scoped v3 attribution has a verified list of native ids. Never
     // use the old filter to sign a new file or a legacy ledger fallback.
     function signatureFor(ids?:Set<string>){
-      const change=recent
+      const change=recent&&!sql
         ?recentBindings?createHash('sha256').update(JSON.stringify(ids?recentBindings.filter(b=>ids.has(b.native_id)):recentBindings)).digest('hex'):null
         :[evidence.get(utc-1),evidence.get(utc),evidence.get(utc+1)];
       // Before gateway accounting the signature had no receipt revision.
       // Preserve those immutable days until a shared request actually lands.
       const revision=shared?.revisions?.get(date);
       const fields=[date>=openDate,day.observed,day.accountUsd,day.partial,change];
+      if(sql)return JSON.stringify([context,dayVersions.get(date),revision,...fields,
+        windows.get(utc-1),windows.get(utc),windows.get(utc+1),day.quota_segments,reusableSql]);
       if(revision==null&&prior?.signature===JSON.stringify([context,file,...fields]))return prior.signature;
       return JSON.stringify([context,file,revision,...fields]);
     }
     let signature=signatureFor(prior&&closedSessions.get(prior.orders));
     // Older snapshots lack activity times. Only rebuild closed dates contributing
     // to this cycle, whose receipts necessarily have a known timestamp.
-    if(file&&date<openDate&&prior?.signature===signature&&(!inCycle||
+    if((file||reusableSql)&&date<openDate&&prior?.signature===signature&&(!inCycle||
        prior.cycleStart===cycleStart&&prior.cycleFacts.every(f=>f.metrics.last_active_ms!=null))){
       dates[date]={...prior,day};
       if(inCycle)cycleFacts.push(...prior.cycleFacts);

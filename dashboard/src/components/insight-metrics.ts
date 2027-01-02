@@ -86,6 +86,13 @@ export const series = {
 export type Series = keyof typeof series;
 export const defaultLines: Series[] = ['read', 'fresh', 'output', 'hit', 'requests', 'cost'];
 const rate = (k: Metric) => k.endsWith('Rate') || k === 'hit';
+// Keep narrow chart gutters legible, including small per-request charges.
+export function axisNumber(n: number) {
+  if (!n) return '0';
+  if (n >= 1000) return formatUsageTokens(Number(n.toPrecision(2)));
+  if (n < 0.001) return n.toExponential(0);
+  return String(+n.toPrecision(n < 0.01 ? 1 : 2));
+}
 export function tableAmount(amount: number, phone = false) {
   if (!phone) return numeric(amount);
   if (amount >= 10000) return formatUsageTokens(amount);

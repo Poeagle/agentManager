@@ -141,13 +141,49 @@ test('shows lifetime usage with children after tab changes and reload',async({pa
   const mobile=timeline.locator('.ri-trace-table');
   for(const width of [390,320]){
     await page.setViewportSize({width,height:844});
+    await insights.screenshot({path:test.info().outputPath('trace-'+width+'.png')});
+    expect(await graph.evaluate(el=>el.clientWidth/el.parentElement!.clientWidth)).toBeGreaterThan(0.72);
     await expect(mobile.getByRole('columnheader')).toHaveText(['时间','金额','总 Token','缓存率']);
     expect(await mobile.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
     await timeline.getByRole('button',{name:/事件/}).first().click();
     expect(await mobile.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
     await timeline.getByRole('button',{name:/请求明细/}).click();
   }
-  expect(await timeline.evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBeTruthy();
+  const denseRoute='**/api/agent-management/upstreams/insights?**';
+  await page.route(denseRoute, async route=>{
+    const original=await route.fetch();
+    const report=await original.json();
+    const calls=Array.from({length:12785},(_,i)=>{
+      const input=5000+Math.round(170000*(i%371)/371);
+      const read=i%72?input-1200:0;
+      return {at:Date.parse(now)-(12784-i)*200000,model:'example-model',segment:1+Math.floor(i/500),
+        input,read,fresh:input-read,output:1000,unit:'USD',cost:i%90?0.1:1.9};
+    });
+    const events=Array.from({length:126},(_,i)=>({kind:'compact',at:calls[100*i].at}));
+    await route.fulfill({response:original,json:{...report,timeline:{calls,events,limited:false}}});
+  });
+  await insights.getByRole('button',{name:'刷新',exact:true}).click();
+  await expect(graph).toHaveAttribute('aria-valuemax','12785');
+  await timeline.getByRole('button',{name:/事件/}).first().click();
+  for(const width of [320,393]){
+    await page.setViewportSize({width,height:844});
+    await expect(timeline.locator('.ri-trace-caption')).toContainText('均值');
+    await insights.screenshot({path:test.info().outputPath('dense-'+width+'.png')});
+    expect(await timeline.evaluate(e=>e.scrollWidth-e.clientWidth)).toBeLessThanOrEqual(1);
+    const layout=await timeline.evaluate(e=>{
+      const bounds=(s:string)=>e.querySelector(s)!.getBoundingClientRect();
+      return [bounds('.ri-trace-caption').top-bounds('.ri-sample').bottom,
+        bounds('.ri-axis-col.hit span').top-bounds('.ri-trace-caption').bottom,
+        bounds('.ri-phone-events').height];
+    });
+    expect(layout[0]).toBeGreaterThan(0);
+    expect(layout[1]).toBeGreaterThan(0);
+    expect(layout[2]).toBeGreaterThan(120);
+    await graph.press('Home');
+    await graph.press('ArrowRight');
+    await expect(graph).toHaveAttribute('aria-valuenow','2');
+  }
+  await page.unroute(denseRoute);
   await page.setViewportSize({width:1280,height:850});
   await insights.getByRole('button',{name:'用量',exact:true}).click();
   await expect(insights.getByRole('table',{name:'用量分布'})).toBeVisible();
