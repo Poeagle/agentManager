@@ -159,6 +159,31 @@ it('never presents a settlement as one request, or merges equal turn IDs across 
  expect(calls).toMatchObject({count:4,omittedRequests:140,partial:true});
  const turns=summarizeInsights({...query,interval:'turn'},[],facts);
  expect(turns.points.map(p=>p.requests)).toEqual([140,2,1]);
- expect(turns).toMatchObject({count:3,omittedRequests:1,partial:true,summary:{requests:143}});
+ expect(turns).toMatchObject({count:3,omittedRequests:1,partial:true,summary:{requests:144}});
  expect(turns.rows.map(r=>r.requests)).toEqual([1,2,140]);
+});
+
+it('keeps the same billing range and facets when historical requests have no turn association',()=>{
+  const facts = [...Array.from({length:272},(_,i)=>row(1000+i,100)),
+    ...Array.from({length:79},(_,i)=>({...row(5000+i,200),turn:'known'})),row(61000,10)];
+  for(const interval of ['request','turn','minute','hour','day'] as const){
+    const result=summarizeInsights({...query,interval,group:'session'},[],facts);
+    expect(result.summary).toMatchObject({requests:351,priced:351,input:43000});
+    expect(result.groups[0].requests).toBe(351);
+    expect(result.summary.cost).toBeCloseTo(42.12);
+    if(interval==='turn'){
+      expect(result.count).toBe(1);
+      expect(result.points[0].requests).toBe(79);
+      expect(result.unplaced).toMatchObject({requests:272,priced:272});
+    }
+  }
+});
+
+it('links each plotted bucket to its exact project distribution, including simultaneous calls',()=>{
+  const data=[{...row(1000,100),project:'alpha'},{...row(1000,200),id:'b',project:'beta'},{...row(62000,300),project:'beta'}];
+  const q={...query,until:120000,group:'project' as const};
+  const minutes=summarizeInsights({...q,interval:'minute'},[],data);
+  expect(minutes.points.map(p=>p.groups?.map(g=>[g.id,g.input]))).toEqual([[['alpha',100],['beta',200]],[['beta',300]]]);
+  const calls=summarizeInsights({...q,interval:'request'},[],data);
+  expect(calls.points.map(p=>p.groups?.[0].input)).toEqual([100,200,300]);
 });

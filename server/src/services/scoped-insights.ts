@@ -1,3 +1,5 @@
+import { facets } from '../shared/request-insights.js';
+import { factId } from './agents/session-fact-values.js';
 import type { InsightQuery, InsightReport } from '../shared/request-insights.js';
 import { CREDITS_PER_USD } from './session-usage-report.js';
 import type { Fact } from './request-insights.js';
@@ -122,8 +124,7 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
   const params = { owner: viewer, start: q.from, end: q.until, limit: cap + 1 };
   const schemas = statisticsSchemas(db);
   let native: Iterable<Native>;
-  let uncovered = 0,
-    incomplete = false;
+  let incomplete = false;
   if (tab) {
     const current = context && reportSource(context);
     if (!current || !context || context.session.id !== q.agent)
@@ -178,6 +179,8 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
         id: receiptDigest(row.source, row.idx).slice(0, 24),
         at,
         settled: true,
+        turn: t.turn_id ?? undefined,
+        project: permitted(scope.project),
         source: q.timeline ? row.source : undefined,
         agent: q.agent,
         session:
@@ -191,57 +194,65 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
         cost: t.cost ?? undefined,
       });
     }
-    // A final reply counts *attempts*. The trace only contains observed calls. Check the
-    // complete source before applying a time filter: a turn can span several buckets.
+    // Reconcile before time filtering. The journal closes a turn after its last
+    // request, sometimes in the next hour or day. Never infer a turn from an idle gap.
     const inside = (at: number) => at >= q.from && at < q.until;
-    if (!q.timeline && q.interval !== 'turn' && (turns !== undefined || bySource.size)) {
+    const gateway = new Map<string, Fact[]>();
+    if (
+      (turns !== undefined || bySource.size) &&
+      db.prepare("SELECT 1 FROM sqlite_master WHERE name='subscription_receipts'").get()
+    ) {
+      const read =
+        db.prepare(`SELECT seq,at,account,model,tokens,estimate,telemetry FROM subscription_receipts
+        WHERE telemetry IS NOT NULL AND identity IN ('api','attempt') AND json_extract(telemetry,'$.tab')=@tab
+        AND json_extract(telemetry,'$.project') IS @project ORDER BY at DESC,seq DESC LIMIT @limit`);
+      let scanned = 0;
+      for (const r of read.iterate(scope) as Iterable<Gateway>) {
+        if (++scanned > cap) {
+          incomplete = true;
+          break;
+        }
+        const timing: Fact['timing'] = JSON.parse(r.telemetry!);
+        if (!timing?.native || !timing.engine || !timing.turn) continue;
+        const source = factId(timing.engine, context.session.agent_environment_id || 'native', timing.native);
+        if (source === current.key ? turns === undefined : !bySource.has(source)) continue;
+        if (!gateway.has(source)) gateway.set(source, []);
+        gateway.get(source)!.push({
+          id: 'g' + r.seq,
+          at: r.at,
+          requests: 1,
+          timing,
+          turn: timing.turn,
+          agent: q.agent,
+          engine: timing.engine,
+          model: r.model,
+          effort: timing.effort,
+          account: account(dailyLedger.agent, r.account),
+          project: permitted(scope.project),
+          session: source === current.key ? timing.native : receiptDigest(source, 'session').slice(0, 24),
+          source: q.timeline ? source : undefined,
+          key: '',
+          tokens: JSON.parse(r.tokens),
+          cost: r.estimate ? JSON.parse(r.estimate) : undefined,
+        });
+      }
+    }
+    const traces = new Map<string, Fact[]>();
+    if (!q.timeline && (turns !== undefined || bySource.size)) {
       for (const { source, engine, trace } of observedTraces(q, context, current.key)) {
         if (!trace?.calls.length || trace.calls.some((c) => c.turn)) continue;
-        const rows = bySource.get(source) ?? [];
-        if (source !== current.key && !rows.length) continue;
-        const fine = q.interval === 'request' || q.interval === 'minute';
-        if (trace.limited && !fine) continue;
-        const calls = trace.calls;
-        const last = rows.at(-1)?.at;
-        const closed = last == null ? [] : calls.filter((c) => c.at <= last);
-        const expected = rows.reduce((n, r) => n + r.requests, 0);
-        const missing = Math.max(0, expected - closed.length);
-        const mismatch =
-          rows.length &&
-          rows.every((r) => r.tokens.total_tokens != null) &&
-          rows.reduce((n, r) => n + r.tokens.total_tokens!, 0) !==
-            closed.reduce((n, c) => n + (c.input ?? 0) + (c.output ?? 0), 0);
-        // A coarse view can keep actual settlements, but cannot silently replace them
-        // with an incomplete scan. Include live calls beyond the last closing reply.
-        const fallback = !fine && (missing > 0 || mismatch || closed.length > expected);
-        if (!fallback) {
-          bySource.delete(source);
-          if (trace.limited || mismatch) incomplete = true;
-          if (missing && rows.some((r) => inside(r.at))) {
-            if (
-              rows.every((r) => inside(r.at)) &&
-              closed.every((c) => inside(c.at)) &&
-              !q.model &&
-              !q.multi &&
-              !q.session
-            )
-              uncovered += missing;
-            else incomplete = true;
-          }
-        }
-        for (const [i, c] of calls.entries()) {
-          if (!inside(c.at) || (fallback && last != null && c.at <= last)) continue;
-          if (facts.length > cap) break;
-          facts.push({
+        if (source !== current.key && !bySource.has(source)) continue;
+        traces.set(
+          source,
+          trace.calls.map((c, i) => ({
             id: receiptDigest(source, `call:${i}:${c.at}`).slice(0, 24),
             at: c.at,
             requests: 1,
             agent: q.agent,
             engine,
             model: c.model,
-            project: permitted(context.session.project_id),
+            project: permitted(scope.project),
             tools: c.tools,
-            // The journal records completion, not a gateway start. Do not infer streaming or TTFT.
             timing: { duration: c.duration, status: c.status, retry: c.retry },
             session:
               source === current.key
@@ -255,11 +266,80 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
               total_tokens: c.input != null && c.output != null ? c.input + c.output : null,
             },
             cost: c.cost != null && c.unit ? { amount: c.cost, unit: c.unit } : undefined,
-          });
-        }
+          })),
+        );
       }
     }
-    for (const rows of bySource.values()) for (const row of rows) if (inside(row.at)) facts.push(row);
+    const filtered = q.multi || facets.some((k) => k !== 'agent' && q[k]);
+    for (const source of new Set([...bySource.keys(), ...gateway.keys(), ...traces.keys()])) {
+      const rows = (bySource.get(source) ?? []).sort((a, b) => a.at - b.at);
+      const calls = (gateway.get(source) ?? []).reverse();
+      const journal = traces.get(source) ?? [];
+      const identified = new Map<string, Fact[]>();
+      for (const r of rows) if (r.turn) identified.set(r.turn, []);
+      const legacy: Fact[] = [];
+      for (const c of calls) (identified.get(c.turn!) ?? legacy).push(c);
+      let g = 0,
+        j = 0;
+      for (const row of rows) {
+        const startG = g,
+          startJ = j;
+        while (g < legacy.length && legacy[g].at <= row.at) g++;
+        while (j < journal.length && journal[j].at <= row.at) j++;
+        const verified = row.turn ? identified.get(row.turn)! : legacy.slice(startG, g);
+        const detail = verified.length ? verified : journal.slice(startJ, j);
+        const visible = detail.filter((c) => inside(c.at));
+        if (detail.length) {
+          row.engine = detail[0].engine;
+          if (detail.every((c) => c.model === detail[0].model)) row.model = detail[0].model;
+          if (detail.every((c) => c.account === detail[0].account)) row.account = detail[0].account;
+        }
+        const complete =
+          detail.length === row.requests &&
+          (row.tokens.total_tokens == null ||
+            detail.reduce((n, c) => n + (c.tokens.total_tokens ?? 0), 0) === row.tokens.total_tokens) &&
+          (row.cost == null || detail.every((c) => c.cost));
+        if (verified.length && complete && new Set(verified.map((c) => c.turn)).size === 1) {
+          // Keep tool counts at the turn boundary; never attribute them to an arbitrary call.
+          if (visible.length === detail.length && !filtered && row.tools != null)
+            detail[0].turnTools = row.tools;
+          facts.push(...visible);
+        } else if (!detail.length || q.timeline) {
+          if (inside(row.at)) facts.push(row);
+        } else if (
+          (filtered &&
+            facets.some(
+              (k) =>
+                (q[k] || q.multi?.[k]) &&
+                (['context', 'status', 'cacheState'].includes(k) || detail.some((c) => c[k] !== row[k])),
+            )) ||
+          !inside(row.at) ||
+          visible.length !== detail.length
+        ) {
+          facts.push(...visible);
+          if (!complete && (visible.length || inside(row.at))) incomplete = true;
+        } else {
+          // Partial journals can show observed calls. Only the real settlement has
+          // the full cost and request count; do not prorate the gap into time bins.
+          row.observed = detail;
+          if (!row.cost && detail.every((c) => c.cost && c.cost.unit === detail[0].cost?.unit))
+            row.cost = { unit: detail[0].cost!.unit, amount: detail.reduce((n, c) => n + c.cost!.amount, 0) };
+          facts.push(row);
+          for (const c of visible) {
+            c.detailOnly = true;
+            facts.push(c);
+          }
+          if (detail.length > row.requests) incomplete = true;
+        }
+      }
+      // Live receipts are durable before the public assistant reply is committed.
+      const live = legacy.slice(g);
+      for (const c of live.length ? live : journal.slice(j)) if (inside(c.at)) facts.push(c);
+      if (facts.length > cap) {
+        incomplete = true;
+        break;
+      }
+    }
   } else {
     // Reuse the sender evidence used by the daily totals, before building any facets.
     const lookups = schemas.map(
@@ -390,5 +470,5 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
     if (f.agent && channels.has(f.agent)) names.agent![f.agent] = channels.get(f.agent)!;
     if (q.account && f.account === (groups.get(q.account) ?? q.account)) f.account = q.account;
   }
-  return { keys, names, facts, partial: partial || incomplete, accessibleAgents, uncovered };
+  return { keys, names, facts, partial: partial || incomplete, accessibleAgents };
 }

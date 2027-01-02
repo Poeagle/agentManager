@@ -1181,7 +1181,10 @@ it('limits personal insights to the authenticated actor without returning the ad
  const get=(q:string)=>app.inject({url:'/api/agent-management/upstreams/insights?'+q,headers:{cookie:'agentmanager_session='+createSession(user)}});
  const result=await get('scope=mine&group=model');
  expect(result.statusCode,result.body).toBe(200);
- expect(result.json()).toMatchObject({summary:{requests:1},options:{model:['mine']},keys:[]});
+ expect(result.json()).toMatchObject({summary:{requests:1},options:{model:['mine']},keys:[],points:[{groups:[{id:'mine',requests:1}]}]});
+ const unplaced=await get('scope=mine&group=model&interval=turn');
+ expect(unplaced.json()).toMatchObject({summary:{requests:1},groups:[{name:'mine',requests:1}],points:[],unplaced:{requests:1},omittedRequests:1});
+ expect(unplaced.body).not.toMatch(/hidden|private|fixture/);
  expect(result.body).not.toMatch(/hidden|private|fixture/);
  for(const q of ['scope=platform','scope=mine&user='+admin,'scope=mine&key=fixture'])expect((await get(q)).statusCode).toBe(403);
  expect((await get('scope=tab&agent=other')).statusCode).toBe(404);

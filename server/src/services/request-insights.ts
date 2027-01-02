@@ -107,11 +107,14 @@ export type Fact = Partial<Record<Facet, string>> & {
   timing?: Partial<RequestTiming>;
   tools?: number;
   settled?: boolean;
+  observed?: Fact[];
+  detailOnly?: boolean;
+  turnTools?: number;
   source?: string;
 };
 const ratio = (a: number | null, b: number | null, k = 1) =>
   a != null && b != null && b > 0 ? (k * a) / b : null;
-function aggregate(rows: Fact[], span: number): InsightMetrics {
+function aggregate(rows: Fact[], span: number, whole = false): InsightMetrics {
   let requests = 0,
     success = 0,
     failed = 0,
@@ -128,33 +131,35 @@ function aggregate(rows: Fact[], span: number): InsightMetrics {
     edges: number[] = [],
     units = new Map<string, Fact[]>();
   for (const row of rows) {
-    const { tokens: t, timing: m, cost, requests: n, at } = row;
+    const { cost, requests: n } = row;
     requests += n;
     if (cost?.amount != null) {
       priced += n;
       if (!units.has(cost.unit)) units.set(cost.unit, []);
       units.get(cost.unit)!.push(row);
     }
-    if (!m) continue;
-    if (m.status === 'success') success++;
-    if (m.status === 'failed') failed++;
-    if (m.http === 429) throttled++;
-    if (m.status === 'interrupted') interrupted++;
-    if (m.retry != null) {
-      retryKnown++;
-      if (m.retry > 0) retries++;
-    }
-    if (m.duration == null) continue;
-    if (m.ttft != null) {
-      times.push(m.ttft);
-      if (t.output_tokens != null && m.duration > m.ttft) {
-        generated += t.output_tokens;
-        elapsed += m.duration - m.ttft;
+    for (const { tokens: t, timing: m, at } of row.observed ?? [row]) {
+      if (!m) continue;
+      if (m.status === 'success') success++;
+      if (m.status === 'failed') failed++;
+      if (m.http === 429) throttled++;
+      if (m.status === 'interrupted') interrupted++;
+      if (m.retry != null) {
+        retryKnown++;
+        if (m.retry > 0) retries++;
       }
+      if (m.duration == null) continue;
+      if (m.ttft != null) {
+        times.push(m.ttft);
+        if (t.output_tokens != null && m.duration > m.ttft) {
+          generated += t.output_tokens;
+          elapsed += m.duration - m.ttft;
+        }
+      }
+      duration += m.duration;
+      timed++;
+      if (m.stream != null && m.duration > 0) edges.push(at, -(at + m.duration));
     }
-    duration += m.duration;
-    timed++;
-    if (m.stream != null && m.duration > 0) edges.push(at, -(at + m.duration));
   }
   // Half-open lifetimes: end before start at the same timestamp.
   let active = 0,
@@ -193,7 +198,7 @@ function aggregate(rows: Fact[], span: number): InsightMetrics {
       0,
     ),
     counted: rows.reduce((n, r) => n + (r.tokens.total_tokens != null ? r.requests : 0), 0),
-    tools: sum((r) => r.tools),
+    tools: sum((r) => r.tools ?? (whole ? r.turnTools : undefined)),
     unit: mixed ? undefined : units.keys().next().value,
     // A unit bucket contains only its own priced receipts. Its denominators must
     // never include another currency's requests or an unpriced receipt.
@@ -356,7 +361,7 @@ export function summarizeInsights(
     field: field as keyof NonNullable<InsightQuery['multi']>,
     values: new Set(ids),
   }));
-  const matching = facts
+  const all = facts
     .filter((f) => {
       if (f.at < query.from || f.at >= query.until) return false;
       if (
@@ -380,6 +385,7 @@ export function summarizeInsights(
       );
     })
     .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
+  const matching = all.filter((r) => !r.detailOnly);
   const options = Object.fromEntries(
     [...sets].map(([k, s]) => [k, [...s].sort().slice(0, 1000)]),
   ) as InsightReport['options'];
@@ -397,29 +403,42 @@ export function summarizeInsights(
               ? 'day'
               : 'month';
   // Never infer turn boundaries from spacing; never split a settlement into synthetic calls.
+  const unplaced: Fact[] = [];
   let omittedRequests = 0;
-  const selected = matching.filter((r) => {
+  const fine = interval === 'request' || interval === 'minute';
+  const selected = all.filter((r) => {
+    if (r.detailOnly) return fine;
     const eligible =
       interval === 'turn'
         ? r.settled || !!r.turn
         : interval === 'request' || interval === 'minute'
           ? !r.settled && r.requests === 1
           : true;
-    if (!eligible) omittedRequests += r.requests;
+    if (!eligible) {
+      omittedRequests += Math.max(0, r.requests - (r.observed?.length ?? 0));
+      if (!r.observed) unplaced.push(r);
+    }
     return eligible;
   });
   const turns = new Map<string, number>();
+  const dimension = query.group;
+  const groupId = (f: Fact) =>
+    (dimension && (dimension === 'upstream' ? keyInfo.get(f.key)?.upstream : f[dimension])) || '';
   const groups = new Map<number, Fact[]>(),
     distribution = new Map<string, Fact[]>(),
     byKey = new Map<string, Fact[]>();
-  for (const row of selected) {
-    const at = bucket(row.at, interval, query.scope !== 'upstream')[0];
-    const dimension = query.group;
+  // Projection gaps affect the time series, never the scope, totals or facets.
+  for (const row of matching) {
     if (dimension) {
-      const id = (dimension === 'upstream' ? keyInfo.get(row.key)?.upstream : row[dimension]) || '';
+      const id = groupId(row);
       if (!distribution.has(id)) distribution.set(id, []);
       distribution.get(id)!.push(row);
     }
+    if (!byKey.has(row.key)) byKey.set(row.key, []);
+    byKey.get(row.key)!.push(row);
+  }
+  for (const row of selected) {
+    const at = bucket(row.at, interval, query.scope !== 'upstream')[0];
     // Ordinal requests can share the same millisecond. Calendar buckets still aggregate.
     let index = interval === 'request' || interval === 'turn' ? groups.size : at;
     if (interval === 'turn' && !row.settled) {
@@ -429,10 +448,9 @@ export function summarizeInsights(
     }
     if (!groups.has(index)) groups.set(index, []);
     groups.get(index)!.push(row);
-    if (!byKey.has(row.key)) byKey.set(row.key, []);
-    byKey.get(row.key)!.push(row);
   }
-  const points = [...groups].slice(-2000).map(([index, rows]) => {
+  const visibleBuckets = [...groups].slice(-2000);
+  const points: InsightReport['points'] = visibleBuckets.map(([index, rows]) => {
     const start = interval === 'request' || interval === 'turn' ? rows[0].at : index;
     const at = Math.max(start, query.from),
       until =
@@ -451,7 +469,7 @@ export function summarizeInsights(
     return {
       at,
       until,
-      ...aggregate(rows, interval === 'request' || interval === 'turn' ? 0 : until - at),
+      ...aggregate(rows, interval === 'request' || interval === 'turn' ? 0 : until - at, interval === 'turn'),
       events,
     };
   });
@@ -476,7 +494,7 @@ export function summarizeInsights(
               at: first.at,
               key: records.every((r) => r.key === first.key) ? first.key : '',
               settled: first.settled,
-              ...aggregate(records, 0),
+              ...aggregate(records, 0, true),
             };
           })
       : selected
@@ -496,24 +514,46 @@ export function summarizeInsights(
               ...aggregate([f], 0),
             };
           });
-  const ranked = [...distribution]
-    .map(([id, records]) => {
-      const name =
-        query.group === 'key'
-          ? keyInfo.get(id)?.name
-          : query.group && query.group !== 'upstream'
-            ? names[query.group]?.[id]
-            : id;
-      return { id, name: id ? (name ?? id) : '未归属', ...aggregate(records, span) };
-    })
-    .sort((a, b) => (b.cost ?? 0) - (a.cost ?? 0) || b.requests - a.requests)
-    .slice(0, 500);
+  function rank(entries: Map<string, Fact[]>, period: number, limit: number) {
+    return [...entries]
+      .map(([id, records]) => {
+        const map =
+          dimension && dimension !== 'key' && dimension !== 'upstream' ? names[dimension] : undefined;
+        const name =
+          dimension === 'key' ? keyInfo.get(id)?.name : map && Object.hasOwn(map, id) ? map[id] : undefined;
+        return { id, name: id ? (name ?? id) : '未归属', ...aggregate(records, period, true) };
+      })
+      .sort((a, b) => (b.cost ?? 0) - (a.cost ?? 0) || b.requests - a.requests)
+      .slice(0, limit);
+  }
+  const ranked = rank(distribution, span, 500);
   names = { ...names };
-  activityNames(query, selected, available, options, ranked, names);
+  activityNames(query, matching, available, options, ranked, names);
+  // A timestamp alone cannot identify overlapping turns or simultaneous calls. Use
+  // the actual bucket membership, before pagination, and bound the nested payload.
+  if (dimension && points.length) {
+    const limit = Math.min(500, Math.floor(5000 / points.length));
+    for (const [i, [, records]] of visibleBuckets.entries()) {
+      const slice = new Map<string, Fact[]>();
+      for (const f of records) {
+        const id = groupId(f);
+        if (!slice.has(id)) slice.set(id, []);
+        slice.get(id)!.push(f);
+      }
+      const point = points[i];
+      point.groups = rank(
+        slice,
+        interval === 'request' || interval === 'turn' ? 0 : point.until - point.at,
+        limit,
+      );
+      if (slice.size > limit) point.moreGroups = true;
+    }
+  }
   return {
     timezone: query.timezone,
     interval,
-    summary: aggregate(selected, span),
+    summary: aggregate(matching, span, true),
+    ...(unplaced.length ? { unplaced: aggregate(unplaced, span) } : {}),
     names,
     truncated: partial,
     settled: selected.some((f) => f.settled),
@@ -538,12 +578,8 @@ export function summarizeInsights(
 export function readInsights(query: InsightQuery, access?: InsightAccess) {
   if (query.scope !== 'upstream') {
     if (!access) throw new Error('Missing usage scope');
-    const { keys, facts, names, partial, accessibleAgents, uncovered } = scopedReceipts(query, access, cap);
+    const { keys, facts, names, partial, accessibleAgents } = scopedReceipts(query, access, cap);
     const report = summarizeInsights(query, keys, facts, partial, names);
-    if (uncovered) {
-      report.partial = true;
-      report.omittedRequests = (report.omittedRequests ?? 0) + uncovered;
-    }
     report.accessibleAgents = accessibleAgents;
     if (query.timeline && query.scope === 'tab' && access.context)
       report.timeline = agentTimeline(query, access.context, facts, partial);

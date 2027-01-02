@@ -630,25 +630,26 @@ it('tracks Freehand calls and lifecycle boundaries across a rotation without cou
   getDb().prepare("UPDATE sessions SET agent_environment_id='fixture' WHERE id='life'").run();
   const home=homeFor('freehand',id),log=new Journal(home,true);
   log.bind({owner,remote:'fixture',environment:'fixture',model:'small'});
-  log.save({id:'end',role:'assistant',content:'',statistics:{sequence:1,item_at:'2026-12-01T16:01:00Z',requests:4,tokens:{total_tokens:800},tool_calls:0,tool_rounds:0,complete:true}});
+  log.save({id:'end',role:'assistant',content:'',statistics:{sequence:1,item_at:'2026-12-01T16:01:00Z',requests:4,tokens:{input_tokens:750,output_tokens:50,total_tokens:800},cost:{unit:'USD',amount:1.27,complete:true},tool_calls:0,tool_rounds:0,complete:true}});
   log.close();
   const dir=home+'/sessions/fixture/log';await mkdir(dir,{recursive:true});
   const ts=Date.parse('2026-12-01T16:00:00Z')/1000;
-  const call={kind:'model_call',ts,status:'completed',output_tokens:25,cost_usd:0.3,input_tokens:500,cached_tokens:400,model:'small',latency_s:1,request:'not-public'};
+  const call={kind:'model_call',ts,status:'completed',output_tokens:25,input_tokens:500,cached_tokens:400,model:'small',latency_s:1,request:'not-public'};
   await writeFile(dir+'/journal.jsonl',[call,{kind:'transcript_edit',ts:ts+1,text:'not-public'},{...call,ts:ts+2,model:'large',input_tokens:250,cached_tokens:50}, {kind:'assistant',text:'not-public'}].map(x=>JSON.stringify(x)).join('\n')+'\n{"partial"');
   const q=parseInsights({scope:'tab',agent:'life',from:'0',timeline:'1',until:String(Date.now())});
   expect(q).toBeTruthy();
   expect(parseInsights({scope:'mine',timeline:'1'})).toBeNull();
   const read=()=>readInsights(q!,{viewer:owner,context:sessionAgentContext(getSession('life')!)});
   const minutes=()=>readInsights({...q!,timeline:undefined,interval:'minute'},{viewer:owner,context:sessionAgentContext(getSession('life')!)});
-  expect(minutes().points).toMatchObject([{at:ts*1000, requests:2,output:50,total:800,cost:0.6}]);
+  expect(minutes().points).toMatchObject([{at:ts*1000, requests:2,output:50,total:800,cost:null}]);
+  expect(minutes().summary).toMatchObject({cost:1.27,requests:4,input:750,output:50,total:800});
   expect(minutes().settled).toBe(false);
   expect(minutes().summary).toMatchObject({success:2,duration:1000,timed:2,ttft:null});
   const live=read();
   expect(live.summary.requests).toBe(4);
   const by=(interval:'request'|'turn')=>readInsights({...q!,timeline:undefined,interval},{viewer:owner,context:sessionAgentContext(getSession('life')!)});
-  expect(by('request')).toMatchObject({count:2,partial:true,omittedRequests:2,summary:{total:800,requests:2}});
-  expect(by('turn')).toMatchObject({count:1,summary:{total:800,requests:4}});
+  expect(by('request')).toMatchObject({count:2,partial:true,omittedRequests:2,summary:{total:800,requests:4,cost:1.27}});
+  expect(by('turn')).toMatchObject({count:1,summary:{total:800,requests:4,cost:1.27}});
   expect(live.timeline?.calls).toMatchObject([{input:500,read:400,fresh:100},{input:250,read:50,fresh:200}]);
   expect(live.timeline?.events.map(e=>e.kind)).toEqual(expect.arrayContaining(['edit','model']));
   expect(JSON.stringify(live.timeline)).not.toContain('not-public');
@@ -661,6 +662,7 @@ it('tracks Freehand calls and lifecycle boundaries across a rotation without cou
   q!.until=Date.now()+1;
   expect(read().timeline?.calls).toHaveLength(2);
   expect(minutes().count).toBe(2);
+  expect(minutes().summary).toMatchObject({cost:1.27,requests:4,total:800});
   expect(read().timeline?.events.map(e=>e.kind)).toContain('brief');
   getDb().prepare("UPDATE sessions SET project_id='other' WHERE id='life'").run();
   expect(read().timeline?.calls).toHaveLength(0);
@@ -695,3 +697,36 @@ it.each(agentDescriptors().map(d=>d.id))('shows only attributable readings in th
   expect(readInsights(parseInsights(q)!,access).timeline).toBeUndefined();
   expect(parseInsights({...q,timeline:'1',model:'foo'})).toBeNull();
 });
+
+it.each(agentDescriptors().filter(d=>!!getAgent(d.id).statistics.settledTurns).map(d=>d.id))(
+  'uses verified %s gateway calls for closed and running turns without duplicating totals',async engine=>{
+    const {readInsights,parseInsights}=await import('../src/services/request-insights.js');
+    const {initSubscriptionUsage}=await import('../src/services/agents/codex/subscription-usage.js');
+    const {recordApiReceipt}=await import('../src/services/agents/gateway-receipts.js');
+    initSubscriptionUsage(getDb());
+    const id='acfe0000-0000-0000-0000-000000000101';
+    tab('meter',id,null,'own',engine);
+    getDb().prepare("UPDATE sessions SET agent_environment_id='fixture' WHERE id='meter'").run();
+    const access={viewer:owner,context:sessionAgentContext(getSession('meter')!)};
+    const log=new Journal(homeFor(engine,id),true);
+    const at=Date.parse('2026-12-01T16:00:00Z');
+    const tokens={input_tokens:90,cached_input_tokens:80,output_tokens:10,total_tokens:100};
+    const send=(offset:number,turn:string,native=id,project='own')=>recordApiReceipt('provider:example',at+offset,'',owner,'small',tokens,'r'+offset,
+      {unit:'USD',amount:offset/100},undefined,{engine,tab:'meter',native,turn,project,stream:true,duration:5,ttft:2,status:'success'});
+    const close=()=>log.save({id:'reply',role:'assistant',content:'',turn_id:'one',statistics:{turn_id:'one',sequence:1,item_at:new Date(at+60000).toISOString(),requests:2,
+      tokens:{total_tokens:200},cost:{unit:'USD',amount:.03,complete:true},tool_calls:3,tool_rounds:1,complete:true}});
+    try {
+      log.bind({owner,remote:'fixture',environment:'fixture',model:'small'});
+      send(1,'one');send(2,'one');close();send(3,'foreign','wrong');send(4,'other',id,'other');send(60001,'two');
+      const read=(interval:string,from=at,until=at+70000)=>readInsights(parseInsights({scope:'tab',agent:'meter',interval,from:String(from),until:String(until)})!,access);
+      for(const interval of ['request','turn','minute','hour','day']){
+        const report=read(interval);
+        expect(report.summary).toMatchObject({requests:3,total:300,priced:3,timed:3});
+        expect(report.summary.cost).toBeCloseTo(600.04);
+      }
+      expect(read('turn').points.map(p=>p.requests)).toEqual([2,1]);
+      expect(read('minute').points.map(p=>p.requests)).toEqual([2,1]);
+      expect(read('request',at+2,at+3).summary).toMatchObject({requests:1,cost:.02});
+      expect(read('turn',at,at+60000).summary.tools).toBe(3);
+    } finally {log.close();}
+  });

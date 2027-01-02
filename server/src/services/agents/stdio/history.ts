@@ -273,6 +273,7 @@ export function settledTurns(agent:string, c:AgentContext) {
       const binding=db.prepare('SELECT owner,environment FROM binding').get() as Binding | undefined;
       if (!binding || binding.owner!==c.session.created_by_user_id || binding.environment!==c.session.agent_environment_id) return null;
       const rows=db.prepare(`SELECT json_object(
+        'turn_id',coalesce(json_extract(body,'$.statistics.turn_id'),json_extract(body,'$.turn_id')),
         'item_at',coalesce(json_extract(body,'$.statistics.item_at'),json_extract(body,'$.timestamp')),
         'tokens',json_extract(body,'$.statistics.tokens'),'cost',json_extract(body,'$.statistics.cost'),
         'requests',json_extract(body,'$.statistics.requests'),'tool_calls',json_extract(body,'$.statistics.tool_calls'),

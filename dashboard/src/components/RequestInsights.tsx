@@ -128,6 +128,8 @@ function AnalysisGrid({
   const [index, hover] = useState<number | null>(null);
   const grid = useRef<HTMLDivElement>(null);
   const byTime = group === 'time';
+  const sample = !byTime && index != null ? report.points[index] : undefined;
+  const focused = sample?.groups ? sample : undefined;
   const stamp = useMemo(() => clock(report.timezone), [report.timezone]);
   const columns = useMemo(
     () => (Object.keys(series) as Series[]).filter((k) => k !== 'write' || !!report.summary.write),
@@ -145,18 +147,17 @@ function AnalysisGrid({
         ? report.points.map((p, i) => ({
             ...p,
             id: `${p.at}:${i}`,
-            name:
-              pointLabel(report, stamp, p, true),
+            name: pointLabel(report, stamp, p, true),
             i,
           }))
-        : (report.groups ?? []).map((g) => ({ ...g, i: null }));
+        : (focused?.groups ?? report.groups ?? []).map((g) => ({ ...g, i: null }));
     return data.sort((a, b) => {
       const v = k === 'time' ? a.i : a[k],
         w = k === 'time' ? b.i : b[k];
       if (v == null || w == null) return Number(w != null) - Number(v != null);
       return (v - w) * (asc ? 1 : -1);
     });
-  }, [report, group, k, asc, stamp]);
+  }, [report, focused, group, k, asc, stamp]);
   function locate(i: number | null) {
     if (i === index) return;
     hover(i);
@@ -178,8 +179,8 @@ function AnalysisGrid({
       {k === key ? (asc ? '↑' : '↓') : '↕'}
     </button>
   );
-  const total = report.summary;
-  const daily = today && (group === 'account' || group === 'project' || group === 'model');
+  const total = focused ?? report.summary;
+  const daily = !focused && today && (group === 'account' || group === 'project' || group === 'model');
   return (
     <>
       <Plot report={report} lines={active} index={index} hover={locate} onSelect={onSelect} onZoom={onZoom} />
@@ -223,18 +224,26 @@ function AnalysisGrid({
           }
           summary={
             <tr className="ri-sum">
-              <td>{summaryLabel}</td>
+              <td>{focused ? pointLabel(report, stamp, focused, true) : summaryLabel}</td>
               {daily && group === 'account' && <td />}
               {columns.map((m) => (
                 <td key={m}>
                   {value(total, m)}
-                  {prior && <Delta current={total} prior={prior.summary} k={m} />}
+                  {prior && !focused && <Delta current={total} prior={prior.summary} k={m} />}
                 </td>
               ))}
               {!byTime && <td>100%</td>}
             </tr>
           }
         >
+          {byTime && report.unplaced && (
+            <tr className="ri-unplaced">
+              <td>{report.interval === 'turn' ? '未归属轮次' : '仅整轮结算'}</td>
+              {columns.map((m) => (
+                <td key={m}>{value(report.unplaced!, m)}</td>
+              ))}
+            </tr>
+          )}
           {daily ? (
             <TodayRows group={group} rows={rows} columns={columns} onModel={onModel} total={total.requests} />
           ) : (
@@ -296,7 +305,7 @@ function AnalysisGrid({
             ))
           )}
         </TableFrame>
-        {!byTime && report.moreGroups && <small>只列前 500 组，可进一步筛选。</small>}
+        {!byTime && (focused ?? report).moreGroups && <small>只列前 {rows.length} 组，可进一步筛选。</small>}
       </div>
     </>
   );
@@ -405,7 +414,7 @@ export function RequestInsights({
   const locked = { agent, account, key: initialKey, model };
   const [filters, setFilters] = useState<Filters>(fixed?.filters ?? {});
   const [chosen, setLines] = useState<Series[]>();
-  const [traceTools, setTraceTools] = useState<HTMLDivElement|null>(null);
+  const [traceTools, setTraceTools] = useState<HTMLDivElement | null>(null);
   const [trajectory, showTrace] = useState(false);
   const [group, setGroup] = useState<Dimension>(personal ? 'model' : 'time');
   const [unit, setUnit] = useState<Interval>('auto'),
@@ -587,7 +596,6 @@ export function RequestInsights({
             <span className="ri-lock">
               <LockKeyhole size={12} />
               {model && <b>{model}</b>}
-
             </span>
           )}
           {agent &&
@@ -737,8 +745,8 @@ export function RequestInsights({
         )}
         {!trajectory && !!report?.omittedRequests && (
           <small role="status">
-            {report.omittedRequests} 次请求缺少{report.interval === 'turn' ? '轮次标识' : '逐笔回执'}
-            ，未计入本视图{report.interval !== 'turn' && agent ? '，可切换逐轮查看' : ''}
+            {report.omittedRequests} 次请求{report.interval === 'turn' ? '未记录轮次' : '只有结算记录'}
+            ，已计入合计，不绘入时间点。
           </small>
         )}
         {main.isError ? (
@@ -749,7 +757,13 @@ export function RequestInsights({
           <p role="status">正在读取用量…</p>
         ) : trajectory ? (
           report.timeline ? (
-            <AgentTimeline key={params.toString()} timeline={report.timeline} timezone={timezone} toolbar={traceTools} onZoom={magnify} />
+            <AgentTimeline
+              key={params.toString()}
+              timeline={report.timeline}
+              timezone={timezone}
+              toolbar={traceTools}
+              onZoom={magnify}
+            />
           ) : (
             <p role="status">暂无轨迹</p>
           )
@@ -768,7 +782,12 @@ export function RequestInsights({
                 (report.interval === 'request' ? defaultLines.filter((k) => k !== 'requests') : defaultLines)
               }
               setLines={setLines}
-              today={personal && !zoom && periodLabel === '今天' && !Object.values(filters).some(ids=>ids?.length)}
+              today={
+                personal &&
+                !zoom &&
+                periodLabel === '今天' &&
+                !Object.values(filters).some((ids) => ids?.length)
+              }
               openAgent={free ? openAgent : undefined}
               onModel={setModel}
               summaryLabel={

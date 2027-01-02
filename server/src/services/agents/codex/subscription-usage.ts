@@ -32,6 +32,8 @@ export function initSubscriptionUsage(db: Database.Database) {
         AND s.native_session_id IS NOT NULL;`);
   if (!db.prepare("SELECT 1 FROM pragma_table_info('subscription_receipts') WHERE name='telemetry'").get())
     db.exec('ALTER TABLE subscription_receipts ADD COLUMN telemetry TEXT');
+  db.exec(`CREATE INDEX IF NOT EXISTS subscription_tab_time ON subscription_receipts(json_extract(telemetry,'$.tab'),at)
+    WHERE telemetry IS NOT NULL AND identity IN ('api','attempt')`);
   // Each index marks the rollout of live metering for another set of routes.
   // Revisit only the missing bindings. Existing imports deduplicate by journal sequence.
   const hasIndex=db.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name=?");

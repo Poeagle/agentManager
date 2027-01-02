@@ -83,6 +83,8 @@ export interface InsightMetrics {
   timed: number;
 }
 export interface InsightPoint extends InsightMetrics {
+  groups?: InsightReport['groups'];
+  moreGroups?: boolean;
   at: number;
   until: number;
   events?: string[];
@@ -107,6 +109,8 @@ export interface InsightReport {
   moreGroups: boolean;
   truncated: boolean;
   settled: boolean;
+  /** Included in summary and facets but not attributable to a point at this grain. */
+  unplaced?: InsightMetrics;
   omittedRequests?: number;
   points: InsightPoint[];
   comparison: Array<InsightMetrics & { key: string; name: string }>;

@@ -779,7 +779,7 @@ export interface AgentTelemetryPort {
 }
 /** Native occupancy and estimated text categories have distinct denominators. */
 export type AgentContextBreakdown = import('../../shared/context-breakdown.js').ContextBreakdown<AgentControls['usage']>;
-export type SettledTurn = Pick<AgentStatistics,'item_at'|'tokens'|'requests'|'cost'|'tool_calls'|'tool_rounds'>;
+export type SettledTurn = Pick<AgentStatistics,'item_at'|'tokens'|'requests'|'cost'|'tool_calls'|'tool_rounds'> & {turn_id?:string};
 
 export interface AgentStatisticsPort {
   /** Optional non-billing telemetry for adapters without the native request ledger. */
