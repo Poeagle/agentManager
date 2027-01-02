@@ -1084,7 +1084,7 @@ export function getAgentApiContract() {
           upstreamStatus:'Reported Key state. Neither valid nor a successful usage read verifies model access.',
           status:'available, unavailable, unsupported or stale. Check checkedAt and error for a prior success.',
           amount:'Optional wallet balance in currency. Account labels do not guarantee shared balances.',
-          upstreamRate:'Effective multiplier, when supplied. Optional groupRate, groupDescription, resolvedRate, peakRateEnabled and rateObservedAt. Group multiplier, name, description and peak rules are captured with the key and versioned on group change. Changes apply to subsequent requests.',
+          upstreamRate:'Effective multiplier, when supplied. Optional groupRate, groupDescription, resolvedRate, peakRateEnabled, peakMultiplier, peakStart, peakEnd, timeZone and rateObservedAt. Group multiplier, name, description and peak rules are captured with the key and versioned on group change. Changes apply to subsequent requests.',
           dailyUsage:'Optional daily aggregates keyed by date. Only periods supplied by the upstream are available.',
           modelStats:'Optional per-model aggregates including requests, tokens and costs. No individual calls.'},
         errors:{400:'Invalid refresh',403:'Administrator and Agent API read required',404:'Environment unavailable'},

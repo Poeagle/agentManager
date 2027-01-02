@@ -209,12 +209,12 @@ it.each(['responses', 'anthropic_messages'])(
 
 it('syncs group billing without duplicating the parent URL', async () => {
   const parent = await write({ ...upstream, baseUrl: 'https://xindu.xyz/v1' });
-  await write({
+  const saved = await write({
     action: 'save_key',
     upstreamId: parent.json().upstreams[0].id,
     name: 'work',
     apiKey: 'fixture-only',
-    fields: { protocol: 'responses', models: ['a'] },
+    fields: { protocol: 'responses', models: ['deepseek-v4.1-flash'] },
   });
   await refreshStoredProviderBilling(library, (p) => apiSecret(library, p.id), {
     fetch: async () =>
@@ -229,6 +229,13 @@ it('syncs group billing without duplicating the parent URL', async () => {
   expect(fields.baseUrl).toBeUndefined();
   const single = allCodexEnvironments().find((e) => e.id === 'provider:' + readAgentManagement(library).providers[0].id);
   expect(single).toMatchObject({name: 'Gateway', upstreamName: 'Gateway', keyName: 'work'});
+  const { codexMetadataGateway } = await import('../src/services/agents/codex/controls.js');
+  const { providerModelMetadata } = await import('../src/services/agents/provider-pricing.js');
+  const gateway = codexMetadataGateway(saved.json().keyId, 'http://127.0.0.1:42010/api/codex-providers/' + saved.json().keyId + '/v1');
+  expect(gateway?.fields.baseUrl).toBe('https://xindu.xyz/v1');
+  expect(providerModelMetadata('deepseek-v4.1-flash', gateway?.fields.baseUrl, gateway?.fields).api_pricing).toMatchObject({
+    bands: [{ rates: { input: 2, cached: 0.04, output: 8 } }], provider_multiplier: 0.25,
+  });
 });
 
 it('creates the first key at an existing URL atomically and never forwards saved credentials to a different URL', async () => {

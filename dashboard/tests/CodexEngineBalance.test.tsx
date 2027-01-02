@@ -290,3 +290,13 @@ it('uses the configured upstream name for a single-key shared wallet and key nam
  expect(within(picker).getByRole('option',{name:/t2/})).toBeInTheDocument();
  group.unmount();client.clear();
 });
+
+it('shows captured Sub2API peak multiplier and window in wallet details',async()=>{
+ const data={auth_mode:'api' as const,status:'available' as const,amount:5,currency:'USD',peakRateEnabled:true,peakMultiplier:1.5,peakStart:'09:00',peakEnd:'18:00',timeZone:'Asia/Shanghai'};
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const view=render(<QueryClientProvider client={client}><WalletUsageDetails name="test" data={data} trigger="name"/></QueryClientProvider>);
+ fireEvent.click(screen.getByRole('button',{name:'查看 test 上游用量'}));
+ expect(await screen.findByText('1.5×')).toBeVisible();
+ expect(screen.getByText('09:00–18:00 Asia/Shanghai')).toBeVisible();
+ view.unmount();
+});

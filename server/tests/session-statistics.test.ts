@@ -102,6 +102,42 @@ describe('persisted session statistics',()=>{
       .toEqual({priced:2, requests:6, amount:expected*2});
   });
 
+  it('reprices legacy Sub2API gateway DeepSeek receipts from official peak/off-peak rates to the gateway list price', async () => {
+    initModelPricing();
+    const model = 'deepseek-v4.1-flash';
+    const environment = 'provider:xindu';
+    const fields: StoredProvider['fields'] = {baseUrl:'https://xindu.xyz/v1', models:[model], providerRateMultiplier:'0.1'};
+    saveModelRates(fields, undefined, base - 1000);
+    updateAgentManagement('codex', () => ({defaults:{}, providers:[{id:'xindu', name:'xd', kind:'responses',
+      enabled:true, fields}]}));
+    const api = agentContext({...codex.session, agent_environment_id:environment});
+    const usage = tokens(10000,9000,40);
+    await writeFile(file, row(0,'session_meta',{id:'codex-session',model_provider:'xindu'}) +
+      event(1,'task_started',{turn_id:'turn'}) + row(2,'turn_context',{turn_id:'turn',model}) +
+      receipt(3,'gateway','turn',usage));
+    await updateSessionFacts(api,file);
+    await unlink(file);
+    const db = getDb();
+    const read = () => JSON.parse((db.prepare("SELECT fact FROM session_statistics_requests WHERE request_id='gateway'").get() as {fact:string}).fact);
+    const fixed = read();
+    expect(fixed.cost).toMatchObject({unit:'CNY',basis:'api'});
+    expect(fixed.cost.amount).toBeCloseTo((1000*2+9000*0.04+40*8)/1e6*0.1,12);
+    db.prepare(`INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,model,provider,tokens,at)
+      VALUES(?,?,'2026-11-20','/project',?,?,?,?)`).run(environment,
+      createHash('sha256').update(JSON.stringify(['request','gateway'])).digest('hex'), model, 'xindu',
+      JSON.stringify({...usage, _session:'codex-session'}), stamp(3));
+    // Simulate the earlier gateway estimate that used DeepSeek's official off-peak tariff.
+    const legacy = {...fixed, tariff:{...fixed.tariff, rates:{input:1,cached:0.02,output:4}},
+      cost:{...fixed.cost, amount:(1000*1+9000*0.02+40*4)/1e6*0.1}};
+    db.prepare("UPDATE session_statistics_requests SET fact=? WHERE request_id='gateway'").run(JSON.stringify(legacy));
+    expect(await repairSessionPrices(new AbortController().signal)).toBe(1);
+    const repaired = read();
+    expect(repaired.cost).toMatchObject({unit:'CNY',basis:'api'});
+    expect(repaired.cost.amount).toBeCloseTo(fixed.cost.amount,12);
+    expect(repaired.tariff.rates).toMatchObject({input:2,cached:0.04,output:8});
+    expect(await repairSessionPrices(new AbortController().signal)).toBe(0);
+  });
+
   it('checks idle files by metadata, backs off and resumes without replaying either adapter',async()=>{
     await writeFile(file,'{}\n');
     for(const context of [claude,codex]){

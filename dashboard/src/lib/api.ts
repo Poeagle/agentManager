@@ -1673,7 +1673,7 @@ export interface WalletStatistics {
  averageDurationMs?:number;todayCost?:number;totalCost?:number;todayCacheWriteTokens?:number;totalCacheWriteTokens?:number;
  dailyUsage?:(WalletUsage & {date:string})[];modelStats?:(WalletUsage & {model:string})[];
  grantedBalance?:number;toppedUpBalance?:number;groupRate?:number;
- resolvedRate?:number;peakRateEnabled?:boolean;rateObservedAt?:string;
+ resolvedRate?:number;peakRateEnabled?:boolean;peakMultiplier?:number;peakStart?:string;peakEnd?:string;timeZone?:string;rateObservedAt?:string;
 }
 export interface CodexEngineBalance extends WalletStatistics {rateLimits?:{window:'5h'|'1d'|'7d';limit:number;used:number;remaining:number;resetAt?:string}[];keyName?:string;groupName?:string;groupDescription?:string;accountName?:string;planName?:string;expiresAt?:string;valid?:boolean;todayInputTokens?:number;todayOutputTokens?:number;todayCacheReadTokens?:number;totalInputTokens?:number;totalOutputTokens?:number;totalCacheReadTokens?:number;rpm?:number;tpm?:number;upstreamStatus?:'active'|'disabled'|'quota_exhausted'|'expired';todayTokens?:number;totalTokens?:number;totalRequests?:number;quotaLimit?:number;quotaUsed?:number;concurrency?:number;upstreamRate?:number;auth_mode:'account'|'api'|null;groupKey?:string;origin?:string;status:'available'|'unavailable'|'unsupported'|'stale';amount?:number;currency?:string;mode?:string|null;todayActualCost?:number|null;todayRequests?:number|null;totalActualCost?:number|null;checkedAt?:string|null;error?:string|null}
 export interface ProviderUsageTab {id:string;user_id:string|null;username:string;project_id:string|null;project_name:string;name:string;status:string;native_id:string|null;model:string|null;busy:boolean|null}

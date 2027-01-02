@@ -10,7 +10,7 @@ export interface WalletStatistics {
  averageDurationMs?:number;todayCost?:number;totalCost?:number;todayCacheWriteTokens?:number;totalCacheWriteTokens?:number;
  dailyUsage?:(WalletUsage & {date:string})[];modelStats?:(WalletUsage & {model:string})[];
  grantedBalance?:number;toppedUpBalance?:number;groupRate?:number;
- resolvedRate?:number;peakRateEnabled?:boolean;rateObservedAt?:string;
+ resolvedRate?:number;peakRateEnabled?:boolean;peakMultiplier?:number;peakStart?:string;peakEnd?:string;timeZone?:string;rateObservedAt?:string;
 }
 const walletWindows = ['5h', '1d', '7d'] as const;
 export interface WalletRateLimit {

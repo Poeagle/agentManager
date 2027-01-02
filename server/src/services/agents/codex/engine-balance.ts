@@ -254,6 +254,12 @@ export async function collectEngineBalance(id:string,round?:WalletRound):Promise
    next.resolvedRate=rate.snapshot.resolvedRate;
    next.rateObservedAt=new Date(rate.snapshot.observedAt).toISOString();
    next.peakRateEnabled=rate.details?.peakRateEnabled;
+   if(rate.snapshot.peakEnabled){
+    next.peakMultiplier=rate.snapshot.peakMultiplier;
+    next.peakStart=rate.snapshot.peakStart;
+    next.peakEnd=rate.snapshot.peakEnd;
+    next.timeZone=rate.snapshot.timeZone;
+   }
   }
   if(getCodexEnvironment(id).enabled&&sourceIdentity(id)===sourceKey)saveEngineBalance(id,identity,next);
  })();pending.set(id,task);try{await task;}finally{pending.delete(id);}
