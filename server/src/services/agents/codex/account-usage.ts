@@ -124,7 +124,6 @@ export function initAccountUsage(){
  initUsageProvenance();
  db.exec(`
  DROP TABLE IF EXISTS codex_usage_cursors;
- CREATE TABLE IF NOT EXISTS codex_usage_archives(account TEXT,identity TEXT,archive TEXT PRIMARY KEY,archived_at TEXT);
  CREATE TABLE IF NOT EXISTS codex_usage_config_versions(account TEXT PRIMARY KEY, revision INTEGER NOT NULL);
  CREATE TRIGGER IF NOT EXISTS track_codex_usage_config AFTER UPDATE OF config,enabled ON agent_environments
  WHEN NEW.agent_id='codex' AND (OLD.config IS NOT NEW.config OR OLD.enabled<>NEW.enabled)
@@ -268,7 +267,7 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
      .all(id,options.nativeId) as {file_id:string;checkpoint:string}[]:[];
    const input={home,mode,day,days,since_day:recoveryFrom,timezone,previous_timezone:previousTimezone,
     rebin,baseline_at:baseline,checkpoint_version:USAGE_RULE_VERSION,
-    origins:rotating?{}:usageOrigins(id),includeEvents:true,rebuildEvents:repairProjection,
+    origins:usageOrigins(id,rotating),includeEvents:true,rebuildEvents:repairProjection,
     native_id:options.nativeId,checkpoints,reconcile:!!options.preserveExisting,save_checkpoints:!options.nativeId};
    const commandOptions={resident:options.resident&&incremental&&mode==='daily'?id:undefined,timeoutMs:mode!=='daily'?300000:120000,maxOutputBytes:256*1024*1024,signal:controller.signal};
    const scanStartedAt=new Date().toISOString();

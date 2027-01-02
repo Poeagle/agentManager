@@ -1950,3 +1950,50 @@ it('joins account requests to unbound native files once and never grants access 
   expect(readInsights({...q,scope:'mine'},{viewer:owner}).summary.requests).toBe(1);
   expect(readInsights({...q,origin:'平台外'},{viewer:other}).summary.requests).toBe(2);
 });
+
+it('skips registered Codex imports even after archival, keeping the active fork', async()=>{
+  const {recordUsageImports,recordUsageFork}=await import('../src/services/agents/codex/usage-provenance.js');
+  const {codexSessionFacts}=await import('../src/services/agents/codex/session-facts.js');
+  const copy='aaaaaaaa-0000-4000-8000-000000000001', fork='bbbbbbbb-0000-4000-8000-000000000002';
+  recordUsageImports('native',[copy]);
+  recordUsageFork('native',fork,new Date().toISOString());
+  for(const dir of ['sessions','archived_sessions']){
+    const root=join(fixture.dir,'codex-home',dir);
+    await mkdir(root,{recursive:true});
+    for(const id of [copy,fork])await writeFile(join(root,`rollout-test-${id}.jsonl`),'');
+  }
+  const ids=[];
+  for await(const file of codexSessionFacts.discover!())if(file)ids.push(file.context.nativeId);
+  expect(ids).toEqual([fork,fork]);
+});
+
+it.each([0,2])('corrects historical Codex imports without removing original or fork usage (%i shards)',async shards=>{
+  const provenance=await import('../src/services/agents/codex/usage-provenance.js');
+  const {readInsights,parseInsights}=await import('../src/services/request-insights.js');
+  const now=Date.now(),at=new Date(now).toISOString(),db=getDb();
+  const copy=source('codex','copy','provider:target');
+  const original=source('codex','copy','provider:original');
+  const fork=source('codex','fork','provider:target');
+  const unrelated=source('claude','copy','provider:target');
+  for(const key of [copy,original,fork,unrelated])receipt(key,at,'same',{model:key===copy?'wrong':'real'});
+  for(let i=1;i<372;i++)receipt(copy,at,`copy-${i}`,{model:'wrong'});
+  provenance.recordUsageImports('provider:target',['copy']);
+  provenance.recordUsageFork('provider:target','fork',at);
+  if(shards){
+    initAccountUsage();
+    db.exec(`INSERT INTO codex_usage_archives(account,archive) VALUES('provider:target','archived:old');
+      UPDATE codex_usage_origins SET account='archived:old' WHERE account='provider:target'`);
+    expect(provenance.usageOrigins('provider:target')).toEqual({copy:{exclude:true}});
+    splitStatistics(db,shards);
+  }
+  const q=parseInsights({scope:'platform',from:now-100,until:now+1,interval:'request'})!;
+  const read=()=>readInsights(q,{viewer:other});
+  expect(read().summary.requests).toBe(375);
+  expect(provenance.repairImportedReceipts()).toBe(372);
+  expect(provenance.repairImportedReceipts()).toBe(0);
+  expect(read().summary.requests).toBe(3);
+  expect(read().options.model).toEqual(['real']);
+  refreshDailyStatistics(db);
+  expect(db.prepare('SELECT sum(requests) FROM statistics_daily').pluck().get()).toBe(3);
+  expect(db.prepare("SELECT fact FROM session_statistics_requests WHERE source=?").pluck().get(copy)).toContain('"inherited":true');
+});

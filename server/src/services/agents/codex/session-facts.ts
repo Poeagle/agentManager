@@ -1,3 +1,4 @@
+import { importedHistoryLookup } from './usage-provenance.js';
 import { repairApiReceipts } from './api-usage-report.js';
 import { sub2ApiOrigin } from '../provider-pricing.js';
 import {receiptLookup} from './usage-partitions.js';
@@ -77,6 +78,9 @@ export const codexSessionFacts: AgentSessionFactsPort = {
   async *discover() {
     const { allCodexEnvironments } = await import('./environments.js');
     const { localHome } = await import('./account-files.js');
+    // Archive moves generated ancestors out of .agentmanager-imports. Check
+    // each candidate against live registrations, even during a long sweep.
+    const imported=importedHistoryLookup();
     const environments = allCodexEnvironments().filter(environment => environment.enabled && environment.kind !== 'account');
     const homes = await Promise.all(environments.map(async environment => ({
       environment, root: await realpath(localHome(environment)).catch(() => null),
@@ -87,7 +91,7 @@ export const codexSessionFacts: AgentSessionFactsPort = {
         for await (const path of statisticsFiles(join(root,directory), 5)) {
           if (!path) { yield null; continue; }
           const id = /^rollout-.*?([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$/i.exec(basename(path))?.[1];
-          if (!id) continue;
+          if (!id || imported(environment.id,id)) continue;
           yield {path, context: {session: {agent_id:'codex', agent_environment_id:environment.id}, nativeId:id, projectPath:null}};
         }
       }

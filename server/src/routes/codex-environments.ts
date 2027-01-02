@@ -1,3 +1,4 @@
+import {repairImportedReceipts} from '../services/agents/codex/usage-provenance.js';
 import {readEngineModelsForEnvironment} from '../services/agents/codex/controls.js';
 import {describeCodexEnvironment as describe} from '../services/agents/codex/session-environment.js';
 import { inputErrorFields } from './agent-docs-inputs.js';
@@ -145,6 +146,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
    await Promise.allSettled([...rebuilds.values()].map(rebuild => rebuild.completion));
  });
  initAccountUsage();
+ repairImportedReceipts();
  initAccountStatus();
  initEngineBalance();
  app.get('/claude/environments',async(req,reply)=>{
