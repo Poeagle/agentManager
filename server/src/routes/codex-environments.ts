@@ -12,9 +12,8 @@ import {collectAccountStatus,isGrokSubscription,cachedAccountStatus,initAccountS
 import {walletRepresentatives,managedWallet,readSharedWallet,collectEngineBalance,cachedEngineBalance,initEngineBalance} from '../services/agents/codex/engine-balance.js';
 import {invalidateAccountProbes,readCodexAccountDetails} from '../services/agents/codex/account-details.js';
 import {environmentTabs,environmentUsage,closeEnvironmentTabs} from '../services/agents/codex/environment-usage.js';
-import { promisify } from 'node:util';
-import { gzip } from 'node:zlib';
-import type { FastifyPluginAsync, onSendHookHandler } from 'fastify';
+import { compressUsageReport } from './usage-compression.js';
+import type { FastifyPluginAsync } from 'fastify';
 import {z} from 'zod';
 import {getDb} from '../db/index.js';
 import {providerReports} from '../services/provider-reports.js';
@@ -24,24 +23,6 @@ import {isBrowserInput,userOwnsProject,stillAuthorizedRead,selectsOnly,isAdmin,u
 import {allCodexEnvironments,getCodexEnvironment,environmentConnection,visibleCodexEnvironments,saveCodexEnvironment,deleteCodexEnvironment,preflightEnvironment} from '../services/agents/codex/environments.js';
 import {assertEnvironmentUse,canControlEnvironment,canUseEnvironment} from '../services/agents/environment-access.js';
 import {validateAccountConnection,probeAccountConnection} from '../services/agents/codex/account-transport.js';
-
-const gzipReport = promisify(gzip);
-const compressUsageReport: onSendHookHandler = async (request, reply, payload) => {
-  if (reply.statusCode !== 200 || typeof payload !== 'string' || Buffer.byteLength(payload) < 16 * 1024) return payload;
-  const vary = String(reply.getHeader('vary') ?? '').split(',').map(value => value.trim()).filter(Boolean);
-  if (!vary.some(value => value === '*' || value.toLowerCase() === 'accept-encoding')) {
-    reply.header('Vary', [...vary, 'Accept-Encoding'].join(', '));
-  }
-  const encodings = new Map((request.headers['accept-encoding'] ?? '').toLowerCase().split(',').map(entry => {
-    const [coding, ...parameters] = entry.split(';').map(value => value.trim());
-    const weight = parameters.find(value => /^q\s*=/.test(value))?.split('=')[1];
-    return [coding, weight === undefined ? 1 : Number(weight)] as const;
-  }));
-  if (!((encodings.get('gzip') ?? encodings.get('*') ?? 0) > 0)) return payload;
-  const compressed = await gzipReport(payload, { level: 3 });
-  reply.header('Content-Encoding', 'gzip');
-  return compressed;
-};
 
 const errorStatus=(e:unknown)=>Number((e as {statusCode?:number})?.statusCode)||409;
 const usageDate = z.iso.date().optional();

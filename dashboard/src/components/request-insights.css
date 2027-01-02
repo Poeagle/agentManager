@@ -790,3 +790,8 @@ button.ri-inline {
 .ri-dialog:has(.ri-pages + .ri-scroll) .ri-grid {min-height:126px}
 .ri-dialog:has(.ri-pages + .ri-scroll) .ri-field {height:clamp(108px,20dvh,200px)}
 .ri-timeline .ri-trace-actions button,.ri-toolbar .ri-trace-actions button {max-width:none}
+
+/* Keep only the mounted viewport laid out while switching rankings. */
+.ri-dialog .ri-body > .ri-stack { flex: 1 1 auto; position: relative; min-height: 130px; }
+.ri-panel { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.ri-panel[aria-hidden=true] { visibility: hidden; pointer-events: none; }

@@ -247,7 +247,8 @@ type LedgerRecord = {
 };
 function unpackRow(r:LedgerRecord) {
   const t=JSON.parse(r.tokens);
-  return {account:r.account,event_key:r.event_key,at:Date.parse(r.at),cwd:r.cwd,model:r.model,tier:r.tier,t,
+  return {account:r.account,event_key:r.event_key,
+    id:receiptDigest('account',r.account,r.event_key).slice(0,24),at:Date.parse(r.at),cwd:r.cwd,model:r.model,tier:r.tier,t,
     session:typeof t._session==='string'?t._session:undefined,turn:typeof t._turn==='string'?t._turn:undefined};
 }
 type LedgerRow=ReturnType<typeof unpackRow>;
@@ -391,7 +392,7 @@ function* externalReceipts(
     };
     const cost = receiptUsdEstimate(row.model, row.tier, tokens);
     yield {
-      id: receiptDigest('account', row.account, row.event_key).slice(0, 24),
+      id: row.id,
       account: row.account,
       session,
       turn,

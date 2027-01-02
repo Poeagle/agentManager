@@ -237,7 +237,13 @@ JSON
 
 ## 上游请求趋势
 
-用 `upstream.insights` 分析用量，先选 scope，再选 group：
+用 `upstream.insights` 分析用量时先选 scope。单个维度用 group。需要对比多个维度时，省略 group 和 timeline，传 `breakdowns=1`。权限不变，个人或 agent 范围不返回用户、Key 和上游排名。示例按同一统计周期核对平台用户和模型排名。
+
+```json
+{"action":"call","resource":"upstream","operation":"insights","query":{"scope":"platform","interval":"day","breakdowns":"1"},"select":["summary","breakdowns.user.groups","breakdowns.model.groups"]}
+```
+
+`breakdowns` 按可用维度返回 groups、moreGroups 和与趋势点一一对应的 points。点值为字符串时它是唯一分组 ID，指标沿用该趋势点。对象包含该点的 groups 与 moreGroups。可选 `requestSeries` 返回逐请求 points、按点排列的 ids、rows、count、page、unplaced、omittedRequests、partial 与 limited。未返回该字段时用 `interval=request` 单独查询。不要从抽样趋势推算总量。大范围查询请用 select 限定返回字段，减少响应截断。
 
 - 复核账号页：有设置读取权限的管理员查 `{"scope":"platform","account":"<Engine 账号 ID>","interval":"request","limit":30}`，核对相同起止时间。Key 页用 `scope=upstream` 和 `key`，本人今日用 `mine` 和北京时间零点起的范围。`options` 按其他条件联动，同维度可追加选项。`limited=true` 表示全时段抽样（最多 5000 点，保留首尾及分段峰谷），逐笔查 `rows` 翻页或缩小起止重查。`truncated=true` 才表示原始读取不全。
 - 按平台标签名查全周期：用 `{"scope":"mine","group":"agent"}` 或已授权的 agent 列表确认 ID，`names.agent` 优先使用平台标签名，`accessibleAgents` 为本报表中有读取权限的标签 ID，最终以 tab 接口授权为准。用 `{"scope":"tab","agent":"<ID>","from":0,"group":"model"}` 查该标签至今的所有已保留用量，含新开前的记录。`group=session` 是细分原生会话，不是平台标签；不得按同名合并。检查 `truncated`。

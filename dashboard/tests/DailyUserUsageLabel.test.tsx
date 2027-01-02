@@ -120,15 +120,22 @@ beforeEach(() => {
   });
   vi.mocked(fetchJSON).mockImplementation(async (path) => {
     if (path.startsWith('/agent-management/upstreams/insights')) {
-      const group = new URL(path, 'http://test').searchParams.get('group');
       const summary = { requests: 1, tools: 3, total: 774100000, cost: 38.88, priced: 1 };
-      const groups =
-        group === 'account'
-          ? [apiEngine, free].map((g, i) => ({ ...summary, id: g.key, name: g.name, requests: i ? 0 : 1 }))
-          : [{ ...summary, id: 'm', name: 'm' }];
       return {
         summary,
-        groups,
+        groups: [],
+        breakdowns: {
+          account: {
+            groups: [apiEngine, free].map((g, i) => ({
+              ...summary,
+              id: g.key,
+              name: g.name,
+              requests: i ? 0 : 1,
+            })),
+            points: [],
+          },
+          model: { groups: [{ ...summary, id: 'm', name: 'm' }], points: [] },
+        },
         interval: 'hour',
         timezone: 'Asia/Shanghai',
         options: { model: ['m'], account: ['account:free'], agent: [] },
@@ -154,37 +161,53 @@ it.each([
   { role: 'admin', settings: false, phone: false, scope: 'mine' },
   { role: 'admin', settings: true, phone: true, scope: 'platform' },
   { role: 'admin', settings: true, phone: false, scope: 'platform' },
-])('opens $scope analysis for the resolved account ($role, settings=$settings, phone=$phone)', async ({ role, settings, phone, scope }) => {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  client.setQueryData(['auth-status'], { user: { id: 'test', role } });
-  client.setQueryData(['rbac-me'], { permissions: { agent_api: 'read', ...(settings && { settings: 'read' }) } });
-  const session = { cli_type: 'codex', agent_environment_id: 'provider:legacy', agent_account_label: '历史账号' } as Session;
-  const view = render(
-    <QueryClientProvider client={client}>
-      <ActiveSessionAccountStatus phone={phone} session={session} />
-    </QueryClientProvider>,
-  );
-  try {
-    const button = await screen.findByRole('button', { name: /95%/ });
-    await userEvent.click(button);
-    const dialog = screen.getByRole('dialog');
-    expect(dialog).toHaveAccessibleName(scope === 'mine' ? '我的用量分析' : '全局分析');
-    expect(within(dialog).getByText(phone ? 'account one' : '历史账号')).toBeVisible();
-    expect(within(dialog).getByRole('button', { name: /时间范围/ })).toBeVisible();
-    expect(await within(dialog).findByText('今天合计')).toBeVisible();
-    expect(within(dialog).queryAllByRole('button', { name: /^(Key|上游|Engine 账号)(筛选)?$/ })).toHaveLength(0);
-    const paths = vi.mocked(fetchJSON).mock.calls.map(([path]) => path).filter(path => path.includes('/insights?'));
-    expect(paths).toHaveLength(1);
-    const url = new URL(paths[0], 'http://test');
-    expect(url.pathname).toBe('/agent-management/upstreams/insights');
-    expect(url.searchParams.get('account')).toBe(free.key);
-    expect(url.searchParams.get('scope')).toBe(scope);
-    expect(api.auth.dailyUsage).not.toHaveBeenCalled();
-  } finally {
-    view.unmount();
-    client.clear();
-  }
-});
+])(
+  'opens $scope analysis for the resolved account ($role, settings=$settings, phone=$phone)',
+  async ({ role, settings, phone, scope }) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(['auth-status'], { user: { id: 'test', role } });
+    client.setQueryData(['rbac-me'], {
+      permissions: { agent_api: 'read', ...(settings && { settings: 'read' }) },
+    });
+    const session = {
+      cli_type: 'codex',
+      agent_environment_id: 'provider:legacy',
+      agent_account_label: '历史账号',
+    } as Session;
+    const view = render(
+      <QueryClientProvider client={client}>
+        <ActiveSessionAccountStatus phone={phone} session={session} />
+      </QueryClientProvider>,
+    );
+    try {
+      const button = await screen.findByRole('button', { name: /95%/ });
+      await userEvent.click(button);
+      const dialog = screen.getByRole('dialog');
+      expect(dialog).toHaveAccessibleName(scope === 'mine' ? '我的用量分析' : '全局分析');
+      expect(within(dialog).getByText(phone ? 'account one' : '历史账号')).toBeVisible();
+      expect(within(dialog).getByRole('button', { name: /时间范围/ })).toBeVisible();
+      expect(
+        await within(await within(dialog).findByRole('table', { name: '用量分布' })).findByText('今天合计'),
+      ).toBeVisible();
+      expect(
+        within(dialog).queryAllByRole('button', { name: /^(Key|上游|Engine 账号)(筛选)?$/ }),
+      ).toHaveLength(0);
+      const paths = vi
+        .mocked(fetchJSON)
+        .mock.calls.map(([path]) => path)
+        .filter((path) => path.includes('/insights?'));
+      expect(paths).toHaveLength(1);
+      const url = new URL(paths[0], 'http://test');
+      expect(url.pathname).toBe('/agent-management/upstreams/insights');
+      expect(url.searchParams.get('account')).toBe(free.key);
+      expect(url.searchParams.get('scope')).toBe(scope);
+      expect(api.auth.dailyUsage).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      client.clear();
+    }
+  },
+);
 
 it('shows one amount across API and account on Today and opens locked analysis without focusing granularity', async () => {
   vi.mocked(api.auth.dailyUsage).mockResolvedValue({
@@ -222,7 +245,9 @@ it.each(['admin', 'member'])('opens one personal analysis with account details, 
   try {
     await userEvent.click(screen.getByRole('button', { name: '查看今日 Token 用量' }));
     const dialog = await screen.findByRole('dialog', { name: '我的用量分析' });
-    expect(await within(dialog).findByText('今天合计')).toBeVisible();
+    expect(
+      await within(await within(dialog).findByRole('table', { name: '用量分布' })).findByText('今天合计'),
+    ).toBeVisible();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Engine 账号' }));
     expect(await within(dialog).findByText('余额')).toBeVisible();
     const expand = await within(dialog).findByRole('button', { name: '展开 account one' });

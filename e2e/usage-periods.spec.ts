@@ -96,3 +96,66 @@ test('shows the latest scan first and keeps carried warnings available on demand
   await toggle.click();
  }
 });
+
+test('last month, user ranking, sampled requests and adjacent detail pages share one analysis read',async({page})=>{
+ const usage=await openManagement(page);
+ await page.keyboard.press('Escape');
+ await expect(usage).toHaveCount(0);
+ const dialog=page.getByRole('dialog',{name:'全局分析'});
+ const reads:URLSearchParams[]=[];
+ await page.route('**/api/agent-management/upstreams/insights?**',route=>{
+   const params=new URL(route.request().url()).searchParams;
+   reads.push(params);
+   const start=Number(params.get('from'));
+   const metric={requests:1,total:100,read:20,input:40,output:60,cost:1,priced:1};
+   const summary={...metric,requests:320612,priced:320612};
+   const points=Array.from({length:5000},(_,i)=>({...metric,at:start+i*1000,until:start+i*1000+1,events:[]}));
+   const rows=points.slice(-90).reverse().map((p,i)=>({...p,id:String(i),model:'test-'+i,key:''}));
+   return route.fulfill({json:{summary,groups:[],keys:[],options:{user:['viewer'],model:['m'],project:['p'],agent:['a']},names:{user:{viewer:'测试用户'}},
+     points:[{...summary,at:start,until:start+86400000}],interval:'day',timezone:'Asia/Shanghai',
+     breakdowns:{
+       ...Object.fromEntries(['model','project','agent'].map((key,n)=>[key,{groups:Array.from({length:[5,5,80][n]},(_,i)=>({...metric,id:key+i,name:key+i})),points:points.map(()=>key+'0')}])),
+       user:{groups:[{...summary,id:'viewer',name:'测试用户'}],points:['viewer']}},
+     requestSeries:{ids:{user:points.map(()=>'viewer')},points,rows,count:320612,page:1,limited:true},
+     rows,count:320612,page:1}});
+ });
+ await dialog.getByRole('button',{name:/时间范围/}).click();
+ await page.getByRole('button',{name:'上月',exact:true}).click();
+ const dims=dialog.getByRole('group',{name:'分组维度'});
+ await expect(dims).toBeVisible();
+ expect(reads).toHaveLength(1);
+ expect(reads[0].get('breakdowns')).toBe('1');
+ expect(Number(reads[0].get('until'))-Number(reads[0].get('from'))).toBeGreaterThanOrEqual(28*86400000);
+ const grid=dialog.getByRole('table',{name:'用量分布'});
+ await dims.getByRole('button',{name:'用户'}).click();
+ await expect(grid).toContainText('测试用户');
+ await dims.getByRole('button',{name:'时间'}).click();
+ await dialog.getByLabel('统计粒度').selectOption('request');
+ await expect(grid.locator('[data-index="1"]')).toBeVisible();
+ const durations=await dialog.evaluate(async root=>{
+   const slider=root.querySelector('.ri-dual');
+   const path=slider?.querySelector('path');
+   const times:number[]=[];
+   for (const label of ['模型','项目','agent','用户','时间','模型','项目','agent','用户','时间']) {
+     const button=[...root.querySelectorAll<HTMLButtonElement>('.ri-dim button')].find(b=>b.textContent===label)!;
+     await new Promise(resolve=>requestAnimationFrame(resolve));
+     const t=performance.now();
+     button.click();
+     await Promise.resolve();
+     const table=root.querySelector<HTMLElement>('.ri-panel[aria-hidden=false] .ri-grid table')!;
+     if(!table.offsetHeight||!table.querySelector('th')?.textContent?.includes(label)||root.querySelector('.ri-dual')!==slider ||
+        slider?.querySelector('path')!==path)throw Error('stale dimension or chart remounted');
+     times.push(Math.round((performance.now()-t)*10)/10);
+   }
+   return times;
+ });
+ console.log('REGROUP',JSON.stringify(durations));
+ await dims.getByRole('button',{name:'用户'}).click();
+ await expect(grid).toContainText('测试用户');
+ await dialog.getByRole('button',{name:/请求明细/}).click();
+ const table=dialog.getByRole('table',{name:'请求明细'});
+ await expect(table).toContainText('test-0');
+ await dialog.getByRole('button',{name:'下一页'}).click();
+ await expect(table).toContainText('test-30');
+ expect(reads).toHaveLength(1);
+});

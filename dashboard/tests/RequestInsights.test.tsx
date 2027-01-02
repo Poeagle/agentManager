@@ -34,7 +34,17 @@ beforeEach(() => {
         { id: 'k', name: 'K', upstream: 'U' },
         { id: 'other', name: 'Other', upstream: 'V' },
       ],
-      groups: [{ ...metric, id: q.get('group') === 'agent' ? 't' : 'A', name: 'A' }],
+      groups: [],
+      breakdowns: Object.fromEntries(
+        ['model', 'agent', 'account', 'project', 'engine'].map((k) => [
+          k,
+          {
+            groups: [{ ...metric, id: k === 'agent' ? 't' : 'A', name: 'A' }],
+            points: [],
+            moreGroups: false,
+          },
+        ]),
+      ),
       points: [{ ...metric, at: 1000, until: 2000 }],
       rows: [],
       count: 2,
@@ -191,15 +201,77 @@ it('reuses visited filters only inside the current dialog and drops them on refr
   expect(client.getQueryCache().getAll()).toHaveLength(0);
 });
 
-it('retains the incoming query when switching past the cache capacity', async () => {
+it('does not refill the query cache when switching past its historical capacity', async () => {
   await open({ scope: 'platform' });
-  for (const [index, label] of ['模型', '项目', 'agent', '引擎', '时间'].entries()) {
+  for (const label of ['模型', '项目', 'agent', '引擎', '时间']) {
     const dims = within(screen.getByRole('group', { name: '分组维度' }));
     fireEvent.click(dims.getByRole('button', { name: label }));
     await waitFor(() => {
-      expect(requests).toHaveLength(index + 2);
+      expect(requests).toHaveLength(1);
       expect(document.querySelector('.ri-body')).toHaveAttribute('aria-busy', 'false');
     });
-    expect(requests).toHaveLength(index + 2);
+    expect(requests).toHaveLength(1);
   }
+});
+
+it('switches every available dimension from the same period without another report or detail read', async () => {
+  const groups = [
+    'user',
+    'model',
+    'agent',
+    'project',
+    'account',
+    'engine',
+    'origin',
+    'key',
+    'upstream',
+    'session',
+  ];
+  const breakdowns = Object.fromEntries(
+    groups.map((k) => [
+      k,
+      {
+        groups: [{ ...metric, id: k, name: 'group-' + k }],
+        moreGroups: false,
+      },
+    ]),
+  );
+  vi.mocked(fetchJSON).mockImplementation(async (path) => {
+    requests.push(new URL(path, 'http://test').searchParams);
+    return {
+      summary: metric,
+      interval: 'day',
+      timezone: 'Asia/Shanghai',
+      options: Object.fromEntries(groups.map((k) => [k, [k]])),
+      names: {},
+      keys: [{ id: 'k', name: 'K', upstream: 'U' }],
+      groups: [],
+      breakdowns,
+      requestSeries: {
+        ids: {},
+        points: [1000, 1500].map((at) => ({ ...metric, requests: 1, at, until: at + 1 })),
+      },
+      points: [{ ...metric, at: 1000, until: 2000 }],
+      rows: [],
+      count: 2,
+      page: 1,
+    };
+  });
+  const dims = await open({ scope: 'platform' });
+  for (const label of dims
+    .getAllByRole('button')
+    .slice(1)
+    .map((b) => b.textContent!)) {
+    fireEvent.click(screen.getByRole('button', { name: label, exact: true }));
+    expect(screen.getByRole('table', { name: '用量分布' })).toHaveTextContent('group-');
+    expect(requests).toHaveLength(1);
+  }
+  fireEvent.click(screen.getByRole('button', { name: '时间' }));
+  expect(requests).toHaveLength(1);
+  expect(requests[0].get('breakdowns')).toBe('1');
+  fireEvent.change(screen.getByLabelText('统计粒度'), { target: { value: 'request' } });
+  expect(document.querySelectorAll('.ri-grid [data-index]')).toHaveLength(2);
+  fireEvent.click(screen.getByRole('button', { name: '用户' }));
+  expect(screen.getByRole('table', { name: '用量分布' })).toHaveTextContent('group-user');
+  expect(requests).toHaveLength(1);
 });

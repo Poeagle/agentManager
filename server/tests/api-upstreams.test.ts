@@ -1182,6 +1182,12 @@ it('limits personal insights to the authenticated actor without returning the ad
  const result=await get('scope=mine&group=model');
  expect(result.statusCode,result.body).toBe(200);
  expect(result.json()).toMatchObject({summary:{requests:1},options:{model:['mine']},keys:[],points:[{groups:[{id:'mine',requests:1}]}]});
+ const bundled=await get('scope=mine&breakdowns=1');
+ expect(bundled.statusCode).toBe(200);
+ expect(bundled.json().breakdowns.model.groups).toEqual(result.json().groups);
+ expect(bundled.json().breakdowns.user).toBeUndefined();
+ expect(bundled.body).not.toMatch(/hidden|private|fixture/);
+ expect((await get('scope=platform&breakdowns=1')).statusCode).toBe(403);
  const unplaced=await get('scope=mine&group=model&interval=turn');
  expect(unplaced.json()).toMatchObject({summary:{requests:1},groups:[{name:'mine',requests:1}],points:[],unplaced:{requests:1},omittedRequests:1});
  expect(unplaced.body).not.toMatch(/hidden|private|fixture/);
