@@ -67,7 +67,7 @@ def parse_args():
             tasks.add_argument("--view", choices=["summary", "full"], help="summary for status, full for receipts")
             tasks.add_argument("--limit", type=int, help="1–50 per list page")
     schedule_help = (
-        "Read a create (prompt or program), update or run JSON request from stdin. "
+        "Read a create (prompt or program), follow_up, update or run JSON request from stdin. For follow_up use after_minutes instead of task schedule fields. "
         "Scheduled prompts use the owner's current permissions, including delegation. Result notices grant none. "
         "Omit target to use the sender. Set program.execution_project_id for Channels programs. "
         "Use POST /api/scheduled-tasks/check via call-api for a draft. Once: YYYY-MM-DDTHH:mm in task timezone. missed_policy: latest or skip. For trusted code only, use platform_api=read for reports or set platform_api=true per program or program step to use JSON APIs as the task owner. "
@@ -121,9 +121,10 @@ def parse_args():
     memory.add_argument("--limit", type=int, choices=range(1, 21), help="HTTP default 12. Use 3 for a short first page.")
     memory.add_argument("--message")
     memory.add_argument("--offset", type=int)
-    commands.add_parser("record-feedback", help="Submit happened, impact and evidence or save a full feedback entry from JSON stdin")
+    commands.add_parser("record-feedback", help="Submit a clue, full entry or review with record_id and base_revision from JSON stdin")
     feedback = commands.add_parser("list-feedback", help="List feedback for a user-directed or scheduled review")
     feedback.add_argument("--scope", choices=["mine", "platform"])
+    feedback.add_argument("--state", choices=["open", "resolved"])
     feedback.add_argument("--time-field", choices=["created_at", "updated_at"], help="Apply from/to to creation (default) or last change")
     for name in ("project-id", "user-id", "tab-id", "from", "to"):
         feedback.add_argument("--" + name)
@@ -172,7 +173,7 @@ def parse_args():
     read_knowledge.add_argument("--owner-id", metavar="VALUE", help="Use --owner-id=VALUE for IDs beginning with a hyphen. Owner ID of an item granted to you")
     read_knowledge.add_argument("--history", action="store_true", help="Include current metadata and any retained edit or pre-merge memory revision")
     read_knowledge.add_argument("--revision", type=int, help="Current change number or retained edit or pre-merge memory revision with --history")
-    write = commands.add_parser("write-knowledge", description="Up to 12 keywords, 1-80 characters each. Omit keywords to keep existing tags, pass [] to clear or a list to replace.", help="Write, use, observe, archive, restore, merge, purge or defer from JSON stdin. Private memory writes accept preference_signal (support, conflict, explicit, clear)")
+    write = commands.add_parser("write-knowledge", description="Up to 12 keywords, 1-80 characters each. Omit keywords to keep existing tags, pass [] to clear or a list to replace.", help="Write, use memory or skill, observe, archive, restore, merge, purge or defer from JSON stdin. Private memory writes accept preference_signal (support, conflict, explicit, clear)")
     write.add_argument("--project-id")
     write.add_argument("--scope", choices=["project", "platform", "private-project", "private-platform"], default="project")
     for command in ("list-knowledge-access", "set-knowledge-access"):
@@ -354,7 +355,7 @@ def make_request(args):
         if command == "read-feedback":
             route += "/" + quote(args.record_id, safe="")
         else:
-            for key in ("project_id", "user_id", "tab_id", "time_field", "from", "to", "before", "limit"):
+            for key in ("project_id", "user_id", "tab_id", "state", "time_field", "from", "to", "before", "limit"):
                 value = getattr(args, key)
                 if value is not None:
                     query[key] = value

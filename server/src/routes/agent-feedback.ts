@@ -8,7 +8,7 @@ import { nativeConversationId } from '../services/session-identity.js';
 import { getSession } from '../services/session-manager.js';
 import { claimPrivateKnowledgeTab } from '../services/shared-knowledge.js';
 import { inputErrorFields, tabId } from './agent-docs-inputs.js';
-import { feedbackSelection, feedbackSelectionErrors, feedbackText, feedbackClueFields, feedbackFilters, feedbackId, feedbackRevision, feedbackWriteFields } from './agent-feedback-inputs.js';
+import { feedbackReview, feedbackSelection, feedbackSelectionErrors, feedbackText, feedbackClueFields, feedbackFilters, feedbackId, feedbackRevision, feedbackWriteFields } from './agent-feedback-inputs.js';
 
 const write = z.strictObject(feedbackWriteFields).superRefine((input,ctx) => {
   if (!feedbackSelection.safeParse(input).success) {
@@ -16,7 +16,8 @@ const write = z.strictObject(feedbackWriteFields).superRefine((input,ctx) => {
   }
 });
 
-const clueWrite = z.strictObject({ request_id: feedbackWriteFields.request_id, ...feedbackClueFields });
+const verify = z.strictObject({record_id:feedbackId,base_revision:feedbackRevision,review:feedbackReview});
+const clueWrite = z.strictObject({ review:feedbackWriteFields.review, request_id: feedbackWriteFields.request_id, ...feedbackClueFields });
 
 const list = z.strictObject({
   ...feedbackFilters,
@@ -50,12 +51,21 @@ export function registerAgentFeedbackRoutes(app: FastifyInstance, actorFor: (req
     const tab = actor.source && getSession(actor.source.id);
     const source = { userId: actor.userId, tabId: actor.source?.id ?? null, projectId: actor.source?.project_id ?? null,
       nativeId: tab ? nativeConversationId(tab) : null };
+    const verification = verify.safeParse(req.body);
+    if (verification.success) {
+      const access = review(actor, 'mine');
+      if (!access || !protectTranscript(actor)) return reply.code(403).send({error:'请在个人会话复验自己的反馈'});
+      const {record_id,base_revision,review:check}=verification.data;
+      const result=saveAgentFeedback(source,{recordId:record_id,projectIds:access.projectIds},undefined,base_revision,check);
+      if ('error' in result) return reply.code(result.status).send({error:result.error});
+      return {record:result.record};
+    }
     if (typeof req.body !== 'object' || req.body === null || !Object.hasOwn(req.body, 'entry')) {
       const input = clueWrite.safeParse(req.body);
       if (!input.success) return reply.code(400).send({ error: '反馈线索参数无效', fields: inputErrorFields(input.error) });
-      const { request_id, ...clue } = input.data;
+      const { request_id, review:check, ...clue } = input.data;
       const entry = { ...clue, source_message_id: actor.messageId };
-      const result = saveAgentFeedback(source, { requestId: request_id ?? feedbackClueRequestId(source, entry) }, entry);
+      const result = saveAgentFeedback(source, { requestId: request_id ?? feedbackClueRequestId(source, entry) }, entry, undefined, check);
       if ('error' in result) return reply.code(result.status).send({ error: result.error });
       return { record: result.record };
     }
@@ -65,7 +75,7 @@ export function registerAgentFeedbackRoutes(app: FastifyInstance, actorFor: (req
     const access = record_id ? review(actor, 'mine') : undefined;
     if (record_id && (!access || !protectTranscript(actor))) return reply.code(403).send({ error: '请在个人会话更新自己的反馈' });
     const selector = record_id && access ? { recordId: record_id, projectIds: access.projectIds } : { requestId: request_id! };
-    const result = saveAgentFeedback(source, selector, { ...entry, source_message_id: actor.messageId ?? entry.source_message_id }, base_revision);
+    const result = saveAgentFeedback(source, selector, { ...entry, source_message_id: actor.messageId ?? entry.source_message_id }, base_revision, input.data.review);
     if ('error' in result) return reply.code(result.status).send({ error: result.error });
     return { record: result.record };
   });

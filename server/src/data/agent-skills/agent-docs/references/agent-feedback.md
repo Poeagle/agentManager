@@ -2,17 +2,13 @@
 
 ## 任务结束前主动反思
 
-发现漏项时先在本任务内补齐，按原要求复核交付。主动提交须有证据支持可复用改进，例如同类反复遗漏且有实际影响、首次发现有证据的具体流程、提示、工具或 Skill 缺陷，或已验证可推广的解法。已解决的案例也适用。
+在权限内直接解决问题并复验。根据后续价值选择把结论写入记忆、改进 Skill、补回归测试或留一条反馈。已解决且验证充分时通常无需另报。已有记录可直接补复验结果。尚有影响、需要稍后验证或值得保留的发现，都可以记录，由当前 agent 判断。
 
-一次追问只算一次。单次漏交文件或链接、一次提醒后补齐、普通修订或追加要求，在没有其他可复用改进证据时省略反馈。仅凭被追问或缺少预防措施不足以提交。提交者记录观察到的事实，superAgent 负责归因、去重和验收。
-
-| 场景 | 处理方式 |
+| 场景 | 可选做法 |
 |---|---|
-| 用户要求报告和接入指南，答复只附报告链接。用户问「接入指南呢？」后补齐。 | 核对两份链接并完成交付。没有其他改进证据时省略反馈。 |
-| 初版通过验收，用户追加普通修订。 | 完成修订并复核，省略反馈。 |
-| 用户反复提醒外层不应滚动，多次返工后已补 2cfe6fa6 的回归。 | 提交重复遗漏、实际返工和提交或测试证据。 |
-| 首次发现交付工具输入两份已生成的附件，回执只含第一份链接。 | 提交工具缺陷、用户无法从回执打开第二份附件的影响及可复现的输入和输出。 |
-| 同一验收步骤受阻，替代步骤已在适用入口复验并确认可复用。 | 提交已验证的解法、实际收益和复验结果。 |
+| 用户提醒缺一份指南链接 | 核对两份链接并完成交付。没有其他改进证据时省略反馈。 |
+| 首次发现交付工具输入两份已生成的附件，回执只含第一份链接 | 先补齐交付。能修时修复并测试。仍需上游处理时记录输入、输出和影响。 |
+| Skill 缺了窄屏检查 | 修订并实测，用 `skill.use` 记录新版本结果。有原反馈时直接复验。 |
 
 ## 新增和更新
 
@@ -23,9 +19,9 @@
 ```json
 {
   "action": "record",
-  "happened": "Skill 弹窗外层滚动条在用户反复提醒后才修复",
+  "happened": "Skill 弹窗在窄屏仍出现外层滚动条",
   "impact": "用户重复提出同一条验收要求，开发多次返工",
-  "evidence": "提交 2cfe6fa6 补了回归，三个入口实测外层溢出均为 0 px"
+  "evidence": "窄屏下外层可滚动 24 px，宽屏为 0 px"
 }
 ```
 
@@ -59,14 +55,22 @@
 
 完整记录保留既有 `trigger` 和 `outcome` 枚举。`guidance_mismatch` 提供 `reference`，`verified_workaround` 对应 `outcome: "resolved"`。待确认原因写为假设。收到 409 时读回当前版本，合并后再更新。
 
+## 复验已有记录
+
+个人会话中用原回执追加改动和依据，保留原始报告和历次复验。`review` 也可随 `record` 提交。`passed` 使 `record.state` 变为 `resolved`，`pending` 和 `recurred` 使其变为 `open`，最近结果见 `last_review`。完整记录没有复验时按 `entry.outcome` 判断，普通线索为 `open`。整篇 Markdown 限 8 KiB。
+
+```json
+{"action":"verify","record_id":"RECORD_ID","base_revision":"CURRENT_REVISION","review":{"change":"preview-check v2 加入窄屏检查","status":"passed","evidence":"三个入口 360 px 宽时外层溢出均为 0 px"}}
+```
+
 ## 按任务查询和整理
 
 仅在用户明确要求或用户配置的整理任务中读取反馈。查询范围、处理动作和交付要求由任务指定。
 
-- `feedback.list` 默认查本人记录（`scope: "mine"`）。用户明确要求跨用户查看且具备设置写权限时可用 `scope: "platform"`。两种范围都按可访问项目过滤，均可按 `project_id`、`user_id`、`tab_id` 筛选。
+- `feedback.list` 用 `state: "open"` 查待处理，`resolved` 查已解决，省略包含全部。按状态过滤后空页仍可能有 `next_before`。默认查本人记录（`scope: "mine"`）。用户明确要求跨用户查看且具备设置写权限时可用 `scope: "platform"`。两种范围都按可访问项目过滤，均可按 `project_id`、`user_id`、`tab_id` 筛选。
 - `from`（含）和 `to`（不含）接受 UTC 日期或带时区偏移的 ISO 时间。默认按创建时间 `created_at` 筛选。要包含旧记录的新证据用 `time_field: "updated_at"` 按最后一次变更筛选。新增记录和升级前缺少更新时间的记录以创建时间为起点。重复保存相同内容沿用原时间。
 - 翻页时保留筛选条件把 `next_before` 传给下一页的 `before`，返回 `null` 表示已到末页。例如 `{"action":"list","time_field":"updated_at","from":"2026-12-01","to":"2026-12-08"}`。
-- `feedback.read` 使用相同的 `scope` 和选中的 `record_id` 读取正文与版本。需要补充复验结果时用 `feedback.record` 更新原记录，在 `verification` 写明改动位置、版本、验证结果和待验项。更新和删除限个人会话里的本人记录。
+- `feedback.read` 使用相同的 `scope` 和选中的 `record_id` 读取正文与版本。需要补充复验结果时用 `feedback.verify`。更新和删除限个人会话里的本人记录。
 
 ## 用户触发删除
 
@@ -88,7 +92,7 @@ MCP 不可用时在本 Skill 目录运行：
 
 ```sh
 python3 scripts/platform_api.py record-feedback < feedback.json
-python3 scripts/platform_api.py list-feedback --project-id PROJECT_ID --time-field updated_at --from 2026-11-04 --to 2026-12-05 --limit 20
+python3 scripts/platform_api.py list-feedback --state open --project-id PROJECT_ID --time-field updated_at --from 2026-11-04 --to 2026-12-05 --limit 20
 python3 scripts/platform_api.py read-feedback RECORD_ID --scope mine
 python3 scripts/platform_api.py delete-feedback RECORD_ID --base-revision REVISION
 ```

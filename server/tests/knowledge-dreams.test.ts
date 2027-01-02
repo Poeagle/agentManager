@@ -2,7 +2,7 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {randomUUID} from 'node:crypto';
 import {createTestDatabase} from './helpers/database.js';
 import {createUser} from '../src/auth.js';
-import {recordMemoryUse,searchTabKnowledge,commitDream,changeManagedPersonalKnowledgeGrant,getKnowledge,permanentlyDeleteMemory,writeKnowledge} from '../src/services/shared-knowledge.js';
+import {recordKnowledgeUse,searchTabKnowledge,commitDream,changeManagedPersonalKnowledgeGrant,getKnowledge,permanentlyDeleteMemory,writeKnowledge} from '../src/services/shared-knowledge.js';
 import {changeDream,scheduledDream,readDream,startDreamScheduler} from '../src/services/knowledge-dreams.js';
 import * as registry from '../src/services/agents/registry.js';
 import * as model from '../src/services/agents/background-model.js';
@@ -94,7 +94,7 @@ const report=(revision:number,task:string,reason:string,content=workflow)=>write
 },{user_id:scope.userId,tab_id:task});
 
 const use=(task_key:string,outcome:'passed'|'failed'='passed',base_revision=1,request_id=randomUUID())=>
-  recordMemoryUse(scope,{item_id:'deploy',base_revision,outcome,request_id,reason:'Verified '+task_key},{user_id:scope.userId,task_key});
+  recordKnowledgeUse(scope,{kind:'memory',item_id:'deploy',base_revision,outcome,request_id,reason:'Verified '+task_key},{user_id:scope.userId,task_key});
 
 it('counts independent outcomes on unchanged text, allows original-only promotion and undoes the promotion',async()=>{
   await report(0,'a','实例 A 验收通过');
@@ -702,6 +702,16 @@ it('does not allow a merge to include a source outside a pinned trial',async()=>
   expect((await get('recover'))?.item.revision).toBe(1);
 });
 
+it('lets the model promote a verified workflow after one representative task', async () => {
+  await report(0, 'author', '现场验证');
+  await use('acceptance');
+  await enableAi();
+  vi.spyOn(model, 'requestAccountModel').mockResolvedValueOnce(answer({
+    action:'skill', ids:['deploy'], reason:'发布与回滚均已实测，复用可以降低操作风险',
+  }));
+  expect((await run()).proposals).toMatchObject([{action:'skill',status:'applied',after:[{content:workflow}]}]);
+});
+
 it('never counts two agent writes on the same task and accepts verified unnumbered short workflows',async()=>{
   await report(0,'parent','实例 A 验收通过');
   await report(1,'child','实例 B 验收通过');
@@ -921,7 +931,7 @@ it('reopens previously seen versions once, without making the tail wait for anot
 it('keeps negative evidence across subsequent passes and rejects a destructive suggestion',async()=>{
   await save('rule',verbose);
   await enableAi();
-  for(const outcome of ['failed','passed','passed'] as const) await recordMemoryUse(scope,{request_id:randomUUID(),item_id:'rule',base_revision:1,reason:'test',outcome},{user_id:scope.userId,task_key:randomUUID()});
+  for(const outcome of ['failed','passed','passed'] as const) await recordKnowledgeUse(scope,{kind:'memory',request_id:randomUUID(),item_id:'rule',base_revision:1,reason:'test',outcome},{user_id:scope.userId,task_key:randomUUID()});
   vi.spyOn(model,'requestAccountModel').mockResolvedValueOnce(answer(edit));
   expect((await run()).proposals).toMatchObject([{status:'retained'}]);
   expect((await get('rule'))?.item.revision).toBe(1);
@@ -1064,4 +1074,17 @@ it('skips absent knowledge and checks the first memory at the configured time',a
   expect((await read()).next).toBeTruthy();
   await tick();
   expect((await read()).inventory.pending).toBe(0);
+});
+
+it('retains a disputed skill for review without hiding an identically named memory',async()=>{
+  await save('deploy','Check the deployed version.','Deploy');
+  await writeKnowledge(scope,{operation:'write',kind:'skill',item_id:'deploy',request_id:randomUUID(),base_revision:0,
+    content:'Check the deployed version.',description:'用例',title:'Deploy',reason:'fixture'}, {user_id:scope.userId});
+  await use('root');await use('second');
+  await recordKnowledgeUse(scope,{kind:'skill',request_id:randomUUID(),item_id:'deploy',base_revision:1,outcome:'failed',reason:'changed flag'}, {user_id:scope.userId,task_key:'third'});
+  const report=await run();
+  expect(report.proposals).toContainEqual(expect.objectContaining({action:'review',status:'retained',before:[expect.objectContaining({kind:'skill',id:'deploy'})]}));
+  expect(report.validated).toBe(1);
+  expect(await get('deploy')).not.toBeNull();
+  expect((await read()).skill_reviews).toMatchObject([{id:'deploy',revision:1,effectiveness:{counts:{failed:1}}}]);
 });

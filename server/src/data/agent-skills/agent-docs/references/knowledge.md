@@ -2,6 +2,8 @@
 
 常规维护交给梦境，按需手动整理。[查询与授权](knowledge-use.md) · [写入与更新](knowledge-write.md)
 
+读取 `memory.dream` 时，`skill_reviews` 给出近期有争议的 Skill 版本及使用统计。可用 `skill.read` 带 `history:true` 查依据，自主判断是否需要修订。
+
 ## 自动精简同主题记忆
 
 `memory_maintenance` 是作用域维护提醒。它返回 `scope`、`active_count` 和 `threshold`。初始整理阈值是每个作用域 40 条已发布记忆，达到后仍可保存条目。手动整理时按提示中的范围和阈值处理。
@@ -22,13 +24,9 @@ Python 备用使用 `write-knowledge --scope <scope>`。合并 JSON 的 `operati
 
 ## 判断记忆是否值得写成 Skill
 
-普通步骤与单次经验留在项目资料。只保留改变下次决策的结论。多个独立任务已验证同一方法时再评估。只有同时满足以下条件才整理成 Skill，并在写入的 `reason` 里简述依据。
+按场景判断。下次只需要一个结论时，记忆就够了。若复用一段操作能节省查找、减少返工或降低风险，可整理成 Skill。一次有代表性的验证也可能足够。在 `reason` 简述判断依据。
 
-1. **重要。** 服务一个值得重复处理的任务，或遗漏步骤会造成明显返工、质量问题或风险。
-2. **可标准化。** 有明确适用条件、可重复执行的步骤和可观察的验收结果，能用代表性任务复验。
-3. **收益更大。** 操作指引比单条记忆更能减少查找、返工或执行差异。
-
-满足时先用 `skill.search` 查同作用域的 Skill，找到匹配项就 `skill.update`，否则用 `skill.create`。引用来源记忆或验证依据，按代表性场景验收。发布留在原作用域，接触内容的用户范围不得扩大。
+先用 `skill.search` 查同作用域的 Skill，找到匹配项就 `skill.update`，否则用 `skill.create`。引用来源记忆或验证依据，按代表性场景验收。发布留在原作用域，接触内容的用户范围不得扩大。
 
 Skill 保存且验收通过、完全覆盖原记忆的适用场景、原读者都有权限访问时用 `memory.delete` 归档对应记忆。个人记忆带有逐条授权时通过 `memory.access` 和 `skill.access` 核对可见范围。有独立事实、例外或权限差异的记忆继续保留。原始合并来源已经归档时无需重复归档。
 
@@ -50,7 +48,7 @@ Python 备用为 `write-knowledge --scope <scope>`，标准 JSON 用 `operation:
 
 更换梦境整理模型时，从返回的 `availableModels` 选择一项，沿用当前设置并保存 `ai:true` 和 `model`。例如 `{"action":"dream","scope":"project","base_revision":2,"dream_command":{"action":"settings","settings":{"enabled":true,"time":"03:00","mode":"smart","ai":true,"onChanges":false,"model":{"agentId":"codex","modelId":"所选模型 ID"}}}}`。以实际版本和列表项替换示例值。手动和定时执行均核验执行者权限。不可选时保存返回 403，运行中失效则未完成项保留待查。切换模型会重新检查存量。读取 `settings.model` 核对选择，执行后核对 `runs[0].model`、`reviewed` 和 `warning`。省略 `model` 恢复自动选择。
 
-改时间只更新 `settings.time`，其余设置原样传回。mode 用 smart 智能整理或 auto 自动整理，suggest 仅预览。ai 在没有保存过设置的项目共享范围默认开启，其他范围默认关闭，尊重已保存的选择。自动选择使用执行者已授权账号的默认模型。没有可用账号时保留待查。AI 自主整理。一次运行覆盖全部待查版本，输入能容纳时一起读取。内容较多时可按 ID 选读关联正文，同轮继续，未读正文不能变更。模型根据后续决策价值自主选择保留、改写、合并、拆分、归档或延后，可恢复原文。升级 Skill 需要同版本至少两个独立任务通过。平台保护明确要求记住的内容和个人偏好，提交时重查权限和版本。未完成项不计入 reviewed，继续留在 pending。整轮模型预算 15 分钟，连接中断先查版本和记录，勿重复提交。新记录的 runs[].modelSource 为 account，旧记录可能为 platform，model 为可确认的模型名。proposals 中 retained 表示来源保留，reason 说明保留原因。有 warning 时核对失败阶段、已应用的操作和剩余 pending。onChanges 允许在日程外按变化量提前检查。
+改时间只更新 `settings.time`，其余设置原样传回。mode 用 smart 智能整理或 auto 自动整理，suggest 仅预览。ai 在没有保存过设置的项目共享范围默认开启，其他范围默认关闭，尊重已保存的选择。自动选择使用执行者已授权账号的默认模型。没有可用账号时保留待查。AI 自主整理。一次运行覆盖全部待查版本，输入能容纳时一起读取。内容较多时可按 ID 选读关联正文，同轮继续，未读正文不能变更。模型根据后续决策价值自主选择保留、改写、合并、拆分、归档或延后，可恢复原文。模型结合原文和使用证据判断是否升级 Skill，独立通过数仅供参考。平台保护明确要求记住的内容和个人偏好，提交时重查权限和版本。未完成项不计入 reviewed，继续留在 pending。整轮模型预算 15 分钟，连接中断先查版本和记录，勿重复提交。新记录的 runs[].modelSource 为 account，旧记录可能为 platform，model 为可确认的模型名。proposals 中 retained 表示来源保留，reason 说明保留原因。有 warning 时核对失败阶段、已应用的操作和剩余 pending。onChanges 允许在日程外按变化量提前检查。
 
 先查设置和版本。处理存量仅在已启用且非预览的范围内沿用原模式。试跑指定版本可传 `dream_command` 为 `{"action":"run","items":[{"id":"rule","revision":2}]}`，1 至 8 条，只处理这些记忆，会按原模式实际生效。与 `pendingOnly` 互斥，版本变化、重复或不符合条件返回 409。核对整理前后、检索和撤销。新版 `runs[].targets` 给出检查目标的 id、revision 和可选保留理由 loss。未变更的版本通常每 90 天轮查，可由模型延后 1 至 30 天再检查。检查 `inventory.pending`、`runs[0].reviewed` 和 `warning`。成本参考 `calls`、`inputChars`（UTF-16 输入长度）和 `elapsedMs`，不据此推断账单。
 

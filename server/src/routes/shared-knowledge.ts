@@ -1,4 +1,4 @@
-import {recordMemoryUse} from '../services/shared-knowledge.js';
+import {recordKnowledgeUse} from '../services/shared-knowledge.js';
 import {taskKey,reviewedTask} from '../services/agent-working-memory.js';
 import {useOutcome,tabId} from './agent-docs-inputs.js';
 import { verifyMemoryDiagram } from '../services/memory-diagrams.js';
@@ -51,7 +51,7 @@ const browserChange = z.discriminatedUnion('operation', [...change.options, purg
 const agentChange = z.discriminatedUnion('operation', [
   change.options[0].extend({retention:z.enum(['decision','requested','skip']).optional()}),
   change.options[1],change.options[2],purge,
-  z.strictObject({...changeBase,kind:z.literal('memory'),operation:z.literal('use'),outcome:useOutcome,result_message_id:tabId.optional()}),
+  z.strictObject({...changeBase,operation:z.literal('use'),outcome:useOutcome,result_message_id:tabId.optional()}),
   z.strictObject({ ...changeBase, kind:z.literal('memory'), operation:z.literal('observe'),
     preference_signal:observationSignal }),
   z.strictObject({ ...changeBase, kind: z.literal('memory'), operation: z.literal('merge'), ...writeFields, merge_sources: memoryMergeSources }),
@@ -467,7 +467,7 @@ export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (re
       } else if (source && (!messageId || requestMessage)) {
         task_key=await taskKey(source.id,requestMessage ?? undefined).catch(()=>undefined);
       }
-      return {feedback:await recordMemoryUse(target,parsed,{user_id:userId,tab_id:source?.id,task_key},authorize)};
+      return {feedback:await recordKnowledgeUse(target,parsed,{user_id:userId,tab_id:source?.id,task_key},authorize)};
     }
     const { message_id, ...input } = parsed;
     if ((input.operation==='write' || input.operation==='merge') && input.kind==='memory' && input.content.length<=2400) {

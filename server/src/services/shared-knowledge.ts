@@ -1220,39 +1220,44 @@ export function readDreamLog(scope: KnowledgeScope) {
 
 // Only current-version, independently attributable outcomes can qualify a
 // workflow. Feedback never rewrites the memory or changes its public history.
-function useSummary(item:Item) {
-  const revision=item.versions.at(-1)?.revision;
+function useSummary(item:Item, revision=item.versions.at(-1)?.revision) {
   const records=(item.uses ?? []).filter(r=>r.revision===revision);
   const tasks=new Set<string>();
-  let value=0;
+  const counts:Partial<Record<UseOutcome,number>>={};
   for (const r of records) {
-    if (['failed','corrected','obsolete'].includes(r.outcome)) {tasks.clear();value=-2;}
-    if (r.outcome==='passed' && r.task) {tasks.add(r.task);value=tasks.size;}
+    counts[r.outcome]=(counts[r.outcome] ?? 0)+1;
+    if (r.outcome==='passed' && r.task) tasks.add(r.task);
   }
-  const disputed=records.some(r=>['failed','corrected','obsolete'].includes(r.outcome));
-  return {value:disputed ? -2 : value,disputed,passed:disputed ? 0 : tasks.size,signals:records.slice(-6).map(({outcome,reason,at})=>({outcome,reason,at}))};
+  // A disputed revision stays in review even if a later task succeeds.
+  const disputed=!!(counts.failed || counts.corrected || counts.obsolete);
+  const passed=disputed ? 0 : tasks.size;
+  const effectiveness=records.length ? {events:records.length,counts,disputed,independent_passes:passed,
+    last_at:records.at(-1)!.at} : undefined;
+  return {value:disputed ? -2 : passed,disputed,passed,effectiveness,
+    signals:records.slice(-6).map(({outcome,reason,at})=>({outcome,reason,at}))};
 }
 
-export async function recordMemoryUse(scope: KnowledgeScope, input: {
+export async function recordKnowledgeUse(scope: KnowledgeScope, input: {
+  kind:KnowledgeKind;
   item_id:string; base_revision:number; request_id:string; outcome:UseOutcome; reason:string; message_id?:string;
 }, source:KnowledgeSource, authorize?: () => void) {
   const key=createHash('sha256').update(JSON.stringify([source.user_id,input.request_id])).digest('hex').slice(0,32);
   const fingerprint=createHash('sha256').update(JSON.stringify([source.user_id,source.tab_id,input])).digest('hex');
   const receipt=await mutate(scope,async data=>{
-    if ('userId' in scope && source.user_id!==scope.userId) throw new KnowledgeError(403,'只能反馈自己的个人记忆');
-    const item=itemFor(data,'memory',input.item_id);
+    if ('userId' in scope && source.user_id!==scope.userId) throw new KnowledgeError(403,'只能反馈自己的个人知识');
+    const item=itemFor(data,input.kind,input.item_id);
     const v=item?.versions.at(-1);
-    if (!item || !v || v.archived) throw new KnowledgeError(404,'找不到当前记忆');
+    if (!item || !v || v.archived) throw new KnowledgeError(404,'找不到当前知识条目');
     const previous=item.uses?.find(r=>r.key===key);
     if (previous && previous.fingerprint!==fingerprint) throw new KnowledgeError(409,'请求 ID 对应另一项反馈');
     if (!previous) {
-      if (v.revision!==input.base_revision) throw new KnowledgeError(409,'记忆已更新，请核对使用的版本');
+      if (v.revision!==input.base_revision) throw new KnowledgeError(409,'知识条目已更新，请核对使用的版本');
       const task=source.task_key;
       item.uses=[...(item.uses ?? []).slice(-31),{key,fingerprint,task,revision:v.revision,outcome:input.outcome,
         reason:input.reason,at:new Date().toISOString()}];
-      if (data.dreams) delete data.dreams.seen['memory:'+item.id];
+      if (data.dreams) delete data.dreams.seen[item.kind+':'+item.id];
     }
-    return {item_id:item.id,revision:input.base_revision,outcome:input.outcome,independent_passes:useSummary(item).passed};
+    return {item_id:item.id,revision:input.base_revision,outcome:input.outcome,independent_passes:useSummary(item,input.base_revision).passed};
   }, false, authorize);
   onMemoryWritten?.(scope);
   return receipt;
@@ -1284,7 +1289,13 @@ export function dreamInventory(scope: KnowledgeScope,now=Date.now()) {
     const memories = entries.filter(d => d.kind==='memory');
     const changed = entries.filter(d => needsDreamCheck(log,d.kind+':'+d.id,d.revision,now));
     const pending = changed.filter(d => d.kind==='memory').length;
-    return {log, memories, inventory:{memories:memories.length, skills:entries.length-memories.length,
+    const eligibleSkills=new Set(entries.filter(d=>d.kind==='skill').map(d=>d.id));
+    const skill_reviews=data.items.flatMap(item=>{
+      if (item.kind!=='skill' || !eligibleSkills.has(item.id) || !item.uses?.length) return [];
+      const {effectiveness}=useSummary(item);
+      return effectiveness?.disputed ? [{id:item.id,revision:item.versions.at(-1)!.revision,effectiveness}] : [];
+    }).sort((a,b)=>b.effectiveness.last_at.localeCompare(a.effectiveness.last_at)).slice(0,20);
+    return {log, memories, skill_reviews, inventory:{memories:memories.length, skills:entries.length-memories.length,
       pending, changedSkills:changed.length-pending}};
   });
 }
@@ -1301,15 +1312,20 @@ export function dreamSnapshot(scope: KnowledgeScope) {
       if (bytes > 8*1024*1024) throw new KnowledgeError(413,'整理正文超过 8 MiB');
       docs.push({...entry,content});
     }
-    const eligible = new Set(entries.filter(d=>d.kind==='memory').map(d=>d.id));
+    const eligible = new Set(entries.map(d=>d.kind+':'+d.id));
+    const disputedSkills=new Set<string>();
     const validated = new Set<string>();
     const evidence=new Map<string,ReturnType<typeof useSummary>>();
-    for (const item of data.items) if (item.kind==='memory' && eligible.has(item.id) && item.uses?.length) {
+    for (const item of data.items) if (eligible.has(item.kind+':'+item.id) && item.uses?.length) {
       const summary=useSummary(item);
+      if (item.kind==='skill') {
+        if (summary.disputed) disputedSkills.add(item.id);
+        continue;
+      }
       evidence.set(item.id,summary);
       if (summary.passed>=2) validated.add(item.id);
     }
-    return {docs, validated, evidence, token: JSON.stringify(entries), log:data.dreams};
+    return {docs, validated, evidence, disputedSkills, token: JSON.stringify(entries), log:data.dreams};
   });
 }
 
@@ -1604,17 +1620,22 @@ export async function getKnowledge(scope: KnowledgeScope, kind: KnowledgeKind, i
     const backup=snapshots.find(v=>v.revision===revision);
     const entries=item.versions.filter(v=>snapshots.some(s=>s.revision===v.revision)).reverse();
     const earlier=entries.find(v=>v.revision===revision);
-    const versions = history ? { history: [current,...entries].map(revisionDetails) } : {};
+    // Reasons may describe the source task. Only writers inspecting history see them.
+    const results=(v:Revision)=>{
+      const {effectiveness,signals}=useSummary(item,v.revision);
+      return effectiveness ? {effectiveness,...(history && {signals})} : {};
+    };
+    const versions = history ? {history:[current,...entries].map(v=>({...revisionDetails(v),...results(v)}))} : {};
     if (revision !== undefined && revision !== current.revision) {
       if (!backup || !earlier || earlier.revision !== revision) return null;
-      return { item: { scope: scope.scope, kind, id, ...revisionDetails(earlier) },
+      return { item: { scope: scope.scope, kind, id, ...revisionDetails(earlier), ...results(earlier) },
         content: editBody(scope,item,backup), body_path: undefined, ...versions };
     }
     if (current.archived && !history && revision === undefined) return null;
     const path = !current.archived || options.includeBodyPath ? await bodyPath(scope, kind, id) : undefined;
     const content = !current.archived && path ? await readText(path) : null;
     const details = history || revision !== undefined ? revisionDetails(current) : publicRevision(current);
-    return { item: { scope: scope.scope, kind, id, ...details, ...persistence(scope) }, content, ...versions,
+    return { item: { scope: scope.scope, kind, id, ...details, ...results(current), ...persistence(scope) }, content, ...versions,
       ...(options.includeBodyPath ? { body_path: path } : {}) };
   });
 }

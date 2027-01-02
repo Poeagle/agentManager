@@ -15,7 +15,7 @@ import { tabMemoryLimits } from '../services/tab-conversation-memory.js';
 import { isValidSkillName, platformSkillSources } from '../services/platform-skills.js';
 import { MEMORY_BODY_GUIDANCE, SKILL_BODY_GUIDANCE } from '../shared/conversation-context.js';
 import { batchCreation, dispatchIntent, environmentSelection, missingEnvironmentFields, apiLimit, apiMethod, apiName, apiOffset, archiveSelector, discoverySelector, archiveOffset, archiveSearchConflict, archiveSearchFields, collaborationInputs, inputErrorFields, knowledgeChangeFields, knowledgePageSize,
-  knowledgeScope, knowledgeKeywordHelp, knowledgeKeywordHint, knowledgeWriteFields, preferenceSignal, observationSignal, searchText, memoryDeferFields, memoryMergeSources, memoryId, platformInvocation, selection, positiveRevision, requiredScheduleFields, runDetailConflict, runListOptions, scheduledTaskFields, scheduledWrite, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
+  knowledgeScope, knowledgeKeywordHelp, knowledgeKeywordHint, knowledgeWriteFields, preferenceSignal, observationSignal, searchText, memoryDeferFields, memoryMergeSources, memoryId, platformInvocation, selection, positiveRevision, followUpDelay, requiredScheduleFields, runDetailConflict, runListOptions, scheduledTaskFields, scheduledWrite, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
 
 
 // Keep a flat input object per tool for both MCP and channel function calling.
@@ -137,6 +137,7 @@ const actionContracts = {
     list: readAction(),
     search: knowledgeSearch,
     read: readAction([], [...knowledgeRead, 'source', 'skill_id', 'file', 'item_id']),
+    use: writeAction([...knowledgeExisting,'scope','outcome'],['project_id','message_id','result_message_id']),
     create: writeAction([...knowledgeWrite, ...knowledgeBody], [...knowledgeWriteOptions, 'base_revision']),
     update: writeAction([...knowledgeExisting, ...knowledgeBody], knowledgeWriteOptions),
     delete: writeAction(knowledgeExisting, ['scope', 'project_id', 'message_id']),
@@ -158,7 +159,8 @@ const actionContracts = {
     read: readAction(['message_id'], ['offset','tab_id']),
   },
   feedback: {
-    record: writeAction([], ['happened', 'impact', 'evidence', 'request_id', 'entry', 'record_id', 'base_revision'], {
+    verify: writeAction(['record_id','base_revision','review']),
+    record: writeAction([], ['review', 'happened', 'impact', 'evidence', 'request_id', 'entry', 'record_id', 'base_revision'], {
       schema:feedbackSelection, fields:feedbackSelectionErrors,
       message:'Supply happened, impact and evidence, or entry with request_id or record_id and base_revision.',
     }),
@@ -172,6 +174,7 @@ const actionContracts = {
     read: readAction(['project_id']),
   },
   scheduled_tasks: {
+    follow_up: writeAction(['request_id','task','after_minutes']),
     list: readAction([], ['project_id', ...Object.keys(listFields)]),
     read: readAction(['task_id']),
     runs: readAction(['task_id'], ['run_id','before','limit','view']),
@@ -204,6 +207,9 @@ function actionSchema<K extends keyof typeof actionContracts>(tool: K, descripti
 }
 
 const metadata = {
+  result_message_id:tabId.optional().describe('use: reviewed batch result instead of archive message_id. Report passed for accepted or failed for rework/rejection.'),
+  outcome:useOutcome.optional().describe('use: result for this memory or Skill revision. Add archive message_id for independent verification.'),
+
   query: searchTextOrEmpty.optional().describe('Search keyword. Omit to list recent items.'),
   scope: knowledgeScope.optional().describe('Search defaults to all accessible scopes. Platform writes require settings write.'),
   project_id: tabId.optional().describe('Target for project or private-project, including dreams and revisions. Defaults to the source project. Writes require target write access.'),
@@ -227,8 +233,6 @@ const memory = z.strictObject({
   select: readSelection,
   tab_id:tabId.optional().describe('working only: another agent owned by the same user.'),
   notes:workingNotes.optional().describe('Entire working memory for this agent, up to 4000 characters. For handoffs include goal, constraints, pending checks and source IDs. Empty clears it.'),
-  result_message_id:tabId.optional().describe('use: reviewed batch result instead of archive message_id. Report passed for accepted or failed for rework/rejection.'),
-  outcome:useOutcome.optional().describe('use: result for this memory revision. Add archive message_id for independent verification.'),
   dream_command: dreamCommand.optional().describe('Dream: omit to read. Use version as base_revision for settings/run/undo. run with items:[{id,revision}] limits to 1–8 memories. Or pendingOnly=true resumes pending versions in batches. AI records targets with optional loss for keep decisions and independently verifies edits. Unanswered items stay pending. Pin settings.model from availableModels with ai=true. Omit model for platform or authorized account defaults. suggest previews only.'),
   action: actionSchema('memory', 'search uses query, indexed bodies and up to 48 unindexed bodies per scope. body_search_limited means partial coverage. delete archives, purge requires explicit user approval for permanent deletion. restore uses archive or retained edit or pre-merge revision. defer uses maintenance receipt. access lists eligible recipients.'),
   ...metadata,
@@ -278,7 +282,8 @@ const history = z.strictObject({
 
 const feedback = z.strictObject({
   select: readSelection,
-  action: actionSchema('feedback', 'Record happened, impact and evidence or supply entry. Update with entry, record_id and base_revision. Delete with record_id and base_revision.'),
+  action: actionSchema('feedback', 'Record happened, impact and evidence or supply entry. Verify with record_id, base_revision and review. Update with entry, record_id and base_revision. Delete with record_id and base_revision.'),
+  review: feedbackWriteFields.review,
   happened: feedbackClueFields.happened.optional(),
   impact: feedbackClueFields.impact.optional(),
   evidence: feedbackClueFields.evidence.optional(),
@@ -298,6 +303,7 @@ const projects = z.strictObject({
   ...listFields,
 });
 const scheduledTasks = z.strictObject({
+  after_minutes: followUpDelay.optional(),
   select: readSelection,
   action: actionSchema('scheduled_tasks', 'list filters and paginates schedules. read returns full settings. runs requires task_id. Add run_id to inspect one execution including step results and logs. For unknown after restart, verify external effects before retrying. Create defaults to the current agent or bound Channels session. New agents require a project.'),
   view:z.enum(['summary','full']).optional().describe('Summary is the default (10 rows). Omit view and limit with run_id.'),
@@ -577,6 +583,7 @@ const platformBatch = z.strictObject({
 // An action lookup accompanies a narrow schema. Explain how to use the
 // returned IDs and evidence without loading unrelated write instructions.
 const scheduleLookups = {
+  follow_up:'Schedule one delayed check with request_id, after_minutes and task. Use create options without schedule_kind, schedule_value or timezone. Check result.task.next_run_at.',
   list: 'Use query and limit=5 for lookup. Check latest_run first. Missing state is unknown. Use tasks[].id as task_id for read or runs. Pass next_offset as offset with unchanged filters.',
   read: 'Get full settings in task by task_id from list. Use runs for execution evidence.',
   runs: 'For status use view=summary. Check runs[].status separately from execution.state, business_level and deliveries. When execution fails, check error for account handoff issues. Missing evidence is unknown. Pass next_before as before. For full evidence send task_id and runs[].id as run_id, without list options.',
@@ -651,15 +658,17 @@ function actionExample(tool: AgentCapability, action: string): Fields {
       break;
     case 'feedback':
       values.base_revision = 'a'.repeat(64);
+      values.review = {change:'preview-check v2',status:'passed',evidence:'Narrow screen preview passed'};
       if (action === 'record') Object.assign(extra,{happened:'Preview stayed zoomed',impact:'Reading position changed',evidence:'Mobile preview regression test'});
       break;
     case 'history':
       values.message_id = '1-' + 'a'.repeat(32);
       break;
     case 'scheduled_tasks':
+      values.after_minutes = 30;
       values.task = action === 'create'
         ? {name:'Daily check',prompt:'Summarize open tasks.',schedule_kind:'daily',schedule_value:'09:00',timezone:'UTC',enabled:false}
-        : {enabled:false};
+        : action === 'follow_up' ? {name:'Check deployment',prompt:'Verify health once.'} : {enabled:false};
       if (action === 'runs') extra.view = 'summary';
       break;
     case 'platform_api':
@@ -775,20 +784,21 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => knowledgeAction(call, 'memory', input));
   register('skill', {
-    description: 'Use project_id to read or revise authorized project skills. Read list hits by source + skill_id, search hits by scope + item_id. history=true for revisions. Null content: use download receipt or download.copy_command.',
+    description: 'Use project_id to read or revise authorized project skills. Read list hits by source + skill_id, search hits by scope + item_id. use records outcomes by revision. history=true for revisions and recent evidence. Null content: use download receipt or download.copy_command.',
     inputSchema: skill,
     annotations: { openWorldHint: false },
   }, input => skillAction(call, input));
   register('feedback', {
-    summary: 'Record evidence of recurring issues or reusable fixes. Review only on request. Delete only with authorization.',
-    description: 'Complete and check the current delivery first. Record recurring impact, verified reusable improvements or a concrete workflow, prompt, tool or Skill defect even on its first occurrence. Resolved cases qualify under the same criteria. Skip one-off omissions fixed after one reminder. Review only on request. Delete only with authorization.',
+    summary: 'Record useful feedback or update verification. Verify an owned record with evidence. Review only on request. Delete only with authorization.',
+    description: 'Fix within scope and verify now. Use judgment about what merits follow-up. A verified fix rarely needs a duplicate report. Include review on record or use verify with record_id and base_revision. Review only on request. Delete only with authorization.',
     inputSchema: feedback,
     annotations: { openWorldHint: false },
   }, input => {
     const path = `${agentDocsApiPath}/feedback`;
-    const { action, request_id, base_revision, entry, record_id, scope, happened, impact, evidence, select: _select, ...filters } = input;
+    const { action, request_id, base_revision, entry, review, record_id, scope, happened, impact, evidence, select: _select, ...filters } = input;
+    if (action === 'verify') return call('POST',path,undefined,{record_id,base_revision,review});
     if (action === 'record') return call('POST', path, undefined,
-      { request_id, record_id, base_revision, entry, happened, impact, evidence });
+      { request_id, record_id, base_revision, entry, happened, impact, evidence, review });
     if (action === 'list') return call('GET', path, { ...filters, scope });
     if (action === 'delete') return call('POST', `${path}/${record_id}/delete`, undefined, { base_revision });
     return call('GET', path + '/' + record_id, { scope });
@@ -843,7 +853,7 @@ function agentCapabilityRegistry(call: TabApi) {
     description: 'List, inspect or manage scheduled prompts and programs. Scheduled prompts use the owner’s current delegation rights on automatic and manual runs. Result notices grant none. Omit the target unless the user selects another agent. In Channels, program.execution_project_id selects the workspace without moving the task. Use platform_api="read" for reports or set platform_api=true on trusted programs or individual program steps for temporary owner access to JSON APIs. Change enabled with update to pause or resume. Use program.runtime=workflow and steps for sequential or parallel program and AI stages. Set depends_on for dependencies. Exchange task-defined JSON. For status use runs with task_id, view=summary and limit. Check runs[].status separately from execution.state. Pass next_before as before. Use result.run.id or runs[].id as run_id with task_id for evidence, operation for a write receipt.',
     inputSchema: scheduledTasks,
     annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  }, ({ action, project_id, task_id, run_id, before, view, query, limit, offset, request_id, task }) => {
+  }, ({ action, project_id, task_id, run_id, before, view, query, limit, offset, request_id, task, after_minutes }) => {
     const root = `${agentDocsApiPath}/scheduled-tasks`;
     if (action === 'list') return call('GET', root, { project_id, q: query, limit, offset });
     if (action === 'operation') return request_id ? call('GET', `${agentDocsApiPath}/operations/${request_id}`) : invalid('需要 request_id', ['request_id']);
@@ -854,7 +864,7 @@ function agentCapabilityRegistry(call: TabApi) {
     if (action === 'read' || action === 'runs') {
       return task_id ? call('GET', `${root}/${task_id}${action === 'runs' ? '/runs' : ''}`, action==='runs' ? {run_id,before,view,limit} : undefined) : invalid('需要 task_id', ['task_id']);
     }
-    const parsed = scheduledWrite.safeParse({ action, request_id, ...(task_id && {task_id}), ...(task && {task}) });
+    const parsed = scheduledWrite.safeParse({ action, request_id, ...(action==='follow_up' && {after_minutes}), ...(task_id && {task_id}), ...(task && {task}) });
     return parsed.success ? call('POST', root, undefined, parsed.data) : invalidSchema('定时任务操作参数无效', parsed.error);
   });
   return tools;
@@ -1069,7 +1079,8 @@ function buildInputSchema(tool: AgentCapability, action?: SchemaKey): Tool['inpu
       };
     }
     if (tool.inputSchema !== scheduledTasks) return {};
-    if (name==='create') return {properties:{task:{type:'object',required:Object.keys(requiredScheduleFields),
+    if (name==='create' || name==='follow_up') return {properties:{task:{type:'object',
+      ...(name==='create' ? {required:Object.keys(requiredScheduleFields)} : {required:['name'],...exclude('schedule_kind','schedule_value','timezone')}),
       anyOf:[{required:['prompt'],properties:{prompt:{type:'string',pattern:'\\S'}}},
         {required:['program'],properties:{program:{type:'object'}}}]}}};
     if (name==='update') return {properties:{task:{type:'object',minProperties:1}}};

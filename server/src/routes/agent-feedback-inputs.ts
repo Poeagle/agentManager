@@ -9,7 +9,13 @@ export const feedbackRevision = z.string().regex(/^[a-f0-9]{64}$/);
 export const feedbackId = z.uuid();
 const feedbackBoundary = z.union([z.iso.date(), z.iso.datetime({ offset: true })]);
 
+export const feedbackReview = z.strictObject({
+  change: feedbackText(500).describe('What changed, e.g. Skill ID and revision or fix commit. Do not include credentials.'),
+  status: z.enum(['passed','recurred','pending']).describe('Outcome of checking the improvement, independent of the original task.'),
+  evidence: feedbackText(1000).describe('Actual check and result, or what remains unverified and when to check.'),
+});
 export const feedbackWriteFields = {
+  review: feedbackReview.optional(),
   request_id: tabId.optional().describe('New feedback or retry. Reuse the same request ID after an uncertain write. For an existing record, use record_id and base_revision.'),
   record_id: feedbackId.optional().describe('Existing feedback ID. Required for cross-task updates together with base_revision.'),
   base_revision: feedbackRevision.optional().describe('Saved revision for updates. Current revision for explicitly requested deletion.'),
@@ -18,7 +24,7 @@ export const feedbackWriteFields = {
     category: z.enum(['workflow', 'skill']).optional().describe('Required. Workflow covers rules, prompts, tools, platform and delivery.'),
     impact: feedbackText(1000).optional().describe('Required. Give material impact and evidence in observed.'),
     trigger: z.enum(['guidance_mismatch', 'recurring_blocker', 'verified_workaround'])
-      .describe('Use guidance_mismatch for one evidenced deviation from guidance or execution, recurring_blocker for two reasonable attempts blocked at the same workflow step, or verified_workaround when another path met the stated acceptance condition.'),
+      .describe('Use guidance_mismatch for one evidenced deviation from guidance or execution, recurring_blocker for a repeating obstacle, or verified_workaround when another path met the stated acceptance condition.'),
     task: feedbackText(1600).describe('The original task and its agreed delivery endpoint.'),
     reference: feedbackText(1600).optional().describe('Relevant Skill, document or tool, with version, section or command.'),
     expected: feedbackText(1600).describe('The agreed acceptance condition for a first-pass delivery.'),
@@ -64,6 +70,7 @@ export function feedbackSelectionErrors(input:Record<string,unknown>) {
 }
 
 export const feedbackFilters = {
+  state:z.enum(['open','resolved']).optional().describe('Use open for pending or recurring issues. Omit to include resolved history. Filtered pages may be empty; continue with next_before.'),
   time_field: z.enum(['created_at', 'updated_at']).optional().describe('Default created_at. Use updated_at to include edits.'),
   scope: z.enum(['mine', 'platform']).optional().describe('For list and read only. Default mine. Platform requires explicit request and settings write permission.'),
   project_id: tabId.optional().describe('Project ID or none for unassigned.'),

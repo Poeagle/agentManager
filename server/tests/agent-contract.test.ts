@@ -13,7 +13,7 @@ describe('Agent API contract', () => {
     }
     expect(contract.endpoints.find(e=>e.path==='/api/sessions'&&e.method==='POST')?.request?.mode?.type).toBe('session');
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('7.116.0');
+    expect(contract.version).toBe('7.117.0');
     expect(JSON.stringify(contract)).toContain('Duplicate credentials across DeepSeek');
     expect(JSON.stringify(contract)).toContain('accounts[].sdk.agent_id and environment_id');
     for (const path of ['/api/scheduled-tasks','/api/scheduled-tasks/:id/run','/api/agent-docs/scheduled-tasks','/api/agent-docs/messages','/api/agent-docs/tabs']) {

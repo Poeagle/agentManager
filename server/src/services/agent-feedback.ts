@@ -6,7 +6,7 @@ import {getDb,mainWrite} from '../db/index.js';
 import { broadcastEphemeral } from './event-store.js';
 
 export const AGENT_FEEDBACK_PROMPT =
-  '- **反馈** 有证据的可复用改进可用 feedback.record，见 agent-docs 的 agent-feedback.md。仅在用户明确要求或用户配置的整理任务中按授权读取反馈，删除须经用户授权。';
+  '- **反馈** 权限内可当场改进并复验。可复用改进按需更新记忆、Skill 或测试。有后续价值时用 feedback.record，已有记录用 feedback.verify，见 agent-docs 的 agent-feedback.md。仅在用户明确要求或用户配置的整理任务中按授权读取反馈，删除须经用户授权。';
 
 export const agentFeedbackRoot = () => join(dirname(resolve(config.dbPath)), 'agent-feedback');
 
@@ -19,6 +19,20 @@ interface Source {
   tabId: string | null;
   projectId: string | null;
   nativeId?: string | null;
+}
+
+interface FeedbackReview {
+  change: string;
+  status: 'passed' | 'recurred' | 'pending';
+  evidence: string;
+}
+
+// Bind each appended check to its base so retrying an edit and review is idempotent.
+const reviewPrefix = (id: string) => `\n<!-- review:${id}:`;
+const verdicts = { passed: '通过', recurred: '复发', pending: '待验证' };
+function reviewSection(id: string, check: FeedbackReview, baseRevision?: string) {
+  const quote = (text: string) => text.replace(/\r\n?|\n/g, '\n> ');
+  return `${reviewPrefix(id)}${baseRevision ?? 'initial'} -->\n## 改进复验\n\n**改动**\n\n> ${quote(check.change)}\n\n**依据**\n\n> ${quote(check.evidence)}\n\n**复验结果 · ${verdicts[check.status]}**\n`;
 }
 
 export interface FeedbackEntry {
@@ -64,6 +78,7 @@ interface RecordRow {
 }
 
 export interface FeedbackFilters {
+  state?: 'open' | 'resolved';
   time_field?: 'created_at' | 'updated_at';
   project_id?: string;
   user_id?: string;
@@ -121,7 +136,7 @@ function writeBody(row: RecordRow, body: string) {
   }
 }
 
-function markdown(row: RecordRow, entry: FeedbackEntry | FeedbackClue) {
+function markdown(row: RecordRow, entry: FeedbackEntry | FeedbackClue, legacy: boolean) {
   const source = [
     '> 项目 ID `' + (row.project_id ?? 'none') + '` · 用户 ID `' + row.user_id + '` · agent ID `' + (row.tab_id ?? 'none') + '`',
     '> 记录时间 ' + row.created_at,
@@ -144,6 +159,7 @@ function markdown(row: RecordRow, entry: FeedbackEntry | FeedbackClue) {
     '# ' + entry.title,
     source[0], source[1] + ' · ' + triggers[entry.trigger], ...message,
     ...(entry.category ? ['> 改进范围 ' + (entry.category === 'skill' ? 'Skill' : '流程')] : []),
+    ...(legacy ? [] : ['> 原始结果 ' + outcomes[entry.outcome]]),
     ...(entry.impact ? ['', '## 实际影响', '', entry.impact] : []),
     '', '## 任务与依据', '', entry.task, ...(entry.reference ? ['', entry.reference] : []),
     '', '## 预期与实际', '', '**预期**', '', entry.expected, '', '**实际**', '', entry.observed,
@@ -156,11 +172,26 @@ function revision(body: string) {
   return createHash('sha256').update(body).digest('hex');
 }
 
+function originalResolved(body: string, header: string) {
+  const outcome = header.match(/^> 原始结果 (.+)$/m)?.[1];
+  if (outcome) return outcome === '已解决';
+  // Older reports have no outcome header. Keep ambiguous quotes and clues open.
+  if (body.startsWith('## 发生了什么', header.length + 2)) return false;
+  const attempts = body.split('\n## 尝试与结果\n')[1]?.split('\n## 改进线索\n')[0];
+  const labels = attempts?.match(/^\*\*(?:已解决|受阻|待验证)\*\*$/gm);
+  return labels?.length === 1 && labels[0] === '**已解决**';
+}
+
 function summary(row: RecordRow, body: string) {
   const { seq: _seq, native_id: _nativeId, ...identity } = row;
-  const categoryLine = body.split('\n\n', 1)[0].split('\n').find(line => line.startsWith('> 改进范围 '));
+  const header = body.split('\n\n', 1)[0];
+  const categoryLine = header.split('\n').find(line => line.startsWith('> 改进范围 '));
   const category = categoryLine === '> 改进范围 Skill' ? 'skill' : categoryLine === '> 改进范围 流程' ? 'workflow' : undefined;
-  return { ...identity, ...(category ? { category } : {}), title: body.split('\n', 1)[0].replace(/^# /, ''), revision: revision(body) };
+  const last_review = body.includes(reviewPrefix(row.id)) && (Object.keys(verdicts) as FeedbackReview['status'][])
+    .find(key => body.endsWith(`**复验结果 · ${verdicts[key]}**\n`));
+  const resolved = last_review ? last_review === 'passed' : originalResolved(body, header);
+  return { ...identity, state: resolved ? 'resolved' : 'open', ...(last_review && { last_review }),
+    ...(category ? { category } : {}), title: body.split('\n', 1)[0].replace(/^# /, ''), revision: revision(body) };
 }
 
 const columns = 'seq,id,project_id,user_id,tab_id,native_id,filename,created_at,COALESCE(updated_at,created_at) AS updated_at';
@@ -199,11 +230,12 @@ function notifyFeedbackChanged(row: RecordRow) {
 }
 
 export function saveAgentFeedback(source: Source, selector: { requestId: string } | { recordId: string; projectIds: Set<string> },
-  entry: FeedbackEntry | FeedbackClue, baseRevision?: string) {
-  if (Object.values(entry).reduce((sum, value) => sum + Buffer.byteLength(value ?? ''), 0) > 7 * 1024) {
+  entry: FeedbackEntry | FeedbackClue | undefined, baseRevision?: string, check?: FeedbackReview) {
+  if (!entry && (!check || !baseRevision || !('recordId' in selector))) return {error:'缺少复验依据或原记录',status:400} as const;
+  if (entry && Object.values(entry).reduce((sum, value) => sum + Buffer.byteLength(value ?? ''), 0) > 7 * 1024) {
     return { error: '失败经验字段合计超过 7 KiB，请保留关键证据', status: 400 } as const;
   }
-  const actionable = 'happened' in entry || Boolean(entry.category && entry.impact);
+  const actionable = !entry || 'happened' in entry || Boolean(entry.category && entry.impact);
   // Commit the filename reservation before writing so retries reuse it after an interrupted write.
   const row = 'recordId' in selector
     ? getDb().prepare(`SELECT ${columns} FROM agent_feedback WHERE id=? AND user_id=? AND published=1`)
@@ -218,16 +250,28 @@ export function saveAgentFeedback(source: Source, selector: { requestId: string 
       { published: number; updated_at: string | null } | undefined;
     if (!state || state.published === deletionPending) return { error: '该失败经验已删除', status: 404 } as const;
     const existing = storedBody(row);
-    const originalMessage = existing?.split('\n\n', 1)[0].match(/^> 来源消息 ID `([\w-]+)`$/m)?.[1];
-    const body = markdown(row, { ...entry, source_message_id: existing === undefined ? entry.source_message_id : originalMessage });
+    const header = existing?.split('\n\n', 1)[0];
+    const originalMessage = header?.match(/^> 来源消息 ID `([\w-]+)`$/m)?.[1];
+    if (existing === undefined && baseRevision) return { error: '找不到失败经验正文', status: 404 } as const;
+    row.updated_at = state.updated_at ?? row.created_at;
+    const addition = check ? reviewSection(row.id, check, baseRevision) : '';
+    const start = existing?.indexOf(reviewPrefix(row.id)) ?? -1;
+    const prior = start >= 0 && baseRevision ? existing!.slice(start) : '';
+    // Preserve the exact bytes of a pre-upgrade retry, including its revision.
+    const legacy = !baseRevision && !!header && !header.includes('\n> 原始结果 ');
+    const report = entry && markdown(row, {
+      ...entry, source_message_id: existing === undefined ? entry.source_message_id : originalMessage,
+    }, legacy).replaceAll(reviewPrefix(row.id), `\n&lt;!-- review:${row.id}:`);
+    if (existing && addition && baseRevision && existing.endsWith(addition) && (!report || report + prior === existing)) {
+      return { record: summary(row, existing), status: 200, changed: false } as const;
+    }
+    const body = (report === undefined ? existing! : report + prior) + addition;
     if (Buffer.byteLength(body) > maxFileBytes) return { error: '反馈正文超过 8 KiB', status: 400 } as const;
     if (!actionable && existing !== body) return { error: '填写改进范围和实际影响后再提交', status: 400 } as const;
     if (existing !== undefined && existing !== body && (!baseRevision || revision(existing) !== baseRevision)) {
       return { error: '失败经验已更新或 request_id 已用于其他记录，请核对原写入回执', status: 409 } as const;
     }
-    if (existing === undefined && baseRevision) return { error: '找不到失败经验正文', status: 404 } as const;
     const changed = existing !== body || state.published === 0;
-    row.updated_at = state.updated_at ?? row.created_at;
     if (changed) {
       row.updated_at = state.published === 0 ? row.created_at : new Date().toISOString();
       getDb().prepare('UPDATE agent_feedback SET published=1,updated_at=? WHERE seq=?').run(row.updated_at, row.seq);
@@ -260,7 +304,9 @@ export function listAgentFeedback(access: ReviewAccess, filters: FeedbackFilters
   const page = rows.slice(0, filters.limit);
   const records = page.flatMap(row => {
     const body = storedBody(row);
-    return body === undefined ? [] : [summary(row, body)];
+    if (body === undefined) return [];
+    const record = summary(row, body);
+    return filters.state && filters.state !== record.state ? [] : [record];
   });
   return { records, next_before: rows.length > page.length ? page.at(-1)!.seq : null };
 }

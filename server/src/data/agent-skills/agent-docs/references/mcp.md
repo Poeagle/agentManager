@@ -39,13 +39,13 @@
 |---|---|---|
 | `projects` | `{"action":"running"}` | 跨项目查实时执行状态，按 next_cursor 翻页 |
 | `agents` | `{"action":"list","project_name":"dolphindb_manager","include_latest":true}` 查项目进展。 | 用返回的 `tab_id` 调指定动作。`state` 是当前执行状态，`session_status` 是已保存的生命周期。 |
-| `memory` | `{"action":"search","scope":"project"}` 查项目记忆。 | `read` 传结果的 `scope`，以及 `id`（作为 `item_id`）。 |
+| `memory` | `{"action":"search","scope":"project"}` 查项目记忆，`memory.use` 和 `skill.use` 记录使用效果。 | `read` 传结果的 `scope`，以及 `id`（作为 `item_id`）。 |
 | `skill` | `{"action":"list"}` 查可用 Skill。 | `read` 传结果中的 `source` 和 `id`（作为 `skill_id`），以及 `file:"SKILL.md"`。预览为 `null` 时按回执[下载原文件](knowledge-use.md#下载-skill-资源)。 |
 | `platform_api` | 已知允许通用调用的接口可直接调用。例如 `{"action":"call","resource":"project_task","operation":"list","query":{"limit":5}}`。未知接口用 [discover](api.md) 传资源和动作。 | `describe` 传选中的 `endpoint_id`。按 `transport` 调用；`query` 是 `call` 的 HTTP 查询参数。 |
-| `feedback` | `record` 用 `happened`、`impact`、`evidence` 登记线索，用完整 `entry`、原 `record_id` 和 `base_revision` 补充本人记录。 | 用户要求或定时任务触发时用 `list/read` 整理，按授权用 `delete` 清理已处理的记录。[记录与整理](agent-feedback.md) |
+| `feedback` | `record` 用 `happened`、`impact`、`evidence` 登记线索，`verify` 传 `record_id`、`base_revision` 和 `review` 复验本人记录。 | 用户要求或定时任务触发时用 `list/read` 整理，按授权用 `delete` 清理已处理的记录。[记录与整理](agent-feedback.md) |
 | `history` | `{"action":"search","limit":5}` 查当前 agent 最近归档。跨项目用 `global` 加 `query`，见[回查](memory.md)。 | `read` 传返回的 `id`（作为 `message_id`）。 |
 | `projects` | `{"action":"list","query":"示例项目"}` 按名称查项目。 | `read` 传结果的 `id` 作为 `project_id`。用 `next_offset` 翻页。 |
-| `scheduled_tasks` | `{"action":"list"}` 查有权访问的定时任务。 | `runs` 传 `task_id` 和 `view:"summary"`。用 `tasks[].id` 作为 `task_id`，取 `runs[].id` 作为 `run_id` 查详情。[创建和修改](scheduled-tasks.md) |
+| `scheduled_tasks` | `{"action":"list"}` 查有权访问的定时任务，`follow_up` 延时复查。 | `runs` 传 `task_id` 和 `view:"summary"`。用 `tasks[].id` 作为 `task_id`，取 `runs[].id` 作为 `run_id` 查详情。[创建和修改](scheduled-tasks.md) |
 
 查项目、记忆、归档和定时任务的概览时可省略 `query`。`platform_api.search` 需要 `query_text`。专用列表的 limit、offset 传数值，通用调用的 query 可传字符串、数值或布尔值。有 `next_before` 或 `next_offset` 时按原条件续查，即使本页无匹配。结果中的 `body_search_limited` 或 `archive_state` 表示覆盖范围受限或归档仍在处理。参数错误、权限错误和连接故障均有单独的返回。
 

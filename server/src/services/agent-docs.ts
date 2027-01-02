@@ -27,7 +27,7 @@ export const CHILD_AGENT_INPUT_ERROR = '子 Agent 通过协作协议接收任务
 const recordGuidance = (includeFeedback: boolean) => [
   '- **记忆** 主动记录有长期复用价值的知识，包括用户的长期偏好与纠正、项目约定、设计决策及理由、权限边界、关键例外、已验证的排障经验和解决方案。任务结束前主动复盘，补记值得下次沿用的新结论，无需等待用户提醒。用户明确要求记住时必须用 retention=requested 保存。写入前先 memory.search 查找并读回相关条目，同用途有变化用 memory.update 原地更新，新用途用 memory.add。保留结论、适用条件和关键依据，无新价值不重复写，跳过流水账和临时状态。核对写入回执，无法保存时说明原因。个人信息用私有范围，产品需求不推断为偏好。仅用户明确要求永久删除时用 memory.purge。详见 agent-docs 的 knowledge-write.md。',
   '- **接续** memory.working / replace_working 可保存未完成事项、约束和原文或回执 ID。笔记仅作线索。',
-  '- **协作** agents.send 派工，agents.create 创建。通用流程可沉淀为 Skill。',
+  '- **协作** agents.send 派工，agents.create 创建。通用流程和已验证的脱敏脚本可沉淀为 Skill。用 memory.use 或 skill.use 记录实际效果。',
   ...(includeFeedback ? [AGENT_FEEDBACK_PROMPT] : []),
 ].join('\n');
 const audience = 'agent-docs:tab:v1';
@@ -304,7 +304,7 @@ export function agentDocsTabInstructions(session: AgentSession) {
     `Platform agent identity: ${identity}`,
     ...(guidance ? [guidance] : []),
     ...(session.project_id && session.parent_session_id ? ['- **协作** 你是子 agent，通过协作协议向父 agent 提问或请求批准。'] : []),
-    '- 定时任务默认留在当前 agent，仅用户另指定时传 target_session_id。渠道程序用 program.execution_project_id。',
+    '- 需要延时复查可用 scheduled_tasks.follow_up。定时任务默认留在当前 agent，仅用户另指定时传 target_session_id。渠道程序用 program.execution_project_id。',
     ...(artifactDirectory ? [`- **产物** 需要交付文件时，保存到 ${JSON.stringify(artifactDirectory)}，在最终回复中使用文件的绝对路径链接。` + (session.project_id ? '项目源码和配置在项目目录修改。' : '')] : []),
     '- **工具** 直接调用 MCP，仅 history 和 scheduled_tasks 走 platform_api.invoke_tool。参数见 platform_api.describe_tool，备用见 agent-docs。',
     '- history 用 find 查本 agent，仅用户指定或确有需要时用 global 跨 agent，search 查归档，read 按 message_id 读原文。agents.meter 查用量。',

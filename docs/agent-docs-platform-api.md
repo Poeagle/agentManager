@@ -1,5 +1,7 @@
 # `agent-docs` 全平台能力设计
 
+7.117.0 支持 `skill.use` 和按版本查看记忆、Skill 的 `effectiveness`，梦境提供 `skill_reviews`。`feedback.verify` 可原位复验，`feedback.list` 可按 `state` 查询。`scheduled_tasks.follow_up` 复用单次调度。原有授权范围不变。
+
 7.115.0 起，`upstream.update` 新增或轮换凭据时，DeepSeek 官方根地址、`/v1`、`/anthropic` 之间及星度根地址、`/v1` 之间分别检查重复凭据。重复返回 409。通过原 Key 的 `fields.modelProtocols` 选择每个模型的协议顺序。
 
 7.114.0 在 `agent_config.list` 和 `upstream.update` 的 `upstreams[].keys[]` 及其 `variants[]` 返回 `modelPricing[]`。按 Key 所属上游与配置的模型 ID 解析，优先上游报价，缺价不推断，读写权限不变。[查询单价](../server/src/data/agent-skills/agent-docs/references/providers.md#上游-key-模型单价)。
@@ -207,7 +209,7 @@
 7.52.0 新增 Agent Docs 入口，参数与示例见[检索](../server/src/data/agent-skills/agent-docs/references/memory.md)、[工作笔记和使用结果](../server/src/data/agent-skills/agent-docs/references/knowledge-use.md#工作笔记和使用结果)和[批次](../server/src/data/agent-skills/agent-docs/references/batches.md#提前唤醒与验收)。
 
 - `GET /api/agent-docs/memory/global` 按 `q`、`category` 和可选项目或 agent 检索。`context` 用 `hit` 定位，`artifacts` 和 `artifact` 用 `tab_id` 加目录或文件相对路径分页读取。`history.search/read` 新增可选 `tab_id`。跨 agent 查阅要求本人身份、来源可使用个人知识、目标仍可访问，文件另查文件权限。游标只定位，访问时重新授权。
-- `GET/POST /api/agent-docs/knowledge/working` 读取和按版本替换工作笔记。`memory.use` 经 revisions 写入 outcome，附可选归档或验收回执。正文版本独立。`memory.search` 可传候选词，响应包含 match。
+- `GET/POST /api/agent-docs/knowledge/working` 读取和按版本替换工作笔记。`memory.use` 和 `skill.use` 经 revisions 写入 outcome，附可选归档或验收回执。正文版本独立。`memory.search` 可传候选词，响应包含 match。
 - `GET /api/agent-docs/meter` 按用量权限返回上下文、子树用量和近期验收。`seal_batch.wake_when` 设置提前唤醒，`read_batch` 返回独立的最终通知和任务区间。`reply.delivery` 保存结构化证据，`POST /api/agent-docs/batches/:id/review` 对本批次已存结果一次验收，按 `request_id` 查回执。
 
 ## 梦境检查
@@ -386,7 +388,7 @@ MCP 的 `history.search`、`memory.search` 和 `skill.search` 默认每页返回
 
 `feedback` 通过 MCP `tools/list`公开。`record` 提交 `happened`、`impact`、`evidence`。主动反馈前先补齐并复核交付，再依据[反馈触发条件](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md#任务结束前主动反思)判断是否有可复用改进的证据。未传 `request_id` 时用来源和三项正文生成可重试的键。完整 `entry` 仍可用 `request_id` 创建，或用 `record_id` 和 `base_revision` 补充本人可访问的记录。
 
-用户请求或用户配置的定时任务决定查询范围、处理动作和交付要求。`feedback.list` 默认按创建时间筛选，传 `time_field: "updated_at"` 可按最近变更时间筛选并分页。`feedback.read` 读取正文与版本，`feedback.record` 可补充复验证据。用户授权清理时，使用本人记录的当前版本调用 `feedback.delete`。参见[反馈操作](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md)。
+用户请求或用户配置的定时任务决定查询范围、处理动作和交付要求。`feedback.list` 默认按创建时间筛选，传 `time_field: "updated_at"` 可按最近变更时间筛选并分页。`feedback.read` 读取正文与版本，`feedback.verify` 用 `record_id`、`base_revision`、`review` 补充复验证据，`record` 也可附 `review`。列表可传 `state=open` 或 `resolved`，过滤后空页仍要检查 `next_before`。用户授权清理时，使用本人记录的当前版本调用 `feedback.delete`。参见[反馈操作](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md)。
 
 `GET /api/sessions/:id/feedback` 是会话创建者的浏览器入口。目录标记为 `transport:user`，通用调用返回 422。agent 经授权整理反馈时用独立的 `feedback` 工具。返回当前原生会话的近期卡片摘要。带 `record_id` 时读取一张卡的正文。卡片通过现有实时连接接收变更信号，正文在点开详情时加载。MCP 继续使用 `feedback`。
 

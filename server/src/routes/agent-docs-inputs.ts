@@ -229,8 +229,20 @@ export function runDetailConflict(input:Record<string,unknown>) {
     fields:['run_id',...options], error:'单次详情只传 task_id 和 run_id，移除 '+options.join(', '),
   };
 }
+// The once schedule uses a four-digit UTC year. Leave timing policies to the normal scheduler.
+export const followUpDelay = z.number().int().positive().refine(minutes =>
+  (Math.ceil(Date.now() / 60000) + minutes) * 60000 < Date.UTC(10000, 0, 1), 'Delay exceeds year 9999')
+  .describe('Delay in minutes. Execution time rounds up to the next UTC minute.');
+const taskContent = {
+  path: ['prompt'], when: () => true,
+};
+const hasTaskContent = (task: {program?: unknown; prompt?: string}) => !!task?.program || (typeof task?.prompt === 'string' && !!task.prompt.trim());
 export const scheduledWrite = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('create'), request_id: tabId, task: scheduledTaskFields.required(requiredScheduleFields).refine(t=>!!t?.program||typeof t?.prompt==='string'&&!!t.prompt.trim(),{path:['prompt'],when:()=>true}) }),
+  z.strictObject({ action: z.literal('follow_up'), request_id: tabId, after_minutes: followUpDelay,
+    task: scheduledTaskFields.omit({schedule_kind:true, schedule_value:true, timezone:true})
+      .required({name:true}).refine(hasTaskContent, taskContent) }),
+  z.strictObject({ action: z.literal('create'), request_id: tabId,
+    task: scheduledTaskFields.required(requiredScheduleFields).refine(hasTaskContent, taskContent) }),
   z.strictObject({ action: z.literal('update'), request_id: tabId, task_id: tabId,
     task: scheduledTaskFields.refine(task => Object.keys(task).length > 0) }),
   z.strictObject({ action: z.literal('run'), request_id: tabId, task_id: tabId }),

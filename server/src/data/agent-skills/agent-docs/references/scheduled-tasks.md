@@ -36,6 +36,16 @@
 
 单次提醒用 `schedule_kind:"once"`，`schedule_value` 填任务时区的未来日期时间，如 `2030-03-05T09:00`。错过计划默认 `missed_policy:"latest"` 合并补跑一次。时效性强可用 `"skip"`，迟到满一分钟跳过。间隔单位为分钟，Cron 使用五段。开始和每天停止条件支持组合，使用 `describe_tool` 查询字段和限制。目标忙或状态不明时，按 `condition_unmet_policy` 跳过或等待，查看 `waiting_reason`。
 
+## 延时复查
+
+授权任务需要稍后确认时，可用 `follow_up`。`after_minutes` 为正整数，执行时间向上取整到 UTC 分钟。`task` 沿用 `create` 的提示词或程序、目标和策略，省略 `schedule_kind`、`schedule_value`、`timezone`。例如在 `arguments` 中传入
+
+```json
+{"action":"follow_up","request_id":"check-1","after_minutes":30,"task":{"name":"复查发布","prompt":"检查线上版本和健康状态，报告实测结果。","missed_policy":"latest"}}
+```
+
+核对 `result.task.next_run_at`，结果未知时用原参数重试。后续用 `runs` 查看执行证据。可据实际耗时、异常频率和结果用途判断是否调整已有计划。备用命令 `python3 scripts/platform_api.py write-scheduled-task < task.json` 使用相同参数。
+
 ## 区分暂停、停止与删除
 
 - 暂停或停用后续计划用 `update` 传 `task:{"enabled":false}`，不会中断本次。
@@ -53,7 +63,7 @@ python3 scripts/platform_api.py write-scheduled-task < scheduled-task.json
 python3 scripts/platform_api.py operation -- "$request_id"
 ```
 
-`write-scheduled-task` 复用 MCP 的 create、update 或 run 参数。核对 result.status，手动运行取 result.run.id，运行列表取 runs[].id。
+`write-scheduled-task` 复用 MCP 的 create、follow_up、update 或 run 参数。核对 result.status，手动运行取 result.run.id，运行列表取 runs[].id。
 
 [定时任务渠道通知与接收范围](notices.md)
 

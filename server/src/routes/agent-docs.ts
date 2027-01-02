@@ -1061,7 +1061,15 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     scoped.post('/scheduled-tasks', async (req, reply) => {
       const parsed = scheduledWrite.safeParse(req.body);
       if (!parsed.success) return reply.code(400).send({ error: '定时任务操作参数无效', fields: inputErrorFields(parsed.error), issues: parsed.error.issues.map(({ path, message }) => ({ path, message })) });
-      const input = parsed.data, scope = readActor(req);
+      const scope = readActor(req);
+      const request = parsed.data;
+      // Deduplicate the relative intent, not its wall-clock expansion. Follow-ups use the
+      // ordinary owner-bound once schedule and cannot replace a user's existing schedule.
+      const input = request.action === 'follow_up' ? {
+        action: 'create' as const, request_id: request.request_id,
+        task: { ...request.task, schedule_kind: 'once' as const, timezone: 'UTC',
+          schedule_value: new Date((Math.ceil(Date.now() / 60000) + request.after_minutes) * 60000).toISOString().slice(0, 16) },
+      } : request;
       const current = input.action === 'create' ? undefined : accessibleTask(scope, input.task_id);
       if (input.action !== 'create' && !current) return reply.code(404).send({ error: '找不到定时任务' });
       const changes = input.action === 'run' ? undefined : input.task;
@@ -1080,7 +1088,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       if (targetType === 'existing' && input.action !== 'run' && !pausing && !canScheduleInTab(scope.userId, projectId, target)) {
         return reply.code(400).send({ error: '请指定有权发送的本人项目 agent 或渠道会话', fields: ['task.target_session_id'] });
       }
-      const receipt = await mutate(scope, 'scheduled-task', input, async () => {
+      const receipt = await mutate(scope, 'scheduled-task', request, async () => {
         const path = '/api/scheduled-tasks' + (current ? `/${encodeURIComponent(current.id)}` : '');
         try {
           if (input.action === 'run') {

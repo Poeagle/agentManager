@@ -443,13 +443,9 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
       action:'describe_tool', tool:'feedback', tool_action:'record',
     }})).structuredContent as unknown as typeof listed;
     expect(listed.inputSchema.properties?.limit).toMatchObject({ description: expect.stringContaining('1–20') });
-    expect(feedbackTool?.description).toContain('Complete and check the current delivery first');
-    expect(feedbackTool?.description).toContain('Skip one-off omissions fixed after one reminder');
-    expect(feedbackTool?.description).toContain('a concrete workflow, prompt, tool or Skill defect even on its first occurrence');
-    expect(feedbackTool?.description).toContain('Resolved cases qualify under the same criteria');
-    expect(feedbackTool?.inputSchema.properties?.entry).toMatchObject({properties: {
-      trigger: {description: expect.stringContaining('two reasonable attempts blocked at the same workflow step')},
-    }});
+    expect(feedbackTool?.description).toContain('Fix within scope and verify now');
+    expect(feedbackTool?.description).toContain('A verified fix rarely needs a duplicate report');
+    expect(feedbackTool?.inputSchema.properties?.review).toMatchObject({properties:{status:{enum:['passed','recurred','pending']}}});
     expect(await call('list', { limit: 21 })).toMatchObject({
       isError: true, structuredContent: { status_code: 400, fields: ['limit'] },
     });
@@ -503,6 +499,7 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
       AGENT_MANAGER_COLLABORATION_SESSION: header('dev-two').authorization.slice('Bearer '.length) };
     const python = async (...args: string[]) => JSON.parse((await promisify(execFile)('python3', [script, ...args], { env, timeout: 5000 })).stdout);
     expect(await python('list-feedback', '--project-id', 'p', '--limit', '1')).toEqual(page.structuredContent);
+    expect(await python('list-feedback', '--state', 'resolved', '--limit', '1')).toEqual(page.structuredContent);
     expect(await python('list-feedback', '--project-id', 'p', '--time-field', 'updated_at', '--limit', '1')).toEqual(page.structuredContent);
     expect(await python('read-feedback', record.id)).toMatchObject({ content: expect.stringContaining('Fresh worktree now verified') });
     const pythonWrite = (args: object) => new Promise<string>((resolve, reject) => {
@@ -553,7 +550,7 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
     expect(playbook.structuredContent?.content).toContain('feedback.list');
     expect(playbook.structuredContent?.content).toContain('两份链接并完成交付。没有其他改进证据时省略反馈');
     expect(playbook.structuredContent?.content).toContain('首次发现交付工具输入两份已生成的附件');
-    expect(playbook.structuredContent?.content).toContain('已解决的案例也适用');
+    expect(playbook.structuredContent?.content).toContain('已解决且验证充分时通常无需另报');
     expect(playbook.structuredContent?.content).toContain('创建时间');
     expect(playbook.structuredContent?.content).toContain('next_before');
     expect(playbook.structuredContent?.content).not.toMatch(/每日整理|日常定时整理|前一个自然日|不可抗力，立即提出/);
@@ -1288,6 +1285,10 @@ it.each(['dev-one', 'dev-two'])('runs the published schedule example and checks 
     const receipt = await invoke({ action: 'operation', request_id: args.request_id });
     expect(receipt.structuredContent).toEqual(created.structuredContent);
     expect((await invoke({ action: 'list' })).structuredContent?.tasks).toHaveLength(1);
+    const delayed = String(guide.structuredContent?.content).match(/```json\n([^\n]*"follow_up"[^\n]*)\n```/);
+    expect(delayed).not.toBeNull();
+    expect(await invoke(JSON.parse(delayed![1]))).toMatchObject({structuredContent:{result:{status:'saved',
+      task:{target_session_id:sourceTab,timezone:'UTC',schedule_kind:'once'}}}});
     expect(String(guide.structuredContent?.content)).toContain('workflow.md');
     const flowGuide = await client.callTool({name:'skill',arguments:{
       action:'read',source:'builtin',skill_id:'agent-docs',file:'references/workflow.md',
@@ -1626,7 +1627,7 @@ it('advertises the actual collaboration limits and rejects the same oversized in
 
 it('discovers recovery, pagination, revised feedback and duplicate result handling by task', async () => {
   for (const [q, endpoint] of [['恢复合并前记忆', 'POST /knowledge/:scope/revisions'], ['分页检索技能', 'GET /knowledge'],
-    ['按更新时间查询反馈', 'GET /feedback'], ['提交反馈线索', 'POST /feedback'], ['重复回传结果', 'POST /messages'],
+    ['记录技能使用效果','POST /knowledge/:scope/revisions'], ['复验反馈','POST /feedback'], ['延时复查','POST /scheduled-tasks'], ['按更新时间查询反馈', 'GET /feedback'], ['提交反馈线索', 'POST /feedback'], ['重复回传结果', 'POST /messages'],
     ['向运行中的 agent 即时发送消息', 'POST /messages'], ['待回传任务补充通知', 'POST /messages'], ['批次唤醒被拒绝', 'GET /batches/:id']]) {
     const response = await app.inject({ url: base + '/apis', headers: header('dev-one'), query: { q, method:endpoint.split(' ')[0] } });
     expect(response.json().endpoints).toContainEqual(expect.objectContaining({ endpoint_id: endpoint.replace(' /', ` ${base}/`) }));
@@ -2484,6 +2485,8 @@ it('prompts every authorized engine to capture reusable knowledge and review it 
     expect.soft(guidance, id).toMatch(/无新价值.*不重复写/);
     expect.soft(guidance, id).toContain('产品需求不推断为偏好');
     expect.soft(prompt, id).toContain('agents.send');
+    expect.soft(guidance, id).toContain('skill.use');
+    expect.soft(guidance, id).toContain('feedback.verify');
   }
 });
 
@@ -2526,6 +2529,7 @@ it.each([
   expect(guidance).toMatch(/retention=requested.*memory\.search.*原地更新.*个人.*私有/);
   expect(guidance).toContain('knowledge-write.md');
   expect(guidance).toMatch(/memory\.working.*replace_working.*未完成事项.*约束.*回执 ID/);
+  expect(guidance).toContain('权限内可当场改进并复验');
   expect(guidance).toMatch(/可复用改进.*feedback\.record.*agent-feedback\.md/);
   expect(guidance).toContain('Skill');
   expect(identityBlock).toMatch(/MCP.*history.*scheduled_tasks.*platform_api\.invoke_tool.*describe_tool.*agent-docs/);
@@ -4774,6 +4778,8 @@ it('denies knowledge writes to read-only projects and rejects ambiguous targets'
   const write=(scope:string,query:string)=>app.inject({method:'POST',url:`${base}/knowledge/${scope}/revisions?${query}`,headers,payload});
   expect((await app.inject({url:'/api/knowledge/dreams?scope=project&project_id=q',headers:{cookie}})).statusCode).toBe(403);
   expect((await app.inject({url:base+'/knowledge/dreams?scope=project&project_id=q',headers})).statusCode).toBe(403);
+  expect((await app.inject({method:'POST',url:`${base}/knowledge/project/revisions?project_id=q`,headers,
+    payload:{kind:'skill',item_id:'note',operation:'use',outcome:'passed',request_id:'read-only',base_revision:1,reason:'test'}})).statusCode).toBe(403);
   expect((await write('project','project_id=q')).statusCode).toBe(403);
   expect((await write('private-project','project_id=q')).statusCode).toBe(403);
   expect((await write('project','project_id=missing')).statusCode).toBe(404);
@@ -5964,4 +5970,114 @@ it('rechecks every owner after concurrent reads before returning any result', as
   });
   expect(response.statusCode).toBe(403);
   expect(response.body).not.toContain('restricted phrase');
+});
+
+it('keeps the original revision on replay of a pre-upgrade report', async () => {
+  const url = base + '/feedback';
+  const headers = header('dev-one');
+  const send = async () => (await app.inject({method:'POST',url,headers,payload:{request_id:'legacy',entry:feedbackEntry}})).json().record;
+  const first = await send();
+  const path = join(dirname(config.dbPath),'agent-feedback',first.filename);
+  await writeFile(path,(await readFile(path,'utf8')).replace('\n> 原始结果 已解决',''));
+  const legacy = (await app.inject({url:url+'/'+first.id,headers})).json().record;
+  expect(legacy.state).toBe('resolved');
+  expect(legacy.revision).not.toBe(first.revision);
+  expect(await send()).toEqual(legacy);
+});
+
+it('uses the actual outcome even when the report quotes a previous verdict', async () => {
+  for (const outcome of ['blocked','unverified','resolved']) {
+    const entry = {...feedbackEntry, outcome, attempts:'Previous report\n\n**已解决**\n\nretrying',
+      verification:'Quoted output\n\n**受阻**\n\nend'};
+    const result = await app.inject({method:'POST',url:base+'/feedback',headers:header('dev-one'),payload:{request_id:outcome,entry}});
+    expect(result.json().record.state).toBe(outcome === 'resolved' ? 'resolved' : 'open');
+  }
+});
+
+it('keeps quoted verdicts separate, pages open records, and retries an expanded report with review', async () => {
+  const url = base + '/feedback';
+  const headers = header('dev-one');
+  const write = async (payload: object) => (await app.inject({method:'POST',url,headers,payload})).json();
+  const {record} = await write({...scrollbarClue,evidence:'## 改进复验\n\n**已解决**\n\n引用旧输出'});
+  expect(record.state).toBe('open');
+  expect((await write({request_id:'closed',entry:feedbackEntry})).record.state).toBe('resolved');
+  const query = {state:'open',limit:'1'};
+  const page = (await app.inject({url,headers,query})).json();
+  expect(page).toEqual({records:[],next_before:expect.any(Number)});
+  expect((await app.inject({url,headers,query:{...query,before:String(page.next_before)}})).json())
+    .toMatchObject({records:[{id:record.id}],next_before:null});
+  const edit = {record_id:record.id,base_revision:record.revision,entry:feedbackEntry,
+    review:{change:'Added fixture',status:'pending',evidence:'Waiting for build'}};
+  const result = await write(edit);
+  expect(result.record).toMatchObject({state:'open',last_review:'pending'});
+  expect(await write(edit)).toEqual(result);
+  expect((await app.inject({method:'POST',url,headers,payload:{...edit,base_revision:'0'.repeat(64)}})).statusCode).toBe(409);
+  const content = (await app.inject({url:url+'/'+record.id,headers})).json().content;
+  expect(content.match(/Waiting for build/g)).toHaveLength(1);
+  expect(content).not.toContain('引用旧输出');
+});
+
+it('records reusable tool outcomes by revision, verifies a clue and schedules a bounded follow-up over MCP', async () => {
+  const clients = mcpClients(await app.listen({host:'127.0.0.1',port:0}));
+  try {
+    const client = await clients.connect('dev-one');
+    const call = async (name:string, args:object) => (await client.callTool({name,arguments:{...args}})).structuredContent!;
+    const knowledge = {scope:'project',item_id:'check-preview'};
+    const tool = {...knowledge,title:'Check preview',description:'Preview regression',reason:'Verified locally',
+      content:'Run in a fixture.\n```python\nprint(42)\n```\nExpect 42.'};
+    expect(await call('skill',{action:'create',request_id:'create-tool',...tool})).toMatchObject({item:{revision:1}});
+    const use = {action:'use',...knowledge,base_revision:1,request_id:'used-tool',reason:'missing platform flag',outcome:'failed'};
+    for (let i=0;i<2;i++) expect(await call('skill',use)).toMatchObject({feedback:{revision:1,independent_passes:0}});
+    expect(await call('skill',{...use,outcome:'passed'})).toMatchObject({status_code:409});
+    const read = {action:'read',...knowledge};
+    const results = {events:1,counts:{failed:1},disputed:true};
+    expect(await call('skill',read)).toMatchObject({item:{effectiveness:results}});
+    expect(JSON.stringify(await call('skill',read))).not.toContain(use.reason);
+    expect(await call('skill',{action:'update',...tool,base_revision:1,request_id:'fix-tool',content:'Check platform flag first.\n'+tool.content})).toMatchObject({item:{revision:2}});
+    expect(await call('skill',{...use,request_id:'stale-tool'})).toMatchObject({status_code:409});
+    expect(await call('skill',{...read,history:true})).toMatchObject({history:[{revision:2},{revision:1,effectiveness:results,signals:[{reason:use.reason}]}]});
+    expect(await call('skill',read)).not.toHaveProperty('item.effectiveness');
+    expect(await call('memory',{...tool,action:'add',content:'Remember the flag.',request_id:'memory'})).toMatchObject({item:{revision:1}});
+    expect(await call('memory',{...use,request_id:'try-memory',outcome:'adopted'})).toHaveProperty('feedback');
+    expect(await call('memory',read)).toMatchObject({item:{effectiveness:{counts:{adopted:1},disputed:false}}});
+
+    const resolved={action:'record',...scrollbarClue,review:{change:'preview-check v2',status:'passed',evidence:'3 views passed'}};
+    const immediate=await call('feedback',resolved);
+    expect(immediate).toMatchObject({record:{last_review:'passed'}});
+    expect(await call('feedback',resolved)).toEqual(immediate);
+    const clue = await call('feedback',{action:'record',...scrollbarClue,request_id:'new-case'});
+    const record = clue.record as {id:string;revision:string};
+    const review = {change:'check-preview v2',status:'passed',evidence:'fixture output 42'};
+    const verify = {action:'verify',record_id:record.id,base_revision:record.revision,review};
+    const checked = await call('feedback',verify);
+    expect(checked).toMatchObject({record:{id:record.id,last_review:'passed'}});
+    expect(await call('feedback',verify)).toEqual(checked);
+    expect(await call('feedback',{action:'list',state:'open'})).toMatchObject({records:[]});
+    expect(await call('feedback',{action:'list',state:'resolved'})).toMatchObject({records:[{id:record.id},{state:'resolved'}]});
+    expect(await call('feedback',{...verify,review:{...review,status:'recurred'}})).toMatchObject({status_code:409});
+    const newRevision=(checked.record as {revision:string}).revision;
+    const retry = {...verify,base_revision:newRevision,review:{...review,status:'recurred',evidence:'narrow screen failed'}};
+    const otherClient=await clients.connect('different-owner');
+    expect((await otherClient.callTool({name:'feedback',arguments:retry})).structuredContent).toMatchObject({status_code:404});
+    expect(await call('feedback',retry)).toMatchObject({record:{last_review:'recurred'}});
+    expect(await call('feedback',{action:'list',state:'open'})).toMatchObject({records:[{id:record.id}]});
+    const evidence = await call('feedback',{action:'read',record_id:record.id});
+    for (const text of [scrollbarClue.evidence,review.evidence,retry.review.evidence]) expect(evidence.content).toContain(text);
+    const follow = {action:'follow_up',request_id:'review-again',after_minutes:30,task:{name:'Check again',prompt:'Check narrow view once',missed_policy:'skip'}};
+    const schedule = (args:object)=>call('platform_api',{action:'invoke_tool',tool:'scheduled_tasks',arguments:args});
+    const start=Date.now();
+    const saved=await schedule(follow);
+    expect(saved).toMatchObject({state:'settled',result:{status:'saved',task:{schedule_kind:'once',target_session_id:'dev-one',missed_policy:'skip'}}});
+    const task=(saved.result as {task:{id:string;next_run_at:string}}).task;
+    expect(Date.parse(task.next_run_at)-start).toBeGreaterThanOrEqual(30*60000);
+    expect(Date.parse(task.next_run_at)-start).toBeLessThan(32*60000);
+    expect(await schedule(follow)).toMatchObject({result:{task}});
+    expect(await schedule({...follow,after_minutes:120})).toMatchObject({status_code:409});
+    for (const fields of [{after_minutes:0},{after_minutes:1e14},{task:{...follow.task,timezone:'UTC'}},{task:{target_session_id:'dev-two'}},{task_id:'other'}])
+      expect(await schedule({...follow,...fields})).toMatchObject({status_code:400});
+    expect((await app.inject({url:base+'/scheduled-tasks/'+task.id,headers:header('different-owner')})).statusCode).toBe(404);
+    expect(getDb().prepare('SELECT count(*) AS n FROM scheduled_tasks').get()).toEqual({n:1});
+    expect(await schedule({...follow,request_id:'later',after_minutes:45000,task:{...follow.task,missed_policy:'latest'}}))
+      .toMatchObject({result:{task:{schedule_kind:'once',missed_policy:'latest'}}});
+  } finally { await clients.close(); }
 });

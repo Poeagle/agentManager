@@ -64,9 +64,9 @@ async function availableModels(userId:string) {
 
 export async function readDream(scope: KnowledgeScope, userId: string) {
   requireAccess(scope,userId);
-  const {log,memories,inventory} = await dreamInventory(scope);
+  const {log,memories,inventory,skill_reviews} = await dreamInventory(scope);
   if (log && !log.settings.ai && effective(scope,log).ai) inventory.pending=inventory.memories;
-  return {...view(scope,log),availableModels:await availableModels(userId),inventory,related:relatedMemories(memories)};
+  return {...view(scope,log),availableModels:await availableModels(userId),inventory,skill_reviews,related:relatedMemories(memories)};
 }
 
 export async function readDreamSummary(scope: KnowledgeScope, userId: string): Promise<DreamSummary> {
@@ -190,7 +190,7 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
         (trigger === 'changes' && (!settings.onChanges || (changed.length < 10 &&
           !changed.some(d => d.kind === 'memory' && (d.content.length > 1000 || snapshot.evidence.has(d.id))) &&
           !(memories.length >= 40 && Object.keys(log?.seen ?? {}).filter(k=>k.startsWith('memory:')).length < 40)))))) return view(scope,log);
-      if (!memories.length && trigger !== 'manual' && !log) return view(scope);
+      if (!memories.length && !snapshot.disputedSkills.size && trigger !== 'manual' && !log) return view(scope);
       const selection = cmd.items;
       const selected = selection && memories.filter(d=>selection.some(s=>s.id===d.id && s.revision===d.revision));
       if (selected && selected.length!==selection?.length) throw stale();
@@ -207,7 +207,11 @@ export async function changeDream(scope: KnowledgeScope, userId: string, version
         for (const d of reviewed) delete nextCheck[key(d)];
         run.incremental = !!incremental && reviewed.length < memories.length;
         const eligible = docs.filter(d=>d.kind==='skill' || ((!selected || selected.includes(d)) && !snapshot.evidence.get(d.id)?.disputed));
-        if (!settings.ai) planDream(eligible,run,incremental,snapshot.validated);
+        if (!settings.ai) planDream(eligible,run,incremental,snapshot.validated,snapshot.disputedSkills);
+        if (!selected) for (const skill of full ? docs : changed) {
+          if (skill.kind==='skill' && snapshot.disputedSkills.has(skill.id) && run.proposals.length<100)
+            run.proposals.push({action:'review',reason:'Skill 当前版本有失败、纠正或失效反馈，按使用证据复验后再更新。',before:[skill],after:[],status:'retained'});
+        }
         for (const doc of reviewed) if (snapshot.evidence.get(doc.id)?.disputed && run.proposals.length<100)
           run.proposals.push({action:'review',reason:'当前版本有失败、纠正或失效反馈，需核实后修订。',before:[doc],after:[],status:'retained'});
         const pending = settings.ai && memories.length
