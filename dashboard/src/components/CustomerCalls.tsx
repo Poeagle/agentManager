@@ -149,13 +149,16 @@ function CallTiming({ row }: { row: Call }) {
   const {
     gateway_ms: gateway,
     upstream_headers_ms: wait,
+    pool_wait_ms: pool,
     first_event_ms: event,
     first_token_ms: first,
   } = row;
   const headers = gateway != null && wait != null ? gateway + wait : null;
   const stages = [
     ['网关准备', gateway],
-    ['等待上游响应头', wait],
+    ...(pool == null
+      ? [['请求至响应头（含可能的排队）', wait]] as const
+      : [['订阅连接池排队', pool], ['连接及等待上游响应头', wait == null ? null : wait - pool]] as const),
     ...(row.stream
       ? ([
           ['响应头 → 首个事件', headers != null && event != null ? event - headers : null],

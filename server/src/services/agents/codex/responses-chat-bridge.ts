@@ -385,8 +385,8 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
       request.log.warn({ providerId, stage, status, network, elapsed_ms: Date.now()-started }, 'Provider bridge failure');
       return reply.header('x-octo-provider-stage', stage);
     };
-    const authFailure = (error: unknown) => failure(
-      (error as {expiredGrant?:boolean})?.expiredGrant ? 'expired_grant' : 'authorization', 502, error);
+    const authFailure = (error: unknown, rejected = false) => failure(
+      (error as {expiredGrant?:boolean})?.expiredGrant ? 'expired_grant' : rejected ? 'refresh_after_401' : 'authorization', 502, error);
     let grokAuth: { token: string; headers: Record<string, string> } | null = null;
     let geminiAuth: { token: string; projectId: string } | null = null;
     try {
@@ -570,7 +570,7 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
         reply.raw.end();
         return reply;
       }
-      if (refreshing) return authFailure(error).code(502).send({error:{type:'authentication_error',message:'订阅凭证刷新失败'}});
+      if (refreshing) return authFailure(error, true).code(502).send({error:{type:'authentication_error',message:'订阅凭证刷新失败'}});
       failure(waitingForHeaders ? 'connection' : 'bridge',502,error);
       return reply.code(502).send({ error: { message: gemini ? '上游 Gemini 请求失败' : responses ? '上游 Responses 请求失败' : '上游 Chat Completions 请求失败', type: 'upstream_error' } });
     } finally {

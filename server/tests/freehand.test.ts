@@ -9,7 +9,7 @@ import { expect, it, vi } from 'vitest';
 import { getDb } from '../src/db/index.js';
 import { createUser } from '../src/auth.js';
 import { agentContext, getAgent } from '../src/services/agents/index.js';
-import { freehand, freehandCodec, workspaceMode } from '../src/services/agents/freehand/driver.js';
+import { managedRuntime, freehand, freehandCodec, workspaceMode } from '../src/services/agents/freehand/driver.js';
 import { sessionPlatformTools } from '../src/services/agents/session.js';
 import type { Interaction, Setup } from '../src/services/agents/stdio/protocol.js';
 import { ensureSuperAgentWorkspace, tabFileDirectory } from '../src/services/tab-storage.js';
@@ -521,4 +521,17 @@ it('requires image negotiation and never treats an ambiguous steer receipt as ac
   await expect(freehand.steer!(rpc, 'follow', [], accept)).rejects.toMatchObject({ submission: 'unknown' });
   expect(call).toHaveBeenCalledOnce();
   expect(accept).not.toHaveBeenCalled();
+});
+
+it('checks managed dependencies separately on Linux and macOS',()=>{
+  const db=createTestDatabase();
+  try {
+    expect(()=>managedRuntime('win32',false,()=>true)).toThrow(/托管.*支持/);
+    for(const [os,tool] of [['darwin','sandbox-exec'],['linux','bwrap']] as const){
+      expect(()=>managedRuntime(os,false,()=>false)).toThrow(new RegExp('缺少.*'+tool));
+      expect(()=>managedRuntime(os,false,p=>String(p).endsWith(tool))).toThrow(/Python/);
+      expect(managedRuntime(os,false,()=>true).sandbox).toBe('/usr/bin/'+tool);
+      expect(managedRuntime(os,true,p=>!String(p).endsWith(tool)).mac).toBe(os==='darwin');
+    }
+  } finally {db.cleanup();}
 });

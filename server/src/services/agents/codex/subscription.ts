@@ -5,7 +5,7 @@ import { accessCredentials } from './background-model.js';
 import { accountLabel } from '../api-keys.js';
 import { sendModelPost } from '../model-post.js';
 import { subscriptionWebSocket } from './subscription-websocket.js';
-import { subscriptionDispatcher, subscriptionEndpoint } from './subscription-transport.js';
+import { observePool, subscriptionEndpoint } from './subscription-transport.js';
 import { modelAccount, ModelSetupError, retryAfter, type AccountSource, type ModelRequestOptions } from '../model-source.js';
 import {
   normalizeSubscriptionResponses,
@@ -351,7 +351,7 @@ export async function sendSubscription(
     encoded ??= await subscriptionBody(payloadText);
     checkAccess();
     const init = {
-      dispatcher: subscriptionDispatcher,
+      dispatcher: observePool(timing?.poolWait),
       method: 'POST',
       redirect: 'error' as const,
       signal,
