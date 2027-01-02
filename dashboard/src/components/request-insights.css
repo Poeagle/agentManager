@@ -370,47 +370,6 @@ button.ri-inline {
   padding-top: 6px;
   margin: 4px 0;
 }
-.ri-filters {
-  border-block: 1px solid var(--border);
-  background: var(--bg-secondary);
-  padding: 6px 10px;
-  margin-bottom: 10px;
-}
-.ri-filters input {
-  width: 160px;
-  cursor: text;
-}
-.ri-filters button[type='submit'] {
-  background: var(--accent);
-  color: var(--bg-primary);
-}
-.ri-filters fieldset {
-  display: flex;
-  align-items: end;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-block: 8px;
-  border: none;
-}
-.ri-filters legend {
-  float: left;
-  min-width: 64px;
-  font-weight: 500;
-  line-height: 28px;
-}
-.ri-filters label {
-  display: grid;
-  gap: 3px;
-  font-size: 12px;
-  width: min(170px, 42%);
-  color: var(--text-secondary);
-}
-.ri-filters select {
-  min-width: 0;
-  width: 100%;
-  background: var(--bg-primary);
-  color: var(--text-primary);
-}
 .ri-dialog select option {
   background: var(--bg-primary);
   color: var(--text-primary);
@@ -769,7 +728,49 @@ button.ri-inline {
   position: sticky;
   left: 0;
 }
-.ri-controls select[aria-label='费用币种'] {
-  width: auto;
-  max-width: 145px;
+.ri-body {display:flex;flex-direction:column;scrollbar-gutter:auto;overflow:hidden}
+.ri-body > :not(.ri-grid,.ri-scroll,.ri-timeline){flex:none}
+.ri-body .ri-grid,.ri-timeline .ri-scroll {flex:1 1 auto;min-height:0;max-height:none}
+.ri-timeline{display:flex;flex-direction:column;min-height:0}
+.ri-scroll>.table-wrap {overflow:visible;min-width:100%;border:0;margin:0;max-height:none}
+.ri-trace .ri-ticks {display:flex;justify-content:space-between}
+.ri-trace .ri-ticks span {position:static;transform:none}
+.ri-trace-values {position:absolute;right:-6px;transform:translateX(100%);top:-6px;font-size:11px;color:#8047ca}
+.ri-trace-values span+span {color:#d96113}
+.ri-timeline .ri-trace {margin-right:88px}
+.ri-lock,.ri-filters,.ri-picker>button,.ri-menu label {display:flex;align-items:center;gap:6px}
+.ri-toolbar small,.ri-lock,.ri-picker>button span{color:var(--text-secondary)}
+.ri-toolbar strong,.ri-toolbar small,.ri-lock b,.ri-picker b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:24vw}
+.ri-toolbar :is(select,button),.ri-body .ri-picker>button,.ri-body .ri-pages button,.ri-pages button {border:0;background:var(--bg-secondary);border-radius:6px;padding:5px 8px;cursor:pointer}
+.ri-filters {padding:4px 0 6px;border-bottom:1px solid var(--border);margin-bottom:4px;position:relative;z-index:6;flex-wrap:wrap}
+.ri-picker {min-width:96px;flex:1;position:relative}
+.ri-body .ri-picker>button {width:100%;font-size:12px;white-space:nowrap}
+.ri-picker b{margin-left:auto;font-weight:500}
+.ri-picker em{font-style:normal;padding:1px 4px;border-radius:4px;background:var(--ri-tint)}
+.ri-body .ri-picker>button:is([data-chosen=true],[aria-expanded=true]),.ri-menu label:has(input:checked),.ri-toolbar button[aria-pressed=true]{background:var(--ri-tint);color:var(--accent)}
+.ri-menu {position:absolute;top:calc(100% + 4px);padding:7px;border:1px solid var(--border);border-radius:9px;background:var(--bg-primary);width:min(280px,80vw);box-shadow:0 5px 22px #0002;z-index:10}
+.ri-menu input[type=search]{width:100%;background:var(--bg-secondary);padding:6px 8px;border-radius:5px}
+.ri-menu>div:last-child{max-height:min(35dvh,310px);overflow:auto}
+.ri-menu label{padding:6px;border-radius:5px;cursor:pointer;overflow-wrap:anywhere}
+.ri-menu input[type=checkbox]{accent-color:var(--accent);width:14px;height:14px}
+.ri-field {margin:29px 96px 0;height:clamp(120px,29dvh,278px)}
+.ri-scale {inset-block:0;line-height:1;font-size:12px}
+.ri-scale>div {height:0;display:flex;align-items:center}
+.ri-scale>div:first-child {position:absolute;top:-17px;font-weight:500}
+.ri-scale em {color:var(--text-muted);font-style:normal}
+.ri-legends {gap:8px 16px;flex-wrap:wrap}
+.ri-legends small {margin-left:auto}
+.ri-grid tr.ri-sum td {background:var(--bg-secondary)}
+@media(max-width:720px){
+ .ri-field{margin:28px 63px 0;height:clamp(100px,22dvh,185px)}
+ .ri-scale{font-size:10px;letter-spacing:-.3px}
+ .ri-picker{position:static;min-width:29%}
+ .ri-menu{left:0!important;right:auto!important;width:100%}
+ .ri-controls,.ri-toolbar{gap:2px}
+ .ri-toolbar :is(select,button){padding:5px 4px}
+ .ri-toolbar small {max-width:100%;font-size:10px}
+ .ri-legends{font-size:11px;gap:4px 9px}
+ .ri-legends b{font-size:11px}
+ .ri-dim{flex-wrap:nowrap;overflow-x:auto;white-space:nowrap}
 }
+@media(max-height:600px){.ri-body{overflow:auto}.ri-body .ri-grid{min-height:130px}}

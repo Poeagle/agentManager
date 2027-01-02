@@ -204,42 +204,19 @@ describe('compact conversation controls',()=>{
     latest:null,user_inputs:1,completed_turns:0,cache_drop_count:0};
   const view=(metadata:SessionMetadata)=><QueryClientProvider client={client}><ConversationControls sessionId="s" active metadata={metadata}/></QueryClientProvider>;
   const {rerender}=render(view(pending));
-  expect(await screen.findByText('等待用量回执')).toBeVisible();
-  expect(screen.getByLabelText('Cumulative token usage')).toHaveTextContent('110');
-  rerender(view({...pending,reasons:['backfill']}));
-  expect(screen.getByText('正在回填历史用量')).toBeVisible();
-  rerender(view({...pending,reasons:['incomplete_record']}));
-  expect(screen.getByText('等待原生记录写入完成')).toBeVisible();
+  const cache=await screen.findByRole('button',{name:'会话详情'});
+  expect(cache).toHaveTextContent('Cache 90%');
   rerender(view({...pending,status:'complete'}));
-  expect(screen.queryByText(/等待用量|正在回填|等待原生记录/)).toBeNull();
+  expect(cache).toHaveTextContent('Cache 90%');
  });
- it('retains all cumulative token metrics while displaying window capacity only in Context',async()=>{
-  data={...data,usage:{total:{total_tokens:330800000,input_tokens:330200000,cached_input_tokens:327800000,reasoning_output_tokens:286200,output_tokens:627600},last:{total_tokens:104500},window:475000}};
-  mount();expect(await screen.findByText(reading('Context 475K | 22%'))).toBeVisible();
-  const tokens=screen.getByLabelText('Cumulative token usage');
-  expect(tokens).toHaveTextContent('Tokens Total｜Input｜Cache｜Reasoning｜Output : 330.8M｜2.4M｜327.8M｜286.2K｜627.6K');
-  expect(tokens).not.toHaveTextContent('Window');expect(tokens).not.toHaveTextContent('475K');
-  expect(within(tokens).getByText(reading('327.8M'))).toHaveAttribute('title','累计命中缓存的输入 Token（327,800,000）');
-  const calls=vi.mocked(api.agent.controls).mock.calls.length;
-  await act(async()=>{client.setQueryData(['conversation-usage','s'],{native_id:'native',observed_at:'2026-11-16T01:00:00Z',usage:{total:{total_tokens:331000000,input_tokens:330400000,cached_input_tokens:328000000,reasoning_output_tokens:286300,output_tokens:627800},last:{total_tokens:120000},window:475000}});});
-  await waitFor(()=>expect(tokens).toHaveTextContent('Tokens Total｜Input｜Cache｜Reasoning｜Output : 331M｜2.4M｜328M｜286.3K｜627.8K'));
-  expect(api.agent.controls).toHaveBeenCalledTimes(calls);
- });
- it('shows total input including cache when only basic counts were returned',async()=>{
-  data={...data,usage:{total:{total_tokens:16000,input_tokens:15910,output_tokens:90},last:{},window:128000}};
-  mount();const tokens=await screen.findByLabelText('Cumulative token usage');
-  expect(tokens).toHaveTextContent('Tokens Total｜总输入｜Output : 16K｜15.9K｜90');
-  expect(tokens).not.toHaveTextContent(/Cache|Reasoning/);
- });
- it('shows known zero token counts and omits missing cumulative metrics',async()=>{
-  data={...data,usage:{total:{input_tokens:0,output_tokens:1000},last:{},window:475000}};
-  mount();const tokens=await screen.findByLabelText('Cumulative token usage');
-  expect(tokens).toHaveTextContent('Tokens Input｜Output : 0｜1K');
-  expect(tokens).not.toHaveTextContent(/Window|Total|Cache|Reasoning/);
-  expect(screen.queryByRole('button',{name:'View context token details'})).not.toBeInTheDocument();
+ it.each([{input_tokens:330200000,cached_input_tokens:327800000},{input_tokens:100},{input_tokens:0}])('keeps cumulative metrics out of the toolbar for %j',async total=>{
+  data={...data,usage:{total,last:{},window:475000}};
+  mount();await screen.findByRole('button',{name:'会话详情'});
+  expect(screen.queryByLabelText('Cumulative token usage')).toBeNull();
+  expect(screen.queryByRole('button',{name:'Details'})).toBeNull();
  });
  it.each([null,{total:{},last:{total_tokens:12000},window:40000}])('omits token consumption when cumulative counts are unavailable',async usage=>{
-  data={...data,usage};mount();await screen.findByRole('button',{name:'Details'});
+  data={...data,usage};mount();await screen.findByRole('button',{name:'会话详情'});
   expect(screen.queryByLabelText('Cumulative token usage')).not.toBeInTheDocument();
  });
 
@@ -261,12 +238,12 @@ describe('compact conversation controls',()=>{
   data={...data,usage:{total:{total_tokens:9999999},last:{total_tokens:166250},window:475000}};
   mount();expect(await screen.findByText(reading('Context 475K | 35%'))).toBeVisible();
   expect(screen.getByRole('button',{name:'View context token details'})).toHaveAttribute('title',expect.stringContaining('475,000 tokens'));
-  expect(screen.queryByText(/Tokens Window/)).not.toBeInTheDocument();expect(within(screen.getByLabelText('Cumulative token usage')).getByText(reading('10M'))).toBeVisible();
+  expect(screen.queryByText(/Tokens Window/)).not.toBeInTheDocument();expect(screen.queryByLabelText('Cumulative token usage')).toBeNull();
   await act(async()=>{client.setQueryData(['conversation-usage','s'],{native_id:'native',observed_at:'2026-11-16T01:00:00Z',usage:{total:{},last:{total_tokens:40000},window:80000}});});
   expect(await screen.findByText(reading('Context 80K | 50%'))).toBeVisible();
  });
  it.each([{total:{},last:{total_tokens:100}}, {total:{},last:{total_tokens:100},window:0}, {total:{},last:{},window:475000}])('omits the context indicator when capacity or recent usage is unknown',async usage=>{
-  data={...data,usage};mount();await screen.findByRole('button',{name:'Details'});
+  data={...data,usage};mount();await screen.findByRole('button',{name:'会话详情'});
   expect(screen.queryByRole('button',{name:'View context token details'})).not.toBeInTheDocument();
  });
  it.each(['codex','claude'])('omits weekly quota but keeps shorter limits in the %s status bar',async agent=>{
@@ -376,15 +353,15 @@ describe('compact conversation controls',()=>{
   mount();await screen.findByText(reading('Context 40K | 30%'));expect(screen.queryByText(/Tokens Window/)).not.toBeInTheDocument();expect(api.agent.contextBreakdown).not.toHaveBeenCalled();const calls=vi.mocked(api.agent.controls).mock.calls.length;
   fireEvent.click(screen.getByRole('button',{name:'View context token details'}));const dialog=await screen.findByRole('dialog',{name:'上下文 Token 详情'});expect(await within(dialog).findByRole('rowheader',{name:'用户消息'})).toBeVisible();expect(api.agent.controls).toHaveBeenCalledTimes(calls);expect(api.agent.contextBreakdown).toHaveBeenCalledTimes(1);fireEvent.keyDown(dialog,{key:'Escape'});expect(screen.queryByRole('dialog')).toBeNull();
  });
- it('places editable controls in the composer slot and keeps usage below',async()=>{
+ it('places editable controls in the composer slot and keeps usage beside New',async()=>{
   const slot=document.createElement('div');document.body.append(slot);
   const view=render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active toolbarTarget={slot} onNewConversation={async()=>{}}/></QueryClientProvider>);
   expect(await within(slot).findByLabelText('选择模型')).toBeVisible();
   expect(within(slot).getByLabelText('选择推理强度')).toBeVisible();
   expect(within(slot).getByRole('button',{name:'压缩'})).toBeVisible();
   expect(within(slot).getByRole('button',{name:'新开'})).toBeVisible();
-  expect(within(slot).queryByText(reading('Context 40K | 30%'))).not.toBeInTheDocument();
-  expect(within(view.container).getByText(reading('Context 40K | 30%'))).toBeVisible();
+  expect(within(slot).getByText(reading('Context 40K | 30%'))).toBeVisible();
+  expect(within(view.container).queryByText(reading('Context 40K | 30%'))).toBeNull();
   expect(within(slot).queryByText('/project')).not.toBeInTheDocument();
   expect(within(view.container).queryByText('/project')).not.toBeInTheDocument();
   view.unmount();expect(slot).toBeEmptyDOMElement();slot.remove();
@@ -412,20 +389,20 @@ describe('compact conversation controls',()=>{
   expect(await screen.findByText(reading('Context 40K | 6%'))).toBeVisible();expect(api.agent.controls).toHaveBeenCalledTimes(calls);
   await act(async()=>{await client.invalidateQueries({queryKey:['conversation-controls','s']});});
   expect(screen.getByText(reading('Context 40K | 6%'))).toBeVisible();
-  fireEvent.click(screen.getByRole('button',{name:'Details'}));const dialog=screen.getByRole('dialog',{name:'会话详情'});expect(within(dialog).getByRole('rowheader',{name:'缓存命中率'}).parentElement).toHaveTextContent('95.0%');
+  fireEvent.click(screen.getByRole('button',{name:'会话详情'}));const dialog=screen.getByRole('dialog',{name:'会话详情'});expect(within(dialog).getByRole('rowheader',{name:'缓存命中率'}).parentElement).toHaveTextContent('95.0%');
  });
  it('does not mix another native thread usage into this tab',async()=>{
   mount();await screen.findByText(reading('Context 40K | 30%'));
   await act(async()=>{client.setQueryData(['conversation-usage','s'],{native_id:'other',observed_at:'2026-11-02T03:20:55Z',usage:{last:{total_tokens:1000},total:{},window:40000}});});
   expect(screen.getByText(reading('Context 40K | 30%'))).toBeVisible();
  });
- it('refreshes every five minutes, ignores focus refresh and retains a manual refresh action',async()=>{
+ it('refreshes every five minutes, ignores focus refresh without a redundant manual refresh action',async()=>{
   vi.useFakeTimers();vi.mocked(api.agent.controls).mockClear();
   try {
    await act(async()=>{mount();await vi.advanceTimersByTimeAsync(0);});expect(api.agent.controls).toHaveBeenCalledTimes(1);
    await act(async()=>{await vi.advanceTimersByTimeAsync(299999);window.dispatchEvent(new Event('focus'));document.dispatchEvent(new Event('visibilitychange'));});expect(api.agent.controls).toHaveBeenCalledTimes(1);
    await act(async()=>{await vi.advanceTimersByTimeAsync(1);});expect(api.agent.controls).toHaveBeenCalledTimes(2);
-   await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Refresh session status'}));await vi.advanceTimersByTimeAsync(0);});expect(api.agent.controls).toHaveBeenCalledTimes(3);
+   expect(screen.queryByRole('button',{name:'刷新'})).toBeNull();
   }finally{vi.useRealTimers();}
  });
 
@@ -433,7 +410,7 @@ describe('compact conversation controls',()=>{
   mount();
   expect(await screen.findByText(reading('Context 40K | 30%'))).toBeVisible();
   expect(screen.queryByText(/Weekly remaining/)).not.toBeInTheDocument();
-  const details=screen.getByRole('button',{name:'Details'});
+  const details=screen.getByRole('button',{name:'会话详情'});
   details.focus();
   fireEvent.click(details);
   const dialog=screen.getByRole('dialog',{name:'会话详情'});
@@ -457,49 +434,24 @@ describe('compact conversation controls',()=>{
  it('applies model and effort immediately and shows the confirmed current settings',async()=>{
   mount();const model=await screen.findByRole('combobox',{name:'选择模型'});fireEvent.change(model,{target:{value:'model-b'}});await waitFor(()=>expect(api.agent.setControls).toHaveBeenCalledWith('s',{model:'model-b',effort:'low'}));expect(await screen.findByText('已应用')).toBeVisible();expect(screen.getByRole('combobox',{name:'选择推理强度'})).toHaveValue('low');expect(screen.queryByText('下轮生效')).not.toBeInTheDocument();fireEvent.change(screen.getByRole('combobox',{name:'选择推理强度'}),{target:{value:'medium'}});await waitFor(()=>expect(api.agent.setControls).toHaveBeenLastCalledWith('s',{model:'model-b',effort:'medium'}));expect(model).toHaveValue('model-b');
  });
- it.each(['codex','claude','pi','deepseek','opencode','freehand'])('shows the Beijing daily estimate for the active %s agent only',async id=>{
+ it.each(['codex','claude','pi','deepseek','opencode','freehand'])('shows lifetime instead of duplicate estimates on %s',async id=>{
   data.agent={...data.agent!,id};
-  const report=vi.mocked(api.agent.conversationUsageReport);
-  report.mockClear().mockResolvedValueOnce({report:{next_offset:null,rows:[{
-    id:'today',kind:'group',at:null,expandable:false,
-    usage:{tokens:{total_tokens:12345},requests:4,complete:true,shared_messages:0,tool_calls:0,tool_rounds:0,
-      costs:[{unit:'credits',amount:25,complete:true},{unit:'CNY',amount:2,complete:false}]},
-  }]}}).mockResolvedValueOnce({report:null}).mockResolvedValueOnce({report:{rows:[],next_offset:null}});
-  const show=(sessionId:string,active=true)=><QueryClientProvider client={client}>
-    <ConversationControls sessionId={sessionId} active={active} dailyScope={{userId:'viewer',nativeId:'native'}}/>
-  </QueryClientProvider>;
-  const view=render(show('s',false));
-  expect(report).not.toHaveBeenCalled();
-  view.rerender(show('s'));
-  const today=()=>screen.getByLabelText('当前 agent 今日用量');
-  await waitFor(()=>expect(today()).toHaveTextContent('agent 今日 1.00 · 2.00*'));
-  expect(Array.from(today().querySelectorAll('[data-metric-value]'), el=>el.textContent)).toEqual(['1.00','2.00']);
-  expect(today().style.color).toBe('');
-  expect(today()).toHaveAttribute('title',expect.stringMatching(/北京时间.*12,345 tokens.*4 次请求/));
-  const [session,query]=report.mock.calls[0];
-  expect(session).toBe('s');
-  expect(query).toEqual({view:'total',timezone:'Asia/Shanghai',from:expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),to:query.from});
-  view.rerender(show('other'));
-  expect(screen.queryByText(reading(/1.00/))).toBeNull();
-  await waitFor(()=>expect(report).toHaveBeenCalledTimes(2));
-  await waitFor(()=>expect(today()).toHaveTextContent('agent 今日 —'));
-  view.rerender(show('empty'));
-  await waitFor(()=>expect(today()).toHaveTextContent('agent 今日 0.00'));
+  mount();expect(await screen.findByLabelText('agent 累计用量')).toBeVisible();
+  expect(screen.queryByLabelText('当前 agent 今日用量')).toBeNull();
+  expect(screen.queryByText(/本会话预估/)).toBeNull();
  });
- it('places lifetime usage beside the current estimate and removes the extra status fields',async()=>{
+ it('places lifetime usage in the toolbar and removes the extra status fields',async()=>{
   const cost={unit:'credits',amount:22.5,complete:true};
   const totals={tokens:{total_tokens:4000000},requests:1,tool_rounds:0,tool_calls:0,cost};
   const metadata:SessionMetadata={native_id:'native',revision:1,observed_at:null,status:'complete',reasons:[],
     totals,latest:null,user_inputs:1,completed_turns:1,cache_drop_count:0};
   vi.mocked(api.agent.tabUsage).mockResolvedValueOnce({usage:{total_tokens:8000000,costs:[{...cost,amount:45}],complete:true}});
-  render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active busy metadata={metadata} dailyScope={{userId:'viewer',nativeId:'native'}}/></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active busy metadata={metadata}/></QueryClientProvider>);
   const label=await screen.findByLabelText('agent 累计用量');
-  expect(label).toHaveTextContent('agent 累计 1.80');
+  await waitFor(()=>expect(label).toHaveTextContent('agent 累计 1.80'));
   expect(label).toHaveAttribute('title',expect.stringContaining('8,000,000 tokens'));
-  const today=screen.getByLabelText('当前 agent 今日用量');
-  expect(label.previousElementSibling).toBe(today);
-  expect(today.previousElementSibling).toHaveTextContent('Est. 0.90');
-  const footer=screen.getByLabelText('Session information');
+  expect(screen.queryByLabelText('当前 agent 今日用量')).toBeNull();
+  const footer=screen.getByLabelText('Model and session status');
   expect(footer).not.toHaveTextContent(/Git main|\/project|Running|Workspace write|Approval|Engine 0/);
   expect(api.agent.tabUsage).toHaveBeenCalledWith('s',expect.any(AbortSignal));
  });
@@ -519,9 +471,9 @@ describe('compact conversation controls',()=>{
   vi.mocked(api.agent.conversationUsageIntervals).mockResolvedValueOnce({intervals:{native_id:'native',generation:'same',revision:1,
     rows:[{id:'final',kind:'final',at:null,usage:{...totals,complete:true,shared_messages:1},expandable:false}],next_before:null}});
   render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active metadata={metadata}/></QueryClientProvider>);
-  const footer=await screen.findByLabelText('Session information');
-  expect(footer).toHaveTextContent(`Est. ${amount}`);
-  fireEvent.click(screen.getByRole('button',{name:'Details'}));
+  const footer=await screen.findByLabelText('Model and session status');
+  expect(footer).not.toHaveTextContent(`Est. ${amount}`);
+  fireEvent.click(screen.getByRole('button',{name:'会话详情'}));
   expect(screen.getByRole('rowheader',{name:heading}).parentElement).toHaveTextContent(amount);
   fireEvent.click(screen.getByRole('tab',{name:'会话详情'}));
   expect(within(screen.getByRole('tabpanel')).getAllByRole('table')).toHaveLength(1);
@@ -545,7 +497,7 @@ describe('compact conversation controls',()=>{
     rows:query.before?[row('last')]:Array.from({length:50},(_,i)=>row(String(i))),
     next_before:query.before?null:'older-cursor',
   }}));
-  mount();fireEvent.click(await screen.findByRole('button',{name:'Details'}));
+  mount();fireEvent.click(await screen.findByRole('button',{name:'会话详情'}));
   fireEvent.click(screen.getByRole('tab',{name:'会话详情'}));
   const pages=within(await screen.findByRole('group',{name:'agent 用量分页'}));
   await waitFor(()=>expect(load).toHaveBeenCalled());
@@ -566,7 +518,7 @@ describe('compact conversation controls',()=>{
       row('first',5010),
     ],next_before:query.before?null:'older-cursor',
   }}));
-  mount();fireEvent.click(await screen.findByRole('button',{name:'Details'}));
+  mount();fireEvent.click(await screen.findByRole('button',{name:'会话详情'}));
   fireEvent.click(screen.getByRole('tab',{name:'会话详情'}));
   const table=screen.getByRole('table',{name:'agent 用量'});
   expect(await within(table).findByText('未完成答复')).toBeVisible();
@@ -631,7 +583,7 @@ describe('compact conversation controls',()=>{
 it.each(['pi','deepseek','opencode','freehand'])('keeps %s live counters without offering unindexed history tabs',async cli_type=>{
   data.agent=sessionAgent({cli_type});
   mount();
-  fireEvent.click(await screen.findByRole('button',{name:'Details'}));
+  fireEvent.click(await screen.findByRole('button',{name:'会话详情'}));
   const dialog=within(screen.getByRole('dialog',{name:'会话详情'}));
   expect(dialog.getByText('12,000')).toBeVisible();
   expect(dialog.getByText('400,000')).toBeVisible();
@@ -648,16 +600,16 @@ it.each(['pi','deepseek','opencode','freehand'])('shows only the current %s sess
   const usage={...data.usage!,costs:[{unit:'USD',basis:'api',amount:0.73,complete:true}]};
   data.usage=usage;
   const view=mount();
-  expect(await screen.findByText(reading('本会话预估 0.73'))).toBeVisible();
+  expect(await screen.findByRole('button',{name:'会话详情'})).not.toHaveTextContent('本会话预估');
   const update=async(native_id:string)=>act(async()=>{client.setQueryData(['conversation-usage','s'],{
     native_id,observed_at:'2026-11-02T03:20:55Z',usage:{...usage,costs:[{unit:'USD',amount:1.25,complete:false}]},
   });});
   await update('other');
-  expect(screen.getByText(reading('本会话预估 0.73'))).toBeVisible();
+  expect(await screen.findByRole('button',{name:'会话详情'})).not.toHaveTextContent('本会话预估');
   await update('native');
-  expect(await screen.findByText(reading('本会话预估 1.25*'))).toBeVisible();
-  fireEvent.click(screen.getByRole('button',{name:'Details'}));
+  expect(await screen.findByRole('button',{name:'会话详情'})).not.toHaveTextContent('本会话预估');
+  fireEvent.click(screen.getByRole('button',{name:'会话详情'}));
   expect(within(screen.getByRole('dialog',{name:'会话详情'})).getByText(reading('1.25*'))).toBeVisible();
   view.unmount();client.clear();mount();
-  expect(await screen.findByText(reading('本会话预估 0.73'))).toBeVisible();
+  expect(await screen.findByRole('button',{name:'会话详情'})).not.toHaveTextContent('本会话预估');
 });

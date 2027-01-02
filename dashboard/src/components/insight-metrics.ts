@@ -1,9 +1,10 @@
 import type { InsightMetrics } from '../../../server/src/shared/request-insights';
 import { formatUsageTokens, numeric, usagePercent } from './usage-report-data';
 const labels = {
+  origin:'来源',
   key: 'Key',
   upstream: '上游',
-  account: '账号',
+  account: 'Engine 账号',
   model: '模型',
   engine: '引擎',
   session: '原生会话',
@@ -19,6 +20,7 @@ const labels = {
 const units = {
   auto: '自动',
   request: '逐请求',
+  turn:'逐轮',
   minute: '分钟',
   hour: '小时',
   day: '日',
@@ -70,9 +72,8 @@ export const series = {
   hit: '#8047ca',
   requests: '#4287bf',
   cost: '#d96113',
-  perMillion: '#9f7436',
   total: '#227f91',
-  costPerRequest: '#bb5972',
+  tools: '#a46c32',
 };
 export type Series = keyof typeof series;
 export const defaultLines: Series[] = ['read', 'fresh', 'hit', 'requests', 'cost'];

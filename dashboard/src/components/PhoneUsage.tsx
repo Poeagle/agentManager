@@ -9,12 +9,12 @@ import { rankingDimensions, rankingOrder, type RankingDimension, type AccountCyc
 import { contextUsedPercent, recordedCachePercent } from '../lib/session-metadata';
 import {UsageTreeLabel} from './UsageTreeLabel';
 import { ArrowDown, ChevronRight, Info, X } from 'lucide-react';
-import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type ComponentProps } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type ComponentProps } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { api, type CodexEngineBalance, type AgentWeeklyQuota, type ConversationControlsData, type ConversationCostEstimate, type ConversationInterval, type DailyUsageGroup } from '../lib/api';
+import { type CodexEngineBalance, type AgentWeeklyQuota, type ConversationControlsData, type ConversationCostEstimate, type ConversationInterval, type DailyUsageGroup } from '../lib/api';
 import {UsageActivityTime} from './UsageActivityTime';
 import { displayTimeZone, estimatedServerNow, formatDisplayTimestamp } from '../lib/display-clock';
-import { dailyBreakdown, useBeijingDay, useDailyAgentUsage, useDailyUsageScope } from '../lib/use-daily-user-usage';
+import { dailyBreakdown, useBeijingDay, useDailyUserUsage, useDailyUsageScope } from '../lib/use-daily-user-usage';
 import {TableFrame,TableSpanningCell} from './table/DataTable';
 import { Dialog } from './Dialog';
 import { compactUsageCosts, dailyQuotaText, estimatedTokenAmount, formatEstimatedTokenCost } from './estimated-token-cost';
@@ -45,32 +45,18 @@ function QuotaShare({value}:{value:number|null}) {
 }
 
 export function PhoneDailyUsage({userId}:{userId:string}) {
-  const {queryKey,timezone,connected}=useDailyUsageScope(userId);
-  const daily=useQuery({
-    queryKey:[...queryKey,'ranking'],
-    queryFn:({signal})=>api.auth.dailyUsage(timezone,signal,'project','ranking'),
-    staleTime:connected?Infinity:0,refetchInterval:connected?false:30_000,retry:false,
-  });
-  const {data,isError}=daily;
-  const [open,setOpen]=useState(false);
+  const {data,isError,day}=useDailyUserUsage(userId);
   const amount = amounts(data?.usage);
   const cache=cachePercent(data?.usage);
   const sum=tokens(total(data?.usage));
   const hit = cache == null ? null : Math.round(cache) + '%';
-  const shares = (data?.quota_by_engine?.length
-    ? data.quota_by_engine.map(account=>account.estimated_quota_percent)
-    : [data?.estimated_quota_percent]).filter((n): n is number => dailyQuotaText(n) != null);
   return <div className="phone-daily" role="group" aria-label="当前用户今日用量">
-    <button type="button" aria-label="查看我的今日项目排名" aria-haspopup="dialog" aria-expanded={open}
-      title={isError ? '今日用量读取失败' : '本人今日 Token、预估金额和预计消耗的周额度'} onClick={()=>setOpen(true)}>
+    <AnalysisButton key={day} scope="mine" className="" label="查看今日 Token 用量" title={isError?'今日用量读取失败':'本人今日 Token、缓存率和预估金额'}>
       <strong className="phone-token-counts" aria-label={`总量 ${sum}，缓存率 ${hit ?? '—'}`}>
         {metricText(sum, metricColor('tokens',total(data?.usage)))}{cache!=null&&<em> ({metricText(hit, metricColor('cacheRate',cache))})</em>}
       </strong>
-      <span>{amount ? <b>{amount}</b> : '—'} | {shares.length ? shares.map((n,i)=>
-        <Fragment key={i}>{i>0 && ' · '}<em>{metricText(dailyQuotaText(n), metricColor('quota',n))}</em></Fragment>) : '—'}</span>
-    </button>
-    {open && <Ranking actions={<AnalysisButton scope="mine"/>} title="我的今日项目排名" byQuota={false} query={daily} onClose={()=>setOpen(false)}
-      report={data?.breakdown && {personal:data.usage,rows:data.breakdown.rows.map(personalRow)}}/>}
+      <span>{amount ? <b>{amount}</b> : '—'}</span>
+    </AnalysisButton>
   </div>;
 }
 
@@ -774,11 +760,4 @@ function ContextReadout({usage,sessionId,controls,observedAt,canInspect}:PhoneCo
     {open&&<ConversationContextUsage sessionId={sessionId} nativeId={controls.native_id} usage={usage}
       observedAt={observedAt??controls.usage_observed_at} model={controls.model} onClose={()=>setOpen(false)}/>}
   </>;
-}
-
-export function PhoneAgentUsage({sessionId,userId,nativeId}:{sessionId:string;userId:string;nativeId:string}) {
-  const {usage,empty}=useDailyAgentUsage(userId,sessionId,nativeId);
-  return <div className="phone-agent-usage" aria-label="当前 agent 今日用量" role="group">
-    <AnalysisButton className="ri-inline" scope="tab" agent={sessionId}><strong title="Token 用量">{metricText(empty?'0':tokens(total(usage)), metricColor('tokens',empty?0:total(usage)))}</strong> · <b title="预估金额">{empty?metricText('0.00',metricColor('amount',0)):amounts(usage)??'—'}</b> · <em>{metricText(empty?0:usage?.requests??'—', metricColor('requests',empty?0:usage?.requests))}</em> 次</AnalysisButton>
-  </div>;
 }

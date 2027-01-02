@@ -58,7 +58,7 @@ export function UsageStatisticsLabel({value,description,shared=false,quotaPercen
   coverage&&coverage!=='complete'?coverageLabel+'。'+(value?.reasons??[]).map(reason=>coverageReason[reason]).join('、'):!complete?'Partial recorded interval: ≥ marks a lower bound.':'',
   'Rounds count recorded model requests. Calls count native tool calls. One request issuing three tools is 1 round | 3 calls.',
   quotaText ? `今日观测到的周额度耗用估算（按已匹配请求的预估金额占账号当日预估总额的比例分摊） ${quotaText}。` : '',
-  ...estimates.map(cost=>`Estimated: ${cost?.amount==null?'unknown':formatEstimatedTokenCost(cost.amount,cost.unit,false)}. ${cost?.rate_date?`Rate date ${cost.rate_date}. `:''}${cost?.amount==null?'Pricing is unavailable until usage and applicable rates are recorded. ':''}* marks incomplete usage or pricing coverage. ${cost?.basis==='api'?'Based on recorded requests and public API tariffs.':cost?.basis==='public_usd_reference'?'Equivalent estimate based on public model tariffs, not an invoice.':'Reference estimate based on each request’s model and speed.'}`),
+  ...costs.map(cost=>`Estimated: ${cost?.amount==null?'unknown':formatEstimatedTokenCost(cost.amount,cost.unit,false)}. ${cost?.rate_date?`Rate date ${cost.rate_date}. `:''}${cost?.amount==null?'Pricing is unavailable until usage and applicable rates are recorded. ':''}* marks incomplete usage or pricing coverage. ${cost?.basis==='api'?'Based on recorded requests and public API tariffs.':cost?.basis==='public_usd_reference'?'Equivalent estimate based on public model tariffs, not an invoice.':'Reference estimate based on each request’s model and speed.'}`),
   !costs.length?'Pricing unavailable for this engine.':'',
  ].filter(Boolean).join(' ');
  const hint=(text:string)=>collapsible?{'aria-label':text}:{title:text};

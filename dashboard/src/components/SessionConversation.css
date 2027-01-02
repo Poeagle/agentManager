@@ -116,10 +116,11 @@
 .session-chat-tool[data-status="running"] .conversation-card-meta svg {color:var(--accent);}
 .session-chat-tool[data-status="completed"] .conversation-card-meta svg {color:var(--success,var(--accent));}
 .session-chat-tool[data-status="failed"] .conversation-card-meta svg {color:var(--danger,#c84b4b);}
+.session-chat-tool-dialog {height:66dvh;}
 .session-chat-tool-dialog:focus {outline:none;}
 .session-chat-tool-dialog.conversation-detail-dialog > header {padding:10px 14px;gap:8px;}
 .session-chat-tool-dialog.conversation-detail-dialog > header h3 {flex:none;font-size:var(--text-ui-15);}
-.session-chat-tool-dialog > header + div {display:flex;flex-direction:column;padding:0 14px 14px;}
+.session-chat-tool-dialog > header + div {display:flex;flex:1;flex-direction:column;padding:0 14px 14px;}
 .session-chat-tool-heading {display:flex;align-items:center;gap:10px;flex:1;min-width:0;}
 .session-chat-tool-name {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--text-ui-13) var(--code-font-family);color:var(--text-secondary);}
 .session-chat-tool-status {display:flex;align-items:center;gap:4px;flex:none;white-space:nowrap;padding:2px 7px;border-radius:6px;font-size:var(--text-ui-12);font-weight:500;}
@@ -127,7 +128,7 @@
 .session-chat-tool-dialog [data-status="completed"] {--tool-color:var(--success);}
 .session-chat-tool-dialog [data-status="failed"] {--tool-color:var(--error);}
 .session-chat-tool-status[data-status] {color:color-mix(in srgb,var(--tool-color) 67%,var(--text-primary));background:color-mix(in srgb,var(--tool-color) 10%,var(--bg-primary));}
-.session-chat-tool-detail {--tool-border:color-mix(in srgb,var(--border) 75%,var(--bg-primary));display:flex;flex-direction:column;gap:12px;min-height:0;overflow-wrap:anywhere;}
+.session-chat-tool-detail {flex:1;--tool-border:color-mix(in srgb,var(--border) 75%,var(--bg-primary));display:flex;flex-direction:column;gap:12px;min-height:0;overflow-wrap:anywhere;}
 .session-chat-tool-detail section {display:flex;flex-direction:column;min-height:0;border:1px solid var(--tool-border);border-radius:10px;overflow:hidden;}
 .session-chat-tool-detail section:has(.tool-payload) {min-height:80px;}
 .session-chat-tool-detail section:has(.tool-clipped):has(.tool-payload) {min-height:112px;}
@@ -135,7 +136,7 @@
 .session-chat-tool-detail section:first-child:has(+ section .tool-payload) {flex:none;max-height:45dvh;}
 @media (min-width:1040px) {
   .session-chat-tool-detail:has(> section:first-child .tool-payload):has(> section + section .tool-payload) {
-    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,1fr);
+    display:grid;grid-template-columns:minmax(0,46fr) minmax(0,54fr);grid-template-rows:minmax(0,1fr);
   }
   .session-chat-tool-detail section:first-child:has(+ section .tool-payload) {max-height:none;}
 }
@@ -279,6 +280,8 @@
 .session-chat-progress-usage,
 .session-chat-progress .session-chat-metadata-row:not(.session-chat-final-meta) .conversation-usage-slot {flex:1 1 10rem;min-width:0;}
 .session-chat-progress-usage {display:flex;align-items:center;gap:var(--progress-column-gap);}
+.session-chat-progress-usage .conversation-usage-slot,
+.session-chat-progress .session-chat-metadata-row:not(.session-chat-final-meta) .conversation-usage-slot {display:flex;align-items:center;white-space:nowrap;}
 .session-chat-progress .session-chat-message-statistics[tabindex]:not(.session-chat-final-info *) {white-space:nowrap;overflow-x:auto;scrollbar-width:none;}
 .session-chat-progress-usage .session-chat-step-status {flex:none;}
 .session-chat-progress:has(.session-chat-progress-toggle .conversation-usage-slot),
@@ -1076,8 +1079,8 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
 .conversation-control-select select:disabled {cursor:default;opacity:.8;}
 .conversation-control-select>svg {position:absolute;right:0;pointer-events:none;}
 .conversation-control-select select:focus-visible {outline:2px solid var(--accent);border-radius:4px;}
-.conversation-control-details,.conversation-controls>button {display:flex;gap:4px;align-items:center;font:inherit;font-weight:var(--type-medium);color:var(--accent-ink);}
-.conversation-control-details {margin-left:auto;}
+.conversation-controls>button {display:flex;gap:4px;align-items:center;font:inherit;font-weight:var(--type-medium);color:var(--accent-ink);}
+
 @container (max-width: 520px) {
   .conversation-controls > button > span {display:none;}
   .conversation-controls > button:has(svg) {gap:0;min-width:24px;min-height:24px;justify-content:center;}
@@ -1093,9 +1096,8 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
   display:flex;
   align-items:center;
   min-width:0;
-  flex-shrink:1;
-  gap:inherit;
-  overflow-x:auto;
+  flex-shrink:0;
+  gap:10px;
   scrollbar-width:thin;
 }
 .conversation-status-metrics > * {flex-shrink:0;}
@@ -1551,3 +1553,9 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
 .conversation-daily-usage-trigger:not(:hover,:focus-visible) .daily-extra-values,
 .conversation-daily-usage-trigger:is(:hover,:focus-visible) .daily-compact-hit {display:none}
 .conversation-daily-usage-trigger .session-chat-message-statistics::before {content:'今日 ';color:var(--text-secondary)}
+
+.tool-purpose,.tool-options {display:flex;flex-wrap:wrap;gap:4px 14px;padding:7px 12px;white-space:pre-wrap;overflow-wrap:anywhere;border-bottom:1px solid var(--border);}
+.tool-purpose {font-size:var(--text-ui-13);font-weight:500;}
+.tool-options {font-size:var(--type-secondary);color:var(--text-secondary);}
+.conversation-controls-wrap:empty {display:none;}
+.conversation-status-metrics button:hover {color:var(--accent);cursor:pointer;}

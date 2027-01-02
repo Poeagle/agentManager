@@ -1,49 +1,41 @@
 import { AnalysisButton } from './RequestInsights';
 import {costReadings,metricText} from './metric-text';
 import {metricColor} from '../lib/usage-color';
-import {useDailyAgentUsage} from '../lib/use-daily-user-usage';
 import {formatDisplayTimestamp} from '../lib/display-clock';
-import {Fragment} from 'react';
 import {createPortal} from 'react-dom';
 import {ConversationEnvironmentSelector} from './ConversationEnvironmentSelector';
 import {ConversationAccountSelector, ConversationEngineSelector} from './ConversationEngineSelector';
 import {environmentSelector,type AgentFeature} from '../lib/agents';
 import {useEffect,useId,useLayoutEffect,useRef,useState,type KeyboardEvent} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
-import {ChevronDown,Info,RefreshCw,Minimize2,Plus,Loader2,Zap,Layers3} from 'lucide-react';
+import {ChevronDown,RefreshCw,Minimize2,Plus,Loader2,Zap,Layers3} from 'lucide-react';
 import {api,type ConversationControlsData,type ConversationUsageUpdate} from '../lib/api';
 import {Dialog} from './Dialog';
 import {ConversationDetailsPanel} from './ConversationDetailsPanel';
 import {ConversationContextUsage} from './ConversationContextUsage';
 import {quotaColor} from '../lib/quota-color';
-import {contextUsedPercent,currentUsageUpdate,coverageReason,intervalCoverageText,recordedCachePercent,totalInputTokens,uncachedInputTokens,type SessionMetadata} from '../lib/session-metadata';
+import {contextUsedPercent,currentUsageUpdate,recordedCachePercent,type SessionMetadata} from '../lib/session-metadata';
 import {ConversationCacheHistory,ConversationUsageHistory} from './ConversationUsageHistory';
-import {estimatedCostColor,formatConversationCost} from './estimated-token-cost';
+import {compactUsageCosts} from './estimated-token-cost';
 
 const effortNames:Record<string,string>={default:'默认',none:'无',minimal:'最低',low:'低',medium:'中',high:'高',xhigh:'更高',max:'最高',ultra:'极高'};
 const compact=(value:number)=>new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1}).format(value);
 const choiceKey=(value:{provider?:string;model:string})=>value.provider?JSON.stringify([value.provider,value.model]):value.model;
 const cacheRateFromCounters=(input:number|null|undefined,cache:number|null|undefined)=>
   input!=null&&cache!=null&&input>0&&cache>=0&&cache<=input?100*cache/input:null;
-const tokenMetricDescriptions:Record<string,string>={Total:'会话累计 Token，包含重复上下文',总输入:'累计输入 Token，含缓存。上游未返回缓存明细',Input:'累计未缓存输入 Token',Cache:'累计命中缓存的输入 Token',Reasoning:'累计推理 Token，包含在输出中',Output:'累计输出 Token，包含推理 Token'};
-type DailyScope={userId:string;nativeId:string};
-
-function AgentToday({sessionId,userId,nativeId}:DailyScope & {sessionId:string}) {
-  const {usage,empty}=useDailyAgentUsage(userId,sessionId,nativeId);
-  const costs=usage?.costs?.length?usage.costs:usage?.cost?[usage.cost]:[];
-  const tokens=empty?0:usage?.tokens?.total_tokens;
-  const requests=empty?0:usage?.requests;
-  const estimate=empty?metricText('0.00',metricColor('amount',0)):costReadings(costs,!!usage?.complete);
-  const partial=usage&&(!usage.complete||costs.some(cost=>!cost.complete||cost.amount==null));
-  return <AnalysisButton agent={sessionId} key={sessionId} scope="tab" className="ri-inline session-chat-estimated-cost conversation-tab-usage" label="当前 agent 今日用量"
-    title={['北京时间今日 00:00 起，该 agent 各次会话的已记录用量，不含独立子 agent',
-      tokens!=null?`${tokens.toLocaleString()} tokens`:undefined,requests!=null?`${requests.toLocaleString()} 次请求`:undefined,
-      partial?'* 部分用量或费率缺失':undefined].filter(Boolean).join(' · ')}>
-    agent 今日 {estimate??(tokens!=null?metricText(compact(tokens)+' tokens'+(partial?'*':''),metricColor('tokens',tokens)):'—')}
+export function AgentLifetime({sessionId,active=true}:{sessionId:string;active?:boolean}) {
+  const {data}=useQuery({queryKey:['tab-usage',sessionId],queryFn:({signal})=>api.agent.tabUsage(sessionId,signal),enabled:active,retry:false});
+  const usage=data?.usage;
+  const amount=usage && costReadings(compactUsageCosts(usage.costs??[]),usage.complete);
+  const tokens=usage?.total_tokens;
+  return <AnalysisButton key={sessionId} scope="tab" agent={sessionId} lifetime className="ri-inline session-chat-estimated-cost conversation-tab-usage" label="agent 累计用量"
+    title={['agent 历次会话累计（含子 agent），点击分析当前 agent',tokens!=null?`${tokens.toLocaleString()} tokens`:undefined,
+      usage&&!usage.complete?'* 部分用量或费率缺失':undefined].filter(Boolean).join(' · ')}>
+    agent 累计 {amount??(tokens!=null?metricText(compact(tokens)+' tokens'+(usage?.complete?'':'*'),metricColor('tokens',tokens)):'—')}
   </AnalysisButton>;
 }
 
-export function ConversationControls({sessionId,active,dailyScope,phone=false,accountTarget=null,onSavingChange,busy=false,replacing=false,compacting=false,onCompact,onBrief,beforeBusyAction,blocked=false,briefDisabled=false,onNewConversation,toolbarTarget,metadata,turnUsage}:{turnUsage?:ConversationControlsData['usage'];dailyScope?:DailyScope;phone?:boolean;accountTarget?:HTMLElement|null;onSavingChange?:(saving:boolean)=>void;toolbarTarget?:HTMLElement|null;sessionId:string;active:boolean;busy?:boolean;replacing?:boolean;compacting?:boolean;onCompact?:(expectedNativeId?:string)=>Promise<void>;onBrief?:(expectedNativeId?:string)=>Promise<void>|void;beforeBusyAction?:()=>Promise<string>;blocked?:boolean;briefDisabled?:boolean;onNewConversation?:(preference?:import('../lib/api').AgentModelPreference)=>Promise<unknown>;metadata?:SessionMetadata|null}) {
+export function ConversationControls({sessionId,active,phone=false,accountTarget=null,onSavingChange,busy=false,replacing=false,compacting=false,onCompact,onBrief,beforeBusyAction,blocked=false,briefDisabled=false,onNewConversation,toolbarTarget,metadata,turnUsage}:{turnUsage?:ConversationControlsData['usage'];phone?:boolean;accountTarget?:HTMLElement|null;onSavingChange?:(saving:boolean)=>void;toolbarTarget?:HTMLElement|null;sessionId:string;active:boolean;busy?:boolean;replacing?:boolean;compacting?:boolean;onCompact?:(expectedNativeId?:string)=>Promise<void>;onBrief?:(expectedNativeId?:string)=>Promise<void>|void;beforeBusyAction?:()=>Promise<string>;blocked?:boolean;briefDisabled?:boolean;onNewConversation?:(preference?:import('../lib/api').AgentModelPreference)=>Promise<unknown>;metadata?:SessionMetadata|null}) {
   const queryClient=useQueryClient(),[expanded,setExpanded]=useState(false),[saving,setSaving]=useState(false),[applied,setApplied]=useState(false),[error,setError]=useState('');
   const [operation,setOperation]=useState<'compact'|'brief'|'new'|null>(null),[notice,setNotice]=useState('');
   const [transferring,setTransferring]=useState(false);
@@ -54,7 +46,6 @@ export function ConversationControls({sessionId,active,dailyScope,phone=false,ac
   const [environmentRequest,setEnvironmentRequest]=useState<{provider:string;model:string;effort:string}>();
   const operationLock=useRef(false);
     const forceRefresh=useRef(false);
-  const tabUsageQuery=useQuery({queryKey:['tab-usage',sessionId],queryFn:({signal})=>api.agent.tabUsage(sessionId,signal),enabled:active&&!phone,retry:false});
   const query=useQuery({queryKey:['conversation-controls',sessionId],queryFn:()=>{const force=forceRefresh.current;forceRefresh.current=false;return api.agent.controls(sessionId,force);},enabled:active,refetchInterval:active?300000:false,staleTime:300000,refetchOnWindowFocus:false,retry:false});
   const selector=environmentSelector(query.data?.agent);
   const environments=useQuery({queryKey:['session-environments',sessionId],queryFn:()=>api.sessionEnvironments.forSession(sessionId),enabled:active&&!phone&&!!selector,retry:false,staleTime:30000});
@@ -97,23 +88,7 @@ export function ConversationControls({sessionId,active,dailyScope,phone=false,ac
   const pending=!!turnUsage&&!data?.usage;
   const summary=!pending&&metadata&&metadata.native_id===data?.native_id?metadata:null;
   const cumulative=summary?summary.totals?.tokens:usage?.total;
-  const cost=summary?.totals?.cost;
-  const receiptCost=!summary && costReadings(usage?.costs);
-  const tabUsage=tabUsageQuery.data?.usage;
-  const tabEstimate=tabUsage&&costReadings(tabUsage.costs,tabUsage.complete);
-  const tabTokens=tabUsage?.total_tokens;
-  const tabUsageLabel=<>
-    {active&&dailyScope&&<AgentToday sessionId={sessionId} {...dailyScope}/>}
-    {tabUsage&&<span className="session-chat-estimated-cost conversation-tab-usage" aria-label="agent 累计用量"
-      title={['包含 agent 历次会话及所有子 Agent 的记录',tabTokens!=null?`${tabTokens.toLocaleString()} tokens`:undefined,
-        !tabUsage.complete?'* 部分用量或费率缺失':undefined].filter(Boolean).join(' · ')}>
-      agent 累计 {tabEstimate??(tabTokens!=null?metricText(compact(tabTokens)+' tokens'+(tabUsage.complete?'':'*'),metricColor('tokens',tabTokens)):'—')}
-    </span>}
-  </>;
-  const metricDescription=(name:string)=>pending&&name==='Total'?'本轮累计 Token，包含重复上下文':tokenMetricDescriptions[name];
   const countersConsistent=!summary?.reasons.includes('counter_mismatch');
-  const combinedInput=countersConsistent&&cumulative?.cached_input_tokens==null&&!!totalInputTokens(cumulative);
-  const tokenMetrics=cumulative?([['Total',cumulative.total_tokens],combinedInput?['总输入',totalInputTokens(cumulative)]:['Input',countersConsistent?uncachedInputTokens(cumulative):null],['Cache',cumulative.cached_input_tokens],['Reasoning',cumulative.reasoning_output_tokens],['Output',cumulative.output_tokens]] as Array<[string,number|null|undefined]>).filter((entry):entry is [string,number]=>entry[1]!=null):[];
   const recordedRate=countersConsistent?recordedCachePercent(cumulative):null;
   const usageRate=cacheRateFromCounters(cumulative?.input_tokens,cumulative?.cached_input_tokens);
   const cacheRate=summary?(recordedRate===null?null:Number(recordedRate.toFixed(1))):usageRate===null?null:Number(usageRate.toFixed(1));
@@ -238,31 +213,21 @@ export function ConversationControls({sessionId,active,dailyScope,phone=false,ac
         {canEdit('compact')&&<button type="button" disabled={busyBlocked||compacting||operating} title={compactReason} aria-label={compacting||operation==='compact'?'压缩中…':undefined} onClick={()=>void perform('compact')}>{compacting||operation==='compact'?<Loader2 size={12} className="animate-spin motion-reduce:animate-none"/>:<Minimize2 size={12}/>}压缩</button>}
         {onBrief&&<button type="button" disabled={!canEdit('newConversation')||busyBlocked||compacting||operating||briefDisabled} title={busy?"停止当前执行后整理对话并发送到新会话":"整理已有对话并在新会话中发送"} onClick={()=>void perform('brief')}>{operation==='brief'?<Loader2 size={12} className="animate-spin motion-reduce:animate-none"/>:<Layers3 size={12}/>}简要压缩</button>}
         {onNewConversation&&<button type="button" disabled={!canEdit('newConversation')||replacing||operating} title="停止当前任务并新开会话，旧会话在后台归档" onClick={()=>void perform('new')}>{operation==='new'?<Loader2 size={12} className="animate-spin motion-reduce:animate-none"/>:<Plus size={12}/>}新开</button>}
-  </div>:null;
-  return <div className="conversation-controls-wrap">
-    <div className="conversation-controls" aria-label="Model and session status">
-      {data?<>
-        {toolbarTarget?createPortal(toolbar,toolbarTarget):toolbar}
-        <div className="conversation-status-metrics">
-          {data.native_id&&cacheRate!==null&&<span className="conversation-control-cache" aria-label={`Cache hit rate ${cacheRate}%`} title={pending?'本轮缓存命中量占输入量的比例':'Cumulative cached input tokens divided by cumulative input tokens'}><i aria-hidden="true" style={{background:`conic-gradient(${cacheColor} ${cacheRate}%, var(--border) 0)`}}/>Cache <strong style={{font:'inherit'}}>{metricText(cacheRate, cacheColor)}%</strong></span>}
+        <div role="group" aria-label="Model and session status" className="conversation-status-metrics">
+          <button type="button" className="conversation-control-cache" onClick={()=>setExpanded(true)} aria-label="会话详情" aria-haspopup="dialog" title={pending?'本轮缓存命中量占输入量的比例':'当前会话累计缓存命中率，点击查看会话详情'}>{cacheRate===null ? 'Cache —' : <span aria-label={`Cache hit rate ${cacheRate}%`}><i aria-hidden="true" style={{background:`conic-gradient(${cacheColor} ${cacheRate}%, var(--border) 0)`}}/>Cache <strong style={{font:'inherit'}}>{metricText(cacheRate, cacheColor)}%</strong></span>}</button>
           {data.native_id&&pending&&context===null&&usage?.window!=null&&usage.window>0&&<span className="conversation-control-context" title="等待最近一次请求的用量回执">Context {compact(usage.window)} | —</span>}
           {data.native_id&&context!==null&&(canInspect
             ? <button type="button" className="conversation-control-context" aria-label="View context token details" aria-haspopup="dialog" title={`Context window: ${usage?.window?.toLocaleString()} tokens; latest request: ${usage?.last.total_tokens?.toLocaleString()} tokens (${context}% used). Click for details.`} onClick={()=>setContextOpen(true)}>{occupancy}</button>
             : <span className="conversation-control-context">{occupancy}</span>)}
+          <AgentLifetime sessionId={sessionId} active={active}/>
           {shortLimit&&<span title={shortLimit.resets_at?`Resets: ${formatDisplayTimestamp(shortLimit.resets_at*1000)}`:undefined}>{shortLimit.minutes%60===0?`${shortLimit.minutes/60}h`:`${shortLimit.minutes}m`} remaining {metricText(Math.round(100-shortLimit.used_percent), quotaColor(Math.round(100-shortLimit.used_percent)))}%</span>}
-          <span className="conversation-control-environment" aria-label="Session information">
-            {tokenMetrics.length>0&&<span aria-label={pending?'本轮 Token 用量':'Cumulative token usage'}>{pending?'本轮 Tokens':'Tokens'} {tokenMetrics.map(([name,value],index)=><Fragment key={name}>{index>0&&'｜'}<span title={`${metricDescription(name)}（${value.toLocaleString()}）`}>{name}</span></Fragment>)} : {tokenMetrics.map(([name,value],index)=><Fragment key={name}>{index>0&&'｜'}<span title={`${metricDescription(name)}（${value.toLocaleString()}）`}>{metricText(compact(value),metricColor(name==='Reasoning'||name==='Output'?'output':'tokens',value))}</span></Fragment>)}</span>}
-            {cost?.amount!=null&&<span className="session-chat-estimated-cost conversation-total-credits" title={`${cost.unit==='credits'?'USD 等值参考金额，不代表实际账单。 ':''}按原生请求的模型和速度估算${cost.rate_date?` · 费率 ${cost.rate_date}`:''}${cost.complete?'':' · * 费率或用量覆盖不完整'}`}>Est. {metricText(formatConversationCost(cost), estimatedCostColor(cost.amount,cost.unit))}</span>}
-            {receiptCost&&<span className="session-chat-estimated-cost conversation-total-credits" title={pending?'本轮已收到的请求估算，未计入已结算用量':'当前原生会话已结算的请求估算，不含历史会话和子 agent。* 表示仅部分计价'}>{pending?'本轮预估':'本会话预估'} {receiptCost}</span>}
-            {tabUsageLabel}
-            {summary&&summary.status!=='complete'&&<span title={summary.reasons.map(reason=>coverageReason[reason]).join('、')||undefined}>{intervalCoverageText(summary.status,summary.reasons)}</span>}
-          </span>
           {(error||notice)&&<span className="conversation-control-message" role={error?'alert':'status'} title={error?error:notice}>{error?error:notice}</span>}
         </div>
-        <button className="conversation-control-details" type="button" aria-label="Details" title="会话详情" onClick={()=>setExpanded(true)}><Info size={13}/><span>Details</span></button>
-        <button type="button" aria-label="Refresh session status" title="Usage updates live; other details refresh every 5 minutes" disabled={query.isFetching} onClick={refresh}><RefreshCw size={13} className={query.isFetching?'animate-spin':''}/><span>Refresh</span></button>
-      </>:<>{tabUsageLabel}<span>{query.isPending?'Loading session…':'Session status unavailable'}</span>{query.isError&&<button type="button" onClick={refresh}><RefreshCw size={13}/>Retry</button>}</>}
-    </div>
+  </div>:null;
+  return <div className="conversation-controls-wrap">
+    {toolbar ? (toolbarTarget ? createPortal(toolbar,toolbarTarget) : toolbar) :
+      <div className="conversation-controls"><span>{query.isPending?'Loading session…':'Session status unavailable'}</span>
+      {query.isError&&<button type="button" onClick={refresh}><RefreshCw size={13}/>Retry</button>}</div>}
     {modelInfo&&model&&createPortal(<div ref={tooltipRef} id={tooltipId} role="tooltip" className="conversation-model-tooltip" style={{left:modelInfo.left,top:modelInfo.top,bottom:modelInfo.bottom}}>
       <strong>{modelLabel(model)}</strong>
       <dl>

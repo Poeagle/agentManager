@@ -22,10 +22,8 @@ export function addMetrics(target:Metrics,item:Metrics){
   target.valid+=item.valid;
   target.unassigned+=item.unassigned;
   target.native+=item.native;
-  if(Object.keys(target.units).length>1){
-    cost.amount=null;
-    cost.breakdown=undefined;
-  }else if(other.amount!==null){
+  // Preserve unit counts for reconciliation, but usage totals add all recorded amounts.
+  if(other.amount!==null){
     const a=cost.breakdown,b=other.breakdown;
     if(cost.amount===null)cost.breakdown=b;
     else if(a&&b)cost.breakdown={input:a.input+b.input,cache:a.cache+b.cache,output:a.output+b.output,

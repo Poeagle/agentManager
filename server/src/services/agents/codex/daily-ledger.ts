@@ -1,3 +1,9 @@
+import type {Fact} from '../../request-insights.js';
+import {usageRequestKey} from './usage-storage.js';
+import {receiptUsdEstimate} from './usage-credits.js';
+import {directoryUser} from './usage-directory-user.js';
+import {receiptDigest} from '../gateway-receipts.js';
+
 import {keyInventory} from '../api-keys.js';
 import {unindexedGatewayReceipt} from '../gateway-receipts.js';
 import type Database from 'better-sqlite3';
@@ -193,6 +199,7 @@ function gatewayReceipts(db:Database.Database,projects=false) {
 }
 
 export const dailyLedger = {
+  externalReceipts,
   engineGroups,
   gatewayReceipts,
   agent: 'codex',
@@ -206,3 +213,94 @@ export const dailyLedger = {
   },
   reports: () => import('./usage-reports.js'),
 };
+
+// Only the global administrator report can consume directory evidence. Never use
+// a directory-derived username for permission checks, or expose the raw path.
+function* externalReceipts(
+  db: Database.Database,
+  params: { start: number; end: number; limit: number },
+  indexed: Iterable<[string, Fact]>,
+): Generator<Fact> {
+  if (!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_dedup_events'").get()) return;
+  const ids = new Map<string, Fact>();
+  const identity = (account: string | undefined, session: string | undefined, key: string) =>
+    JSON.stringify([account, session, key]);
+  for (const [id, f] of indexed) {
+    const k = usageRequestKey(id);
+    if (k && f.session) ids.set(identity(f.account, f.session, k), f);
+  }
+  const projects = (
+    db.prepare('SELECT id,path FROM projects ORDER BY length(path) DESC').all() as {
+      id: string;
+      path: string;
+    }[]
+  ).filter((p) => p.path && p.path !== '/home/xlli/ymchen');
+  const users = new Map(
+    (db.prepare('SELECT id,username FROM users').all() as { id: string; username: string }[]).map((r) => [
+      r.username,
+      r.id,
+    ]),
+  );
+  const conflicts = db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_conflicts'").get();
+  const rows = db
+    .prepare(
+      `SELECT account,event_key,at,cwd,model,tier,tokens FROM codex_usage_dedup_events e
+ WHERE (account='native' OR account LIKE 'account:%') AND provider IS NOT 'native'
+ AND day BETWEEN date(@start/1000,'unixepoch','-1 day') AND date(@end/1000,'unixepoch','+1 day')
+ AND julianday(at)>=julianday(@start/1000.0,'unixepoch') AND julianday(at)<julianday(@end/1000.0,'unixepoch')
+ ${conflicts ? 'AND NOT EXISTS(SELECT 1 FROM codex_usage_conflicts c WHERE c.account=e.account AND c.event_id=unhex(e.event_key))' : ''}
+ ORDER BY at DESC LIMIT @limit`,
+    )
+    .iterate(params) as Iterable<{
+    account: string;
+    event_key: string;
+    at: string;
+    cwd: string;
+    model: string;
+    tier: string;
+    tokens: string;
+  }>;
+  for (const row of rows) {
+    const t = JSON.parse(row.tokens),
+      at = Date.parse(row.at);
+    if (!Number.isSafeInteger(at)) continue;
+    const session = typeof t._session === 'string' ? t._session : undefined,
+      turn = typeof t._turn === 'string' ? t._turn : undefined;
+    const existing =
+      ids.get(identity(row.account, session, t._request_key ?? row.event_key)) ??
+      ids.get(identity(row.account, session, row.event_key));
+    if (existing) {
+      // Do not enrich an indexed request with a conflicting projection.
+      if (existing.at === at && existing.tokens.total_tokens === t.total_tokens) existing.turn ??= turn;
+      continue;
+    }
+    const user = directoryUser(row.cwd),
+      path = row.cwd.replace(/\/+$/, '');
+    const project =
+      projects.find((p) => path === p.path || path.startsWith(p.path + '/'))?.id ?? path.split('/').pop();
+    const tokens = {
+      input_tokens: t.input_tokens ?? null,
+      cached_input_tokens: t.cached_input_tokens ?? null,
+      output_tokens: t.output_tokens ?? null,
+      reasoning_output_tokens: t.reasoning_output_tokens ?? null,
+      total_tokens: t.total_tokens ?? null,
+    };
+    const cost = receiptUsdEstimate(row.model, row.tier, tokens);
+    yield {
+      id: receiptDigest('account', row.account, row.event_key).slice(0, 24),
+      account: row.account,
+      session,
+      turn,
+      engine: 'codex',
+      origin: session ? '平台外' : '未确认',
+      model: row.model ?? undefined,
+      requests: 1,
+      at,
+      key: '',
+      tokens,
+      user: user ? (users.get(user) ?? user) : undefined,
+      project: project || undefined,
+      cost: cost ? { unit: 'USD', amount: cost.amount, breakdown: cost.breakdown } : undefined,
+    };
+  }
+}

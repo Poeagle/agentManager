@@ -29,36 +29,16 @@ function shellTokens(source:string,offset=0) {
   });
 }
 
-// Lex the decoded command, but paint the original JSON spelling, including
-// Unicode escapes. Layout breaks never become part of the copied text.
-function embeddedShell(literal:string,from:number):CodeToken[]|undefined {
-  let command:string;
-  try { command=JSON.parse(literal); } catch { return; }
-  if(!command || typeof command!=='string' || command.includes('<<'))return;
-  const offsets=[from+1];
-  for(let i=1;i<literal.length-1;) {
-    i+=literal[i]!=='\\'?1:literal[i+1]==='u'?6:2;
-    offsets.push(from+i);
-  }
-  const tokens=shellTokens(command);
-  if(tokens.length>3000)return;
-  const long=command.length>64;
-  const last=command.trimEnd().length;
-  const result=[{from,to:from+1,className:long?'tool-shell-start':'tok-string'}];
-  for(const token of tokens) {
-    const op=command.slice(token.from,token.to);
-    const split=long && token.className==='tok-operator' && [';','&&','||'].includes(op)
-      && token.to<last;
-    result.push({from:offsets[token.from],to:offsets[token.to],className:split?'tok-operator tool-shell-break':token.className});
-  }
-  const end=from+literal.length;
-  result.push({from:end-1,to:end,className:'tok-string'});
-  return result;
-}
-
 async function highlightShell(source:string):Promise<CodeToken[]> {
   const start=/\bpython(?:3(?:\.\d+)?)?[ \t]+(?:-[ \t]*)?<<[ \t]*['"]?(\w+)['"]?[ \t]*\r?\n/.exec(source);
-  if (!start) return shellTokens(source);
+  if (!start) {
+    const tokens=shellTokens(source);
+    if(source.length>64 && !source.includes('\n')) for(const token of tokens){
+      if(token.className==='tok-operator' && [';','&&','||'].includes(source.slice(token.from,token.to)) && token.to<source.length)
+        token.className+=' tool-shell-break';
+    }
+    return tokens;
+  }
   const from=start.index+start[0].length;
   // The captured delimiter contains only word characters.
   const end=new RegExp('^'+start[1]+'[ \\t]*\\r?$','m').exec(source.slice(from));
@@ -71,17 +51,12 @@ async function highlightShell(source:string):Promise<CodeToken[]> {
 
 export async function highlightConversationCode(source:string,language:string):Promise<CodeToken[]> {
   if(source.length>100000)return [];
-  const argumentsView=language==='tool-arguments';
-  const key=argumentsView?'json':language.toLowerCase();
+  const key=language.toLowerCase();
   if (key==='shell') return highlightShell(source);
   let grammar=cache.get(key);if(!grammar){grammar=parser(key).catch(()=>null);cache.set(key,grammar);}
   const loaded=await grammar;if(!loaded)return [];
   const tokens:CodeToken[]=[];
   highlightTree(loaded.parse(source),classHighlighter,(from,to,className)=>{
-    if(argumentsView && className==='tok-string' && /\n {2}"(?:command|cmd)": $/.test(source.slice(Math.max(0,from-16),from))) {
-      const shell=embeddedShell(source.slice(from,to),from);
-      if(shell){tokens.push(...shell);return;}
-    }
     tokens.push({from,to,className});
   });
   return tokens;

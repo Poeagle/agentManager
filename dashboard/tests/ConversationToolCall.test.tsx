@@ -18,6 +18,7 @@ it('opens a centered dialog with the original tool input and result',()=>{
   const dialog=screen.getByRole('dialog',{name:'工具调用详情'});
   expect(dialog).toHaveAttribute('aria-modal','true');
   expect(container).not.toContainElement(dialog);
+  expect(dialog).toHaveStyle({maxWidth:'88vw',maxHeight:'66dvh'});
   const heading=within(dialog).getByRole('heading',{name:'工具调用详情'});
   const header=heading.closest('header')!;
   expect(within(header).getByText('Read',{exact:true})).toBeVisible();
@@ -134,17 +135,18 @@ it.each(['command','cmd'])('lays out shell steps inside %s without rewriting the
   expect(await within(args).findByText('git')).toBeVisible();
   expect(Array.from(args.querySelectorAll('.tok-definition'),n=>n.textContent)).toEqual(['git','echo','printf','head','python3']);
   expect(Array.from(args.querySelectorAll('.tool-shell-break'),n=>n.textContent)).toEqual([';','&&',';']);
-  expect(args.querySelector('code')?.textContent).toBe(text);
+  expect(args.querySelector('code')?.textContent).toBe(command);
   expect(screen.getByRole('region',{name:'输出结果'}).querySelector('.tool-shell-break')).toBeNull();
   fireEvent.click(within(args).getByRole('button',{name:'自动换行'}));
   expect(args.querySelector('pre')).not.toHaveClass('conversation-code-wrap');
-  expect(args.querySelector('code')?.textContent).toBe(text);
+  expect(args.querySelector('code')?.textContent).toBe(command);
 });
 
 it('keeps extra command options and stderr accessible',()=>{
   render(<ToolCallDialog input={{cmd:'pwd',timeout:250}} status="failed"
     result={'{"stderr":"missing","exit_code":1}'} onClose={()=>{}}/>);
-  expect(screen.getByRole('region',{name:'传入参数'}).querySelector('code')?.textContent).toBe(JSON.stringify({cmd:'pwd',timeout:250},null,2));
+  expect(screen.getByRole('region',{name:'传入参数'})).toHaveTextContent('timeout: 250');
+  expect(screen.getByRole('region',{name:'传入参数'}).querySelector('code')?.textContent).toBe('pwd');
   expect(screen.getByRole('region',{name:'输出结果'})).toHaveTextContent('missing');
 });
 
@@ -211,4 +213,17 @@ it('previews only Markdown file output and keeps markup and remote images inert'
   expect(output.querySelector('img,script')).toBeNull();
   view.rerender(dialog('README.txt'));
   expect(output.querySelector('code')).toHaveTextContent('# Title');
+});
+
+it('leads with purpose and displays a Python heredoc verbatim even with timeout and options',async()=>{
+  const command=`python3 <<'PY'\nimport json\nfor num in [1, 2]:\n    print(json.dumps(num))\nPY`;
+  const input=JSON.stringify({command,description:'逐行输出数字',timeout_s:40,workdir:'/fixture',extra:true});
+  render(<ToolCallDialog input={input} status="completed" onClose={()=>{}}/>);
+  const args=screen.getByRole('region',{name:'传入参数'});
+  expect(within(args).getByText('逐行输出数字')).toBeVisible();
+  expect(args).toHaveTextContent('超时 40 秒');
+  expect(args.querySelector('code')?.textContent).toBe(command);
+  expect(args).toHaveTextContent('extra');
+  fireEvent.click(within(args).getByRole('button',{name:'原文'}));
+  expect(args.querySelector('code')?.textContent).toBe(input);
 });

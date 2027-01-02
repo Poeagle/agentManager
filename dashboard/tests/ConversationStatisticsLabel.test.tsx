@@ -27,16 +27,16 @@ it('keeps unknown brief segment amounts and cache rate distinct from zero and su
  expect(screen.queryByRole('tooltip')).toBeNull();
 });
 describe('English message metadata',()=>{
- it('keeps totals and token categories separate across currencies',()=>{
+ it('sums raw amounts within each token category',()=>{
   const costs=[{unit:'CNY',amount:0.01,complete:true,breakdown:{input:0.004,cache:0.006,output:0,reasoning:null}},
     {unit:'USD',amount:1.51,complete:true,breakdown:{input:0.004,cache:0.006,output:1.5,reasoning:null}}];
   render(<ConversationStatisticsLabel statistics={{...base,tokens:{total_tokens:12400000},costs}}/>);
-  expect(label()).toHaveTextContent('12.4M (0.01 / 1.51)');
+  expect(label()).toHaveTextContent('12.4M (1.52)');
   for(const key of ['uncached input','cached input']){
-   expect(screen.getAllByLabelText('Estimated '+key).map(el=>el.textContent)).toEqual(['<0.01','<0.01']);
+   expect(screen.getAllByLabelText('Estimated '+key).map(el=>el.textContent)).toEqual([key==='uncached input'?'<0.01':'0.01']);
   }
   expect(label().getAttribute('title')).not.toMatch(/USD|CNY|[$¥]/);
-  expect(label()).toHaveAttribute('title',expect.stringContaining('Estimated: 0.01'));
+  expect(label()).toHaveAttribute('title',expect.stringContaining('Estimated: 1.52'));
  });
  it('shows fixed field/value ordering and rounds before calls for the current interval',()=>{
   render(<ConversationStatisticsLabel interval statistics={{...base,interval}}/>);expect(label()).toHaveTextContent('200 (—)｜—｜—｜—｜— · 1 round | 2 calls');expect(label()).toHaveAttribute('title',expect.stringContaining('Usage for this Item'));

@@ -4,14 +4,13 @@ import { type Bounds, clock, metrics, series, type Series, value } from './insig
 import { formatUsageTokens, numeric } from './usage-report-data';
 
 const tokenKeys: Series[] = ['read', 'fresh', 'write', 'input', 'output', 'total'];
-const bars = new Set<Series>(['read', 'fresh', 'write', 'requests']);
-// A lane can have at most two scales. Rates and unit prices are never added
-// to absolute values. When only two units remain they share one lane.
-export function lanes(checked: Series[]) {
-  const axes = [tokenKeys, ['hit'], ['requests'], ['cost'], ['perMillion'], ['costPerRequest']] as Series[][];
-  const active = axes.map((axis) => axis.filter((k) => checked.includes(k))).filter((axis) => axis.length);
-  return active.filter((_, i) => i % 2 === 0).map((_, i) => active.slice(i * 2, i * 2 + 2));
-}
+const bars = new Set<Series>(['requests']);
+const scales: { keys: Series[]; label: string; right?: boolean }[] = [
+  { keys: ['requests', 'tools'], label: '次数' },
+  { keys: tokenKeys, label: 'Token' },
+  { keys: ['hit'], label: '缓存率', right: true },
+  { keys: ['cost'], label: '费用', right: true },
+];
 export function pointLabel(
   report: InsightReport,
   stamp: (n: number) => string,
@@ -27,6 +26,7 @@ export function pointLabel(
     case 'week':
     case 'day':
       return from.slice(0, 10);
+    case 'turn':
     case 'request':
       return from.slice(full && !sameDay ? 5 : 11, full ? 23 : 19);
     default:
@@ -50,75 +50,74 @@ function scale(points: InsightPoint[], axis: Series[]) {
     }
     peak = Math.max(peak, stack);
   }
-  if (axis[0] === 'requests' && peak < 4) return 4;
+  if (axis.includes('requests') || axis.includes('tools')) return Math.max(4, Math.ceil(peak / 4) * 4);
   return ceiling(peak);
 }
 function tick(k: Series, n: number) {
   if (k === 'hit') return n + '%';
-  return tokenKeys.includes(k) || k === 'requests' ? formatUsageTokens(n) : numeric(n);
+  return tokenKeys.includes(k) || k === 'requests' || k === 'tools'
+    ? formatUsageTokens(n)
+    : n > 0 && n < 0.01
+      ? String(+n.toPrecision(2))
+      : numeric(n);
 }
 // Keep the expensive paths stationary while moving the cursor.
 const Traces = memo(function Traces({
   points,
-  axis,
+  k,
   x,
   maximum,
   width,
-  continuous,
+  idle,
 }: {
   points: InsightPoint[];
-  axis: Series[];
+  k: Series;
   x: number[];
   maximum: number;
   width: number;
-  continuous: boolean;
+  idle: boolean;
 }) {
-  const top = points.map(() => 0);
+  const bar = bars.has(k);
+  const dots: number[] = [];
+  const path = points
+    .map((p, i) => {
+      if (p[k] == null) return '';
+      const height = (100 * p[k]) / maximum;
+      if (bar) {
+        const base = 100;
+        return `M${x[i] - width / 2} ${base}v${-height}h${width}v${height}Z`;
+      }
+      const previous = points[i - 1];
+      if (points.length < 48 || (previous?.[k] == null && points[i + 1]?.[k] == null)) dots.push(i);
+      const to = `${x[i]} ${100 - height}`;
+      if (!previous || previous[k] == null) return `M${to}`;
+      // Empty buckets are zero volume, not a zero hit rate. Never manufacture missing prices.
+      if (idle && previous.until < p.at && k !== 'hit') {
+        const step =
+          ((x[i] - x[i - 1]) * Math.max(p.until - p.at, previous.until - previous.at)) / (p.at - previous.at);
+        const dx = Math.min(step, (x[i] - x[i - 1]) / 2);
+        return `L${x[i - 1] + dx} 100L${x[i] - dx} 100L${to}`;
+      }
+      return `L${to}`;
+    })
+    .join('');
   return (
-    <>
-      {axis.map((k) => {
-        const bar = bars.has(k);
-        const dots: number[] = [];
-        const path = points
-          .map((p, i) => {
-            if (p[k] == null) return '';
-            const height = (100 * p[k]) / maximum;
-            if (bar) {
-              const base = 100 - top[i];
-              top[i] += height;
-              return `M${x[i] - width / 2} ${base}v${-height}h${width}v${height}Z`;
-            }
-            const connected =
-              i > 0 && points[i - 1][k] != null && (continuous || points[i - 1].until >= p.at);
-            if (
-              points.length < 72 ||
-              (!connected &&
-                (!points[i + 1] || points[i + 1][k] == null || (!continuous && p.until < points[i + 1].at)))
-            )
-              dots.push(i);
-            return `${connected ? 'L' : 'M'}${x[i]} ${100 - height}`;
-          })
-          .join('');
-        return (
-          <div key={k} style={{ color: series[k] }}>
-            <svg data-series={k} viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
-              <path
-                d={path}
-                vectorEffect="non-scaling-stroke"
-                fill={bar ? 'currentColor' : 'none'}
-                opacity={bar ? 0.65 : 1}
-                stroke={bar ? 'none' : 'currentColor'}
-                strokeWidth="2.2"
-                strokeLinejoin="round"
-              />
-            </svg>
-            {dots.map((i) => (
-              <i key={i} style={{ left: x[i] / 10 + '%', bottom: (100 * points[i][k]!) / maximum + '%' }} />
-            ))}
-          </div>
-        );
-      })}
-    </>
+    <div key={k} style={{ color: series[k] }}>
+      <svg data-series={k} viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+        <path
+          d={path}
+          vectorEffect="non-scaling-stroke"
+          fill={bar ? 'currentColor' : 'none'}
+          opacity={bar ? 0.32 : 1}
+          stroke={bar ? 'none' : 'currentColor'}
+          strokeWidth={points.length > 600 ? 1.15 : 1.8}
+          strokeLinejoin="round"
+        />
+      </svg>
+      {dots.map((i) => (
+        <i key={i} style={{ left: x[i] / 10 + '%', bottom: (100 * points[i][k]!) / maximum + '%' }} />
+      ))}
+    </div>
   );
 });
 export function Plot({
@@ -139,6 +138,8 @@ export function Plot({
   const { points, interval } = report;
   const stamp = useMemo(() => clock(report.timezone), [report.timezone]);
   const [drag, start] = useState<number | null>(null);
+  const anchor = useRef(0);
+  const zooming = useRef(false);
   const plot = useRef<HTMLDivElement>(null);
   const [pixels, resize] = useState(600);
   const last = points.length - 1;
@@ -149,13 +150,18 @@ export function Plot({
     observer.observe(plot.current);
     return () => observer.disconnect();
   }, [visible]);
+  const [highlight, emphasize] = useState<Series>();
   const axes = useMemo(
-    () => lanes(lines).map((lane) => lane.map((keys) => ({ keys, max: scale(points, keys) }))),
+    () =>
+      scales.flatMap((axis) => {
+        const keys = axis.keys.filter((k) => lines.includes(k));
+        return keys.length ? [{ ...axis, keys, max: scale(points, keys) }] : [];
+      }),
     [lines, points],
   );
   const { x, width } = useMemo(() => {
     // Requests are ordinal. Calendar buckets retain gaps, including idle hours.
-    const ordinal = interval === 'request';
+    const ordinal = interval === 'request' || interval === 'turn';
     const step = {
       minute: 60000,
       hour: 3600000,
@@ -163,6 +169,7 @@ export function Plot({
       week: 604800000,
       month: 2592000000,
       request: 1,
+      turn: 1,
     }[interval];
     const span = ordinal ? points.length : points.length ? points[last].at - points[0].at + step : 1;
     const x = points.map((p, i) => (1000 * (ordinal ? i + 0.5 : p.at - points[0].at + step / 2)) / span);
@@ -171,7 +178,10 @@ export function Plot({
   if (!visible) return null;
   const current = index == null ? undefined : points[index];
   const pos = current ? x[index!] / 10 : 0;
-  const label = (i: number) => pointLabel(report, stamp, points[i]);
+  const label = (i: number) =>
+    interval === 'turn' || interval === 'request'
+      ? `#${Math.max(0, report.count - points.length) + i + 1}`
+      : pointLabel(report, stamp, points[i]);
   const tickGap = ((label(0).length * 7 + 10) * 1000) / Math.max(pixels, 1);
   const ticks = [0];
   for (let i = 1; i <= last; i++)
@@ -187,6 +197,31 @@ export function Plot({
       else r = m;
     }
     return l > 0 && target - x[l - 1] < x[l] - target ? l - 1 : l;
+  }
+  function axisLabels(right: boolean) {
+    const side = axes.filter((a) => !!a.right === right);
+    return (
+      !!side.length && (
+        <div className={'ri-scale' + (right ? ' ri-right' : '')}>
+          {[null, 4, 3, 2, 1, 0].map((t) => (
+            <div key={t ?? 'title'}>
+              {side.map(({ keys, label, max }, i) => (
+                <span
+                  key={label}
+                  style={{
+                    color: series[keys[0]],
+                    opacity: highlight && !keys.includes(highlight) ? 0.4 : 1,
+                  }}
+                >
+                  {i > 0 && <em> | </em>}
+                  {t == null ? label : tick(keys[0], (max * t) / 4)}
+                </span>
+              ))}
+            </div>
+          ))}
+        </div>
+      )
+    );
   }
   return (
     <div
@@ -226,6 +261,8 @@ export function Plot({
         if (e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
         const i = nearest(e.clientX);
+        anchor.current = e.clientX;
+        zooming.current = e.shiftKey;
         start(i);
         hover(i);
       }}
@@ -234,90 +271,90 @@ export function Plot({
         if (drag == null) return;
         start(null);
         const i = nearest(e.clientX);
-        if (drag === i) onSelect(points[i]);
-        else onZoom({ from: points[Math.min(i, drag)].at, until: points[Math.max(i, drag)].until });
+        if (Math.abs(e.clientX - anchor.current) < 6) onSelect(points[i]);
+        else if (zooming.current && e.shiftKey && drag !== i)
+          onZoom({ from: points[Math.min(i, drag)].at, until: points[Math.max(i, drag)].until });
       }}
     >
-      {axes.map((lane, n) => (
-        <div key={n} className="ri-combo">
-          <div className="ri-legends">
-            {lane.map(({ keys }, j) => (
-              <div key={j}>
-                {keys.length > 1 && tokenKeys.includes(keys[0]) && (
-                  <b>{keys.every((k) => bars.has(k)) ? '输入 Token' : 'Token'}</b>
-                )}
-                {keys.map((k) => (
-                  <span key={k} style={{ color: bars.has(k) ? undefined : series[k] }}>
-                    <i className={bars.has(k) ? '' : 'ri-line-key'} style={{ background: series[k] }} />
-                    {metrics[k]} {value(current ?? report.summary, k)}
-                  </span>
-                ))}
-              </div>
-            ))}
-          </div>
-          <div className="ri-field" ref={n === 0 ? plot : undefined}>
-            {current && <div className="ri-cursor" style={{ left: pos + '%', width: width / 7 + '%' }} />}
-            {drag != null && current && (
-              <div
-                className="ri-drag"
-                style={{ left: Math.min(x[drag] / 10, pos) + '%', width: Math.abs(x[drag] / 10 - pos) + '%' }}
-              />
-            )}
-            {lane.map(({ keys, max }, j) => (
-              <div key={j}>
-                <div
-                  className={j ? 'ri-scale ri-right' : 'ri-scale'}
-                  style={{ color: j ? series[keys[0]] : undefined }}
-                >
-                  {[4, 3, 2, 1, 0].map((t) => (
-                    <span key={t}>{tick(keys[0], (max * t) / 4)}</span>
-                  ))}
+      <div className="ri-combo">
+        <div
+          className="ri-legends"
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerMove={(e) => e.stopPropagation()}
+        >
+          {lines.map((k) => (
+            <span key={k} onPointerEnter={() => emphasize(k)} onPointerLeave={() => emphasize(undefined)}>
+              <i className={bars.has(k) ? '' : 'ri-line-key'} style={{ background: series[k] }} />
+              {metrics[k]} <b style={{ color: series[k] }}>{value(current ?? report.summary, k)}</b>
+            </span>
+          ))}
+          <small>{current ? pointLabel(report, stamp, current, true) : '合计'}</small>
+        </div>
+        <div className="ri-field" ref={plot}>
+          {axisLabels(false)}
+          {axisLabels(true)}
+          {current && <div className="ri-cursor" style={{ left: pos + '%', width: width / 7 + '%' }} />}
+          {drag != null && current && drag !== index && zooming.current && (
+            <div
+              className="ri-drag"
+              style={{ left: Math.min(x[drag] / 10, pos) + '%', width: Math.abs(x[drag] / 10 - pos) + '%' }}
+            />
+          )}
+          {axes.map(({ keys, max, label }) => (
+            <div key={label}>
+              {keys.map((k) => (
+                <div key={k} style={{ opacity: highlight && highlight !== k ? 0.16 : 1 }}>
+                  <Traces
+                    k={k}
+                    maximum={max}
+                    points={points}
+                    x={x}
+                    width={width}
+                    idle={
+                      interval !== 'turn' &&
+                      interval !== 'request' &&
+                      !report.partial &&
+                      !report.settled &&
+                      !report.truncated
+                    }
+                  />
                 </div>
-                <Traces
-                  axis={keys}
-                  maximum={max}
-                  points={points}
-                  x={x}
-                  width={width}
-                  continuous={interval === 'request'}
-                />
-                {current &&
-                  keys.map(
-                    (k) =>
-                      !bars.has(k) &&
-                      current[k] != null && (
-                        <i
-                          className="ri-node"
-                          key={k}
-                          style={{
-                            color: series[k],
-                            left: pos + '%',
-                            bottom: (100 * current[k]) / max + '%',
-                          }}
-                        />
-                      ),
-                  )}
-              </div>
+              ))}
+              {current &&
+                keys.map(
+                  (k) =>
+                    !bars.has(k) &&
+                    current[k] != null && (
+                      <i
+                        className="ri-node"
+                        key={k}
+                        style={{
+                          color: series[k],
+                          left: pos + '%',
+                          bottom: (100 * current[k]) / max + '%',
+                        }}
+                      />
+                    ),
+                )}
+            </div>
+          ))}
+
+          <div className="ri-axis">
+            {ticks.map((i) => (
+              <span
+                key={i}
+                style={{
+                  left: x[i] / 10 + '%',
+                  visibility: current && Math.abs(pos - x[i] / 10) < tickGap / 10 ? 'hidden' : undefined,
+                }}
+              >
+                {label(i)}
+              </span>
             ))}
-            {n === axes.length - 1 && (
-              <div className="ri-axis">
-                {ticks.map((i) => (
-                  <span
-                    key={i}
-                    style={{
-                      left: x[i] / 10 + '%',
-                      visibility: current && Math.abs(pos - x[i] / 10) < tickGap / 10 ? 'hidden' : undefined,
-                    }}
-                  >
-                    {label(i)}
-                  </span>
-                ))}
-                {current && <strong style={{ left: pos + '%' }}>{label(index!)}</strong>}
-              </div>
-            )}
+            {current && <strong style={{ left: pos + '%' }}>{label(index!)}</strong>}
           </div>
         </div>
-      ))}
+      </div>
     </div>
   );
 }

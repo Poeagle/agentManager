@@ -22,21 +22,7 @@ export type CycleQuery={account:string;offset?:number;limit?:number;dimension?:R
 export const rankingRulesVersion='shared-subscription-6';
 const counters=['input_tokens','cached_input_tokens','output_tokens','reasoning_output_tokens','total_tokens'] as const;
 
-// Account reports also cover CLI users who have no platform identity.
-// Parse the recorded path, before project aliases can change its user prefix.
-function directoryUser(cwd:string){
-  if(!cwd.startsWith('/'))return null;
-  const parts=cwd.split('/').filter(Boolean);
-  const [root,home,workspace]=parts;
-  if(root!=='data'&&root!=='home')return null;
-  // Direct children are xlli's projects. Nested workspaces have another
-  // path component for the project. The ymchen root doubles as its project.
-  const nested=root==='home'&&home==='xlli'&&(parts.length>=4||workspace==='ymchen');
-  const name=nested?workspace:home;
-  if(!name||parts.includes('..')||parts.includes('.'))return null;
-  return /^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,63}$/.test(name)?name:null;
-}
-
+import {directoryUser} from './usage-directory-user.js';
 // The hourly report can straddle a reset. Read indexed, deduplicated receipts
 // and the subscription window in the same read transaction.
 function currentCycle(account:string) {

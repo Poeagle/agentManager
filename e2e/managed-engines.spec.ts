@@ -151,7 +151,7 @@ test('creates one upstream and selects its API key across managed project dialog
   for(const cli of ['opencode','deepseek','pi','freehand','claude','codex']){
     await project.getByLabel('选择打开方式').selectOption(cli);
     const provider=project.getByLabel(/^(账号 \/ API Key|新会话 Claude Provider|新 agent Codex 环境)$/);
-    if(cli==='opencode')await provider.selectOption({label:'Test gateway · review · A'});
+    if(cli==='opencode')await provider.selectOption('provider:'+id);
     await expect(provider).toHaveValue((cli==='claude'?'claude-provider:_codex_':'provider:')+id);
     if(cli==='pi')await expect(project.getByLabel('模型',{exact:true})).toHaveValue('fixture-mini');
   }
@@ -168,13 +168,13 @@ async function fixtureKey(page:Page,name:string,models:string[],defaultModel=mod
 for (const cli of ['opencode', 'deepseek', 'pi', 'freehand']) test(cli + ' pastes and sends an image and restores it on reload', async ({page}, info) => {
   await prepareProjects(page);
   const id = 'attach' + cli + info.retry;
-  await fixtureKey(page,id,['fixture']);
+  const savedId=await fixtureKey(page,id,['fixture']);
   await page.goto('/');
   await page.getByRole('button', {name:'项目列表', exact:true}).click();
   await page.getByRole('button', {name:'打开项目 ' + projectName}).click();
   const dialog = page.getByRole('dialog').last();
   await dialog.getByLabel('选择打开方式').selectOption(cli);
-  await dialog.getByLabel('账号 / API Key', {exact:true}).selectOption({label:'127.0.0.1:1 · ' + id});
+  await dialog.getByLabel('账号 / API Key', {exact:true}).selectOption('provider:'+savedId);
   await dialog.getByRole('button', {name:'新建 agent', exact:true}).click();
   const chat = page.getByRole('region', {name:'会话对话'}).filter({visible:true});
   const editor = chat.getByRole('textbox', {name:'发送给当前 Agent 的消息'});
@@ -212,8 +212,8 @@ for (const cli of ['opencode', 'deepseek', 'pi', 'freehand']) test(cli + ' paste
   await page.reload();
   await expect(attachment).toHaveCount(1);
   if (cli === 'freehand') {
-    await expect(chat.getByText('本会话预估 0.71* USD',{exact:true})).toBeVisible();
-    await chat.locator('.conversation-controls-wrap').screenshot({path:info.outputPath('freehand-session-cost.png')});
+    await expect(chat.getByText('本会话预估 0.71* USD',{exact:true})).toHaveCount(0);
+    await chat.locator('.conversation-status-metrics').screenshot({path:info.outputPath('freehand-session-cost.png')});
     await expect(chat.getByText('working', {exact:true})).toHaveCount(1);
     await expect(chat.getByText('image received', {exact:true})).toHaveCount(1);
   }
@@ -256,7 +256,7 @@ test('freehand streams before completion and applies a resized window on the nex
     await page.getByRole('button',{name:'打开项目 '+projectName}).click();
     const dialog = page.getByRole('dialog').last();
     await dialog.getByLabel('选择打开方式').selectOption('freehand');
-    await dialog.getByLabel('账号 / API Key',{exact:true}).selectOption({label:host+' · '+id});
+    await dialog.getByLabel('账号 / API Key',{exact:true}).selectOption('provider:'+keyId);
     await dialog.getByRole('button',{name:'新建 agent',exact:true}).click();
     const chat = page.getByRole('region',{name:'会话对话'}).filter({visible:true});
     const editor = chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
@@ -286,13 +286,13 @@ test('freehand streams before completion and applies a resized window on the nex
     const footer=chat.locator('.conversation-status-metrics');
     for(const reload of [false,true]) {
       if(reload) await page.reload();
-      await expect(footer).toContainText('本轮 Tokens');
+      await expect(footer).not.toContainText('本轮 Tokens');
       await expect(footer).toContainText('Cache 75%');
       await expect(footer).toContainText('Context 192K | 25%');
     }
     proceed!();
     await expect(chat.getByText('measured',{exact:true})).toBeVisible();
-    await expect(footer.getByLabel('Cumulative token usage')).toContainText('96K');
+    await expect(footer.getByLabel('Cumulative token usage')).toHaveCount(0);
     await expect(footer).toContainText('Context 192K | 25%');
     await expect(footer).not.toContainText('本轮 Tokens');
   } finally {
@@ -361,15 +361,16 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
   const id='test'+cli+info.retry;
-  const label='127.0.0.1:'+(server.address() as AddressInfo).port+' · '+id;
+
   const errors:string[]=[];
   page.on('pageerror',e=>errors.push(e.message));
   page.on('response',r=>{if(r.status()>=400&&r.url().includes('/conversation?'))errors.push(String(r.status()));});
   try{
-    await fixtureKey(page,id,['model1','gpt-6.2-sol'],'model1','http://127.0.0.1:'+(server.address() as AddressInfo).port+'/v1');
+    const savedId=await fixtureKey(page,id,['model1','gpt-6.2-sol'],'model1','http://127.0.0.1:'+(server.address() as AddressInfo).port+'/v1');
     const catalog=await (await page.request.get('/api/projects')).json();
     const source=catalog.agents.find((agent:{id:string})=>agent.id===cli)
-      .launch_providers.find((choice:{name:string})=>choice.name===label);
+      .launch_providers.find((choice:{id:string})=>choice.id==='provider:'+savedId);
+    const label=source.name;
     expect(source.api_key_id).toBeTruthy();
     await page.route('**/api/codex/environments',route=>route.fulfill({json:{environments:[
       {id:'account:fixture',api_key_id:source.api_key_id,kind:'account',name:'Shared',auth_mode:'account',enabled:true,subscription_plan:'pro'}
@@ -426,10 +427,10 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     const first=['1','first reply','在不在啊','second reply'];
     await expect.poll(rows).toEqual(first);
     await expect(chat.locator('article[data-phase="final"] .session-chat-message-statistics').filter({hasText:/1 round.*0 calls/})).toHaveCount(2);
-    const footer=chat.getByLabel('Cumulative token usage');
-    await expect(footer).toContainText('240');
+    const footer=chat.getByLabel('agent 累计用量');
+    await expect(footer).toHaveAttribute('title',/240 tokens/);
     const settledCost=chat.getByText(/^本会话预估 .* USD$/);
-    await expect(settledCost).toBeVisible();
+    await expect(settledCost).toHaveCount(0);
     await expect(chat.getByLabel('Cache hit rate 60%')).toBeVisible();
     await expect(chat.getByLabel('View context token details')).toHaveAttribute('title',/latest request: 120 tokens/);
     await chat.getByLabel('View context token details').click();
@@ -544,18 +545,18 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     }
     advance!();
     const stats=chat.locator('article[data-phase="final"] .session-chat-message-statistics').filter({hasText:/2 rounds.*1 call/});
-    await expect(stats.first()).toHaveAttribute('title',/Total 240.*Cache 120.*Output 40[\s\S]*Estimated USD: (?!unknown)/);
+    await expect(stats.first()).toHaveAttribute('title',/Total 240.*Cache 120.*Output 40[\s\S]*Estimated: (?!unknown)/);
     await expect(draft).toHaveCount(0);
     expect(efforts.slice(-2)).toEqual(['low','low']);
     await page.reload();
     await expect.poll(rows).toEqual([...first,'stream','首段追加完毕','reject','approve','approved','meter','measured']);
     await expect(summary).toBeVisible();
-    await expect(stats.first()).toHaveAttribute('title',/Total 240[\s\S]*Estimated USD: (?!unknown)/);
+    await expect(stats.first()).toHaveAttribute('title',/Total 240[\s\S]*Estimated: (?!unknown)/);
     await assertSettled();
     const signal=(state:string)=>page.getByRole('img',{name:({opencode:'openCode',deepseek:'dsh',pi:'Pi'}[cli]+' '+state),exact:true}).first();
     await expect(signal('本轮已结束 · 等待输入')).toBeVisible();
-    await expect(footer).toContainText('600');
-    await expect(settledCost).toBeVisible();
+    await expect(footer).toHaveAttribute('title',/600 tokens/);
+    await expect(settledCost).toHaveCount(0);
     await assertStartup();
     await expect(chat.getByLabel('View context token details')).toHaveAttribute('title',/latest request: 120 tokens/);
     await page.screenshot({path:info.outputPath(cli+'-receipts.png')});
@@ -611,7 +612,7 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
       await expect(chat.getByRole('separator',{name:'简要压缩'})).toContainText(/120.*→ 100 Token/);
       await expect(chat.getByText('measured',{exact:true})).toHaveCount(1);
       await expect(stats).toHaveCount(1);
-      await expect(stats).toHaveAttribute('title',/Total 240.*Cache 120.*Output 40[\s\S]*Estimated USD: (?!unknown)/);
+      await expect(stats).toHaveAttribute('title',/Total 240.*Cache 120.*Output 40[\s\S]*Estimated: (?!unknown)/);
     };
     await checkArchivedUsage();
     await page.reload();
@@ -632,6 +633,8 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     await expect(chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'})).toBeInViewport();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
     await expect(chat.getByText('fresh answer',{exact:true})).toBeInViewport();
+    const beforeMeter = Number((await footer.getAttribute('title'))!.match(/([\d,]+) tokens/)![1].replaceAll(',',''));
+    expect(beforeMeter).toBeGreaterThan(600);
     await send('shell-meter');
     await expect.poll(()=>meterRequests).toBe(3);
     await inspectDraft();
@@ -643,7 +646,7 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     const step=progress.locator('.session-chat-progress-entry').filter({hasText:'正在检查文件'}).locator('.session-chat-message-statistics');
     for(const reload of [false,true]){
       if(reload)await page.reload();
-      await expect(header).toHaveAttribute('title',/Total 120.*Cache 60.*Estimated USD: (?!unknown)/);
+      await expect(header).toHaveAttribute('title',/Total 120.*Cache 60.*Estimated: (?!unknown)/);
       await expect(header).toContainText('1 round | 1 call');
       await expect(step).toHaveAttribute('title',/Total 120.*Cache 60/);
       await expect(progress.locator('.session-chat-progress-pending .session-chat-message-statistics')).toHaveText('等待用量回执');
@@ -668,7 +671,7 @@ for(const cli of ['opencode','deepseek','pi'])test(cli+' reconciles live sends, 
     await expect(progress.locator('.session-chat-final-meta .session-chat-message-statistics')).toHaveAttribute('title',/Total 240.*Cache 120/);
     await expect(progress.locator('.session-chat-final-step .session-chat-message-statistics')).toHaveAttribute('title',/Total 120.*Cache 60/);
     await expect(step).toHaveAttribute('title',/Total 120.*Cache 60/);
-    await expect(footer).toContainText('360');
+    await expect(footer).toHaveAttribute('title',new RegExp((beforeMeter+240).toLocaleString('en-US')+' tokens'));
     await assertSettled();
     await page.screenshot({path:info.outputPath(cli+'-narrow.png')});
     await page.setViewportSize({width:1280,height:720});
@@ -835,15 +838,15 @@ test('shows a migrated native and two local bindings as one ordinary editable Ke
       migrateNativeApiKey({baseUrl,name:'single-key',opencode:'old-open',deepseek:'old-dsh'});
       closeDb();
     `],{cwd:join(process.cwd(),'server'),env:{...process.env,AGENTMANAGER_DB_PATH:path,CODEX_HOME:home}});
-    const checkLaunchDefaults = async (name:string) => {
+    const checkLaunchDefaults = async () => {
       const {agents} = await (await page.request.get('/api/projects')).json();
       for (const [id,defaultModel] of Object.entries({pi:'sol',freehand:'sol',opencode:'astra',deepseek:'astra'})) {
         const engine = agents.find((agent:{id:string}) => agent.id===id);
-        const matches = engine.launch_providers.filter((provider:{name:string}) => provider.name.includes(name));
+        const matches = engine.launch_providers.filter((provider:{name:string}) => provider.name.includes('migration.invalid'));
         expect(matches,id).toMatchObject([{defaultModel}]);
       }
     };
-    await checkLaunchDefaults('single-key');
+    await checkLaunchDefaults();
     await page.goto('/');
     await showProviderSettings(page);
     const group = page.getByRole('table',{name:'上游与 Key'});
@@ -863,7 +866,7 @@ test('shows a migrated native and two local bindings as one ordinary editable Ke
     await page.reload();
     await showProviderSettings(page);
     await expect(group.getByRole('button',{name:'编辑 Key updated-fixture'})).toHaveCount(1);
-    await checkLaunchDefaults('updated-fixture');
+    await checkLaunchDefaults();
     await expect(group.locator('tbody > tr').filter({hasText:/updated-fixture|single-key|old-open|old-dsh/})).toHaveCount(1);
   } finally {
     db.transaction(()=>{

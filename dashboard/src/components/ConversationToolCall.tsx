@@ -23,8 +23,8 @@ export function ToolCallDialog({name, status, input, result, summary, preview, l
   const [maximized,setMaximized]=useState(false);
   const StatusIcon=status==='running'?LoaderCircle:status==='failed'?AlertCircle:CheckCircle2;
   const toolName = name || '工具名未记录';
-  return <Dialog dismissOnTap title="工具调用详情" size="image" width={1200} maxWidth="96vw" maximized={maximized} onToggleMaximized={()=>setMaximized(!maximized)} className="conversation-detail-dialog session-chat-tool-dialog"
-    maxHeight={maximized?"calc(100dvh - 32px)":"min(90dvh, 960px)"} onClose={onClose}
+  return <Dialog dismissOnTap title="工具调用详情" size="image" maxWidth="88vw" maximized={maximized} onToggleMaximized={()=>setMaximized(!maximized)} className="conversation-detail-dialog session-chat-tool-dialog"
+    maxHeight={maximized?"calc(100dvh - 32px)":"66dvh"} onClose={onClose}
     actions={<div className="session-chat-tool-heading">
       <span className="session-chat-tool-name" title={name}>{toolName}</span>
       <span className="session-chat-tool-status" data-status={status} aria-live="polite">

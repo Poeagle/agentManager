@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -20,6 +20,10 @@ it.skipIf(process.platform === 'win32')('keeps the development backend running w
       setInterval(() => {}, 60_000);
     `);
     await writeFile(skill, 'initial-skill-reference');
+    await mkdir(join(root, 'scripts'));
+    for (const file of ['dev-watch.mjs', 'dev-source.mjs']) {
+      await copyFile(new URL(`../scripts/${file}`, import.meta.url), join(root, 'scripts', file));
+    }
     const server = spawn('npm', ['run', 'dev'], {
       cwd: root,
       env: { ...process.env, CHOKIDAR_USEPOLLING: 'true' },
@@ -33,7 +37,7 @@ it.skipIf(process.platform === 'win32')('keeps the development backend running w
     try {
       await vi.waitFor(() => expect(output).toContain('initial-skill-reference'), { timeout: 5_000 });
       await writeFile(skill, 'updated-skill-reference');
-      await new Promise(resolve => setTimeout(resolve, 1500));
+      await new Promise(resolve => setTimeout(resolve, 2500));
       expect(output).not.toContain('updated-skill-reference');
     } finally {
       if (server.pid) {

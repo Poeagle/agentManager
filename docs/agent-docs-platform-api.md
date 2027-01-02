@@ -1,5 +1,7 @@
 # `agent-docs` 全平台能力设计
 
+7.121.0 `upstream.insights` 支持 `interval=turn`、多选 `multi`、`origin` 及 `omittedRequests`。全局分析纳入 Codex 账号平台外回执；金额直接合计，保留原单位分项。见[用量统计标准和权限](../server/src/data/agent-skills/agent-docs/references/providers.md)。
+
 7.120.0 `upstream.insights` 新增 `scope=tab&agent=…&timeline=1`，按当前身份读取同一平台 agent 的输入、缓存轨迹与生命周期事件。仅接受时间范围，不接受其他维度筛选。`turn: true` 表示整轮结算。见[示例与限制](../server/src/data/agent-skills/agent-docs/references/providers.md)。
 
 7.119.0 `upstream.insights` 汇总、分组、趋势及明细包含 `costPerRequest`（完整同单位费用除以模型请求数，不可算时为 null）。

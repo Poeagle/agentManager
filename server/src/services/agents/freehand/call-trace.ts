@@ -38,6 +38,8 @@ export function readCallTrace(home: string, remote: string): CallTrace | undefin
           model: typeof model === 'string' && /^[\w./:@+\-]{1,128}$/.test(model) ? model : undefined,
           input: count(x.input_tokens),
           read: count(x.cached_tokens),
+          output: count(x.output_tokens),
+          tools: count(x.tool_calls) ?? undefined,
           ...(typeof x.cost_usd === 'number' && Number.isFinite(x.cost_usd) && x.cost_usd >= 0
             ? { cost: x.cost_usd, unit: 'USD' }
             : {}),

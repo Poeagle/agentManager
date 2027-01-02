@@ -727,7 +727,7 @@ describe('managed conversations',()=>{
       expect(marker.textContent).toBe('');
     }
     expect(screen.getAllByLabelText('进展完成时间').map(node=>node.getAttribute('datetime'))).toEqual(['2026-10-30T06:59:01Z']);
-    for(const time of screen.getAllByLabelText('进展完成时间'))expect(time).toHaveTextContent(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    for(const time of screen.getAllByLabelText('进展完成时间'))expect(time).toHaveTextContent(/^\d{4}-\d{2}-\d{2} · \d{2}:\d{2}:\d{2}$/);
     const final={id:'final-answer',role:'assistant',phase:'final',text:'最终结论：检查通过',turn_id:'turn',timestamp:null};
     act(()=>sockets[0].onmessage?.({data:JSON.stringify({type:'snapshot',messages:[{...progress,streaming:false},final],busy:false,stage:'idle',turn_id:'turn'})}));
     const completed=screen.getByRole('region',{name:'codex 进展'});

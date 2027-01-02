@@ -567,7 +567,7 @@ fn candidate(a: &V, r: &V, t: &V, id: Option<&str>) -> V {
         setting("model", MODEL),
         setting("service_tier", TIER),
         a[PROVIDER],
-        a[TURN],
+        if !string(&p["turn_id"]).trim().is_empty() { clip(&p["turn_id"], 200) } else { a[TURN].clone() },
         a[SESSION],
         a[AFTER],
         a[ORDINAL]

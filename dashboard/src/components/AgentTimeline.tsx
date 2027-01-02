@@ -1,3 +1,4 @@
+import { TableFrame } from './table/DataTable';
 import { useState } from 'react';
 import type { AgentTimeline as Timeline, TimelineEvent } from '../../../server/src/shared/request-insights';
 import { formatUsageTokens as tokens, usagePercent, numeric } from './usage-report-data';
@@ -20,7 +21,7 @@ const events: Record<TimelineEvent['kind'], string> = {
 const lines = [
   ['input', '总输入', '#3979db'],
   ['read', '缓存输入', '#169987'],
-  ['fresh', '非缓存输入', '#da8027'],
+  ['fresh', '非缓存输入', '#5084e0'],
 ] as const;
 const rate = (p: Point) => (p.input && p.read != null ? (p.read / p.input) * 100 : null);
 function changes(data: Point[]) {
@@ -30,27 +31,37 @@ function changes(data: Point[]) {
   for (let i = 1; i < data.length; i++) {
     const a = data[i - 1],
       b = data[i];
-    if (a.segment !== b.segment || a.turn !== b.turn) continue;
+    if (a.turn !== b.turn) continue;
     const x = rate(a),
       y = rate(b);
     if (a.input != null && b.input != null && a.input - b.input > drop.n)
       Object.assign(drop, { i, n: a.input - b.input });
     if (x != null && y != null && x - y > miss.n) Object.assign(miss, { i, n: x - y });
-    if (a.unit && a.unit === b.unit && a.cost != null && b.cost != null && b.cost - a.cost > expense.n)
+    if (a.cost != null && b.cost != null && b.cost - a.cost > expense.n)
       Object.assign(expense, { i, n: b.cost - a.cost });
   }
   return [drop, miss, expense].filter((item) => item.n > 0);
 }
-function series(data: Point[], key: (typeof lines)[number][0], max: number) {
-  return data
-    .map((p, i) => {
-      const n = p[key],
-        last = data[i - 1];
-      if (n == null) return '';
-      const cont = last && last.segment === p.segment && last[key] != null;
-      return `${cont ? 'L' : 'M'}${((1000 * i) / (data.length - 1)).toFixed(2)},${(150 - (150 * n) / max).toFixed(2)}${cont ? '' : 'h0.01'}`;
-    })
-    .join('');
+function curve(data: Point[], get: (p: Point) => number | null | undefined, max: number, area = false) {
+  let path = '',
+    lastX: number | undefined;
+  function close() {
+    if (area && lastX !== undefined) path += `L${lastX},150Z`;
+    lastX = undefined;
+  }
+  data.forEach((point, i) => {
+    const v = get(point),
+      x = (1000 * i) / (data.length - 1);
+    if (i && point.segment !== data[i - 1].segment) close();
+    if (v == null) {
+      close();
+      return;
+    }
+    path += `${lastX !== undefined ? 'L' : area ? `M${x},150L` : 'M'}${x},${150 - (150 * v) / max}h0.001`;
+    lastX = x;
+  });
+  close();
+  return path;
 }
 export function AgentTimeline({ timeline, timezone }: { timeline: Timeline; timezone: string }) {
   const { calls } = timeline;
@@ -66,6 +77,7 @@ export function AgentTimeline({ timeline, timezone }: { timeline: Timeline; time
     point = data[index];
   const unit = byTurn ? '轮' : '次请求';
   const max = Math.max(1, ...data.map((p) => p.input ?? 0));
+  const costMax = Math.max(0, ...data.map((p) => p.cost ?? 0));
   const highlight = changes(data);
   const marks = timeline.events.map((e) => {
     let lo = 0,
@@ -81,9 +93,9 @@ export function AgentTimeline({ timeline, timezone }: { timeline: Timeline; time
       label: events[e.kind] + (e.before && e.after ? ` · ${e.before} → ${e.after}` : ''),
     };
   });
-  const positioned = marks.filter((e) => e.index <= end && e.at >= data[0]?.at);
+  const positioned = marks.filter((e) => e.kind !== 'edit' && e.index <= end && e.at >= data[0]?.at);
   const before = data[index - 1];
-  const prior = before?.segment === point?.segment ? before : undefined;
+  const prior = before;
   return (
     <section aria-label="agent 轨迹" className="ri-timeline">
       <div className="ri-line">
@@ -133,18 +145,15 @@ export function AgentTimeline({ timeline, timezone }: { timeline: Timeline; time
                 ),
             )}
             {rate(point) != null && (
-              <span>
+              <span style={{ color: '#8047ca' }}>
                 缓存率{' '}
                 {index === focus && prior && rate(prior) != null ? `${usagePercent(rate(prior))} → ` : ''}
                 {usagePercent(rate(point))}
               </span>
             )}
             {point.cost != null && (
-              <span>
-                费用{' '}
-                {index === focus && prior?.cost != null && point.unit === prior.unit
-                  ? `${numeric(prior.cost)} → `
-                  : ''}
+              <span style={{ color: '#d96113' }}>
+                费用 {index === focus && prior?.cost != null ? `${numeric(prior.cost)} → ` : ''}
                 {numeric(point.cost)}
               </span>
             )}
@@ -171,6 +180,10 @@ export function AgentTimeline({ timeline, timezone }: { timeline: Timeline; time
                   select(Math.max(0, Math.min(end, jump[e.key])));
                 }
               }}
+              onPointerMove={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                select(Math.max(0, Math.min(end, Math.round(((e.clientX - r.left) * end) / r.width))));
+              }}
               onPointerDown={(e) => {
                 const rect = e.currentTarget.getBoundingClientRect();
                 select(Math.max(0, Math.min(end, Math.round(((e.clientX - rect.left) / rect.width) * end))));
@@ -186,17 +199,33 @@ export function AgentTimeline({ timeline, timezone }: { timeline: Timeline; time
                   preserveAspectRatio="none"
                   aria-hidden="true"
                 >
-                  {lines.map(([key, , color]) => (
+                  <path
+                    fill="#5084e04a"
+                    d={curve(data, (p) => (p.read != null ? p.input : null), max, true)}
+                  />
+                  <path fill="#169987a0" d={curve(data, (p) => p.read, max, true)} />
+                  <path
+                    fill="none"
+                    vectorEffect="non-scaling-stroke"
+                    stroke="#3979db"
+                    d={curve(data, (p) => p.input, max)}
+                  />
+                  <path
+                    fill="none"
+                    vectorEffect="non-scaling-stroke"
+                    stroke="#8047ca"
+                    strokeWidth="1.6"
+                    d={curve(data, rate, 100)}
+                  />
+                  {costMax > 0 && (
                     <path
-                      key={key}
-                      stroke={color}
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      vectorEffect="non-scaling-stroke"
                       fill="none"
-                      d={series(data, key, max)}
+                      vectorEffect="non-scaling-stroke"
+                      stroke="#d96113"
+                      strokeWidth="1.6"
+                      d={curve(data, (p) => p.cost, costMax)}
                     />
-                  ))}
+                  )}
                 </svg>
                 {positioned.map((e, i) => (
                   <span
@@ -207,23 +236,17 @@ export function AgentTimeline({ timeline, timezone }: { timeline: Timeline; time
                   />
                 ))}
                 <span className="ri-guide" style={{ left: `${(100 * index) / end}%` }} />
-                {lines.map(
-                  ([key, , color]) =>
-                    point[key] != null && (
-                      <i
-                        key={key}
-                        style={{
-                          left: `${(100 * index) / end}%`,
-                          bottom: `${(100 * point[key]) / max}%`,
-                          background: color,
-                        }}
-                      />
-                    ),
-                )}
+                <span className="ri-trace-values">
+                  <span>100%</span>
+                  {costMax > 0 && <span> | {numeric(costMax)}</span>}
+                </span>
               </div>
               <div className="ri-ticks">
-                <span>{time(data[0].at)}</span>
-                <span>{time(data[end].at)}</span>
+                {Array.from({ length: Math.min(5, data.length) }, (_, i) => (
+                  <span key={i}>
+                    第 {1 + Math.round((i * end) / Math.min(4, end))} {byTurn ? '轮' : '次'}
+                  </span>
+                ))}
               </div>
             </div>
           )}
@@ -231,44 +254,46 @@ export function AgentTimeline({ timeline, timezone }: { timeline: Timeline; time
       )}
       {!!marks.length && (
         <div className="ri-scroll">
-          <table aria-label="轨迹事件">
-            <thead>
-              <tr>
+          <TableFrame
+            pagination={false}
+            tableClassName=""
+            label="轨迹事件"
+            header={
+              <>
                 <th>事件</th>
                 <th>时间</th>
                 <th>前后总输入</th>
                 <th>前后缓存率</th>
-              </tr>
-            </thead>
-            <tbody>
-              {marks.reverse().map((e, i) => {
-                const a = data[e.index - 1],
-                  b = data[e.index];
-                return (
-                  <tr key={i} className={focus === e.index ? 'ri-mark-selected' : ''}>
-                    <td>
-                      {b ? (
-                        <button onClick={() => select(e.index)} title={e.label}>
-                          {e.label}
-                        </button>
-                      ) : (
-                        e.label
-                      )}
-                    </td>
-                    <td>{time(e.at)}</td>
-                    <td>
-                      {a?.input != null && b?.input != null ? `${tokens(a.input)} → ${tokens(b.input)}` : '—'}
-                    </td>
-                    <td>
-                      {a && b && rate(a) != null && rate(b) != null
-                        ? `${usagePercent(rate(a))} → ${usagePercent(rate(b))}`
-                        : '—'}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+              </>
+            }
+          >
+            {marks.reverse().map((e, i) => {
+              const a = data[e.index - 1],
+                b = data[e.index];
+              return (
+                <tr key={i} className={focus === e.index ? 'ri-mark-selected' : ''}>
+                  <td>
+                    {b ? (
+                      <button onClick={() => select(e.index)} title={e.label}>
+                        {e.label}
+                      </button>
+                    ) : (
+                      e.label
+                    )}
+                  </td>
+                  <td>{time(e.at)}</td>
+                  <td>
+                    {a?.input != null && b?.input != null ? `${tokens(a.input)} → ${tokens(b.input)}` : '—'}
+                  </td>
+                  <td>
+                    {a && b && rate(a) != null && rate(b) != null
+                      ? `${usagePercent(rate(a))} → ${usagePercent(rate(b))}`
+                      : '—'}
+                  </td>
+                </tr>
+              );
+            })}
+          </TableFrame>
         </div>
       )}
     </section>

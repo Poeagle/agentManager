@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState, Fragment, type ReactNode } from 'react';
+import { TableFrame, TableSpanningCell } from './table/DataTable';
+import { useEffect, useMemo, useRef, useState, Fragment, type ReactNode } from 'react';
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { fetchJSON, type CodexEngineBalance, type AuthStatus } from '../lib/api';
 import {
@@ -16,7 +17,7 @@ import { UsageRangePicker, shiftDate } from './UsageRangePicker';
 import { numeric, formatUsageTokens, usagePercent } from './usage-report-data';
 import './request-insights.css';
 
-import { RefreshCw, SlidersHorizontal, ChevronRight, ChevronDown } from 'lucide-react';
+import { RefreshCw, LockKeyhole, ChevronRight, ChevronDown } from 'lucide-react';
 import {
   units,
   metrics,
@@ -31,7 +32,9 @@ import {
   type Metric,
 } from './insight-metrics';
 import { InsightFilters, caption, type Filters } from './InsightFilters';
-import { currencyLabel, inCurrency } from './insight-costs';
+import { useDailyUsageScope } from '../lib/use-daily-user-usage';
+import { useQueryClient } from '@tanstack/react-query';
+import { TodayRows } from './TodayRows';
 import { AgentTimeline } from './AgentTimeline';
 import { Plot, pointLabel } from './InsightPlot';
 import { estimatedServerNow, displayTimeZone } from '../lib/display-clock';
@@ -57,9 +60,12 @@ function Reconciliation({
   const money = numeric;
   return (
     <div className="ri-scroll">
-      <table aria-label="每日对账">
-        <thead>
-          <tr>
+      <TableFrame
+        pagination={false}
+        tableClassName=""
+        label="每日对账"
+        header={
+          <>
             {[
               '日期',
               '上游请求',
@@ -73,29 +79,26 @@ function Reconciliation({
             ].map((t) => (
               <th key={t}>{t}</th>
             ))}
-          </tr>
-        </thead>
-        <tbody>
-          {days.map(({ date, requests, totalTokens, cost, actualCost }) => {
-            const p = local.get(date);
-            return (
-              <tr key={date}>
-                <td>{date}</td>
-                <td>{requests ?? '—'}</td>
-                <td>{p?.requests ?? '—'}</td>
-                <td>{totalTokens == null ? '—' : formatUsageTokens(totalTokens)}</td>
-                <td>{p ? value(p, 'total') : '—'}</td>
-                <td>{money(cost)}</td>
-                <td>{money(actualCost)}</td>
-                <td>
-                  {cost != null && cost > 0 && actualCost != null ? money(actualCost / cost) + '×' : '—'}
-                </td>
-                <td>{p ? value(p, 'cost') : '—'}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+          </>
+        }
+      >
+        {days.map(({ date, requests, totalTokens, cost, actualCost }) => {
+          const p = local.get(date);
+          return (
+            <tr key={date}>
+              <td>{date}</td>
+              <td>{requests ?? '—'}</td>
+              <td>{p?.requests ?? '—'}</td>
+              <td>{totalTokens == null ? '—' : formatUsageTokens(totalTokens)}</td>
+              <td>{p ? value(p, 'total') : '—'}</td>
+              <td>{money(cost)}</td>
+              <td>{money(actualCost)}</td>
+              <td>{cost != null && cost > 0 && actualCost != null ? money(actualCost / cost) + '×' : '—'}</td>
+              <td>{p ? value(p, 'cost') : '—'}</td>
+            </tr>
+          );
+        })}
+      </TableFrame>
     </div>
   );
 }
@@ -121,6 +124,8 @@ function useReport(params: URLSearchParams, enabled = true) {
 }
 type Props = {
   initialKey?: string;
+  model?: string;
+  fixed?: { range: Bounds; filters: Filters; title: string };
   lifetime?: boolean;
   scope?: Scope;
   agent?: string;
@@ -129,7 +134,6 @@ type Props = {
   wallet?: Partial<CodexEngineBalance>;
   onClose: () => void;
 };
-const entries = (f: Filters) => Object.entries(f) as [Group, string][];
 const titles = {
   upstream: '上游请求分析',
   platform: '全局分析',
@@ -142,8 +146,7 @@ function Delta({ current, prior, k }: { current: InsightMetrics; prior: InsightM
   if (
     a == null ||
     b == null ||
-    (/cost|million/i.test(k) &&
-      (current.unit !== prior.unit || current.priced !== current.requests || prior.priced !== prior.requests))
+    (/cost|million/i.test(k) && (current.priced !== current.requests || prior.priced !== prior.requests))
   )
     return <small>不可比</small>;
   const rate = k === 'hit' || k.endsWith('Rate');
@@ -161,6 +164,8 @@ function AnalysisGrid({
   report,
   group,
   openAgent,
+  onModel,
+  today,
   prior,
   onZoom,
   onSelect,
@@ -172,7 +177,9 @@ function AnalysisGrid({
   children: ReactNode;
   report: InsightReport;
   group: Dimension;
-  openAgent: (id: string) => void;
+  openAgent?: (id: string) => void;
+  onModel: (id: string) => void;
+  today: boolean;
   prior?: InsightReport;
   onZoom: (b: Bounds) => void;
   onSelect: (p: InsightPoint) => void;
@@ -200,8 +207,10 @@ function AnalysisGrid({
       group === 'time'
         ? report.points.map((p, i) => ({
             ...p,
-            id: String(p.at),
-            name: pointLabel(report, stamp, p, true),
+            id: `${p.at}:${i}`,
+            name:
+              (report.interval === 'turn' ? `第 ${report.count - report.points.length + i + 1} 轮 · ` : '') +
+              pointLabel(report, stamp, p, true),
             i,
           }))
         : (report.groups ?? []).map((g) => ({ ...g, i: null }));
@@ -234,20 +243,32 @@ function AnalysisGrid({
     </button>
   );
   const total = report.summary;
+  const daily = today && (group === 'account' || group === 'project' || group === 'model');
   return (
     <>
       <Plot report={report} lines={active} index={index} hover={locate} onSelect={onSelect} onZoom={onZoom} />
       {children}
-      <div className="ri-scroll ri-grid" ref={grid}>
-        <table aria-label="用量分布">
-          <thead>
-            <tr>
+      <div className="ri-scroll ri-grid" ref={grid} onPointerLeave={() => hover(null)}>
+        <TableFrame
+          pagination={false}
+          tableClassName=""
+          label="用量分布"
+          header={
+            <>
               <th aria-sort={k === 'time' ? (asc ? 'ascending' : 'descending') : undefined}>
-                {group === 'time' ? <>时间{sortButton('time')}</> : labels[group]}
+                {group === 'time' ? (
+                  <>
+                    {report.interval === 'turn' ? '轮次 · 时间' : '时间'}
+                    {sortButton('time')}
+                  </>
+                ) : (
+                  labels[group]
+                )}
               </th>
+              {daily && group === 'account' && <th>余额</th>}
               {columns.map((m) => (
                 <th key={m} aria-sort={m === k ? (asc ? 'ascending' : 'descending') : undefined}>
-                  <label title={m === 'perMillion' ? '每百万 Token 预估费用' : metrics[m]}>
+                  <label title={metrics[m]}>
                     <input
                       type="checkbox"
                       checked={lines.includes(m)}
@@ -262,9 +283,12 @@ function AnalysisGrid({
                 </th>
               ))}
               {!byTime && <th>请求占比</th>}
-            </tr>
+            </>
+          }
+          summary={
             <tr className="ri-sum">
               <td>{summaryLabel}</td>
+              {daily && group === 'account' && <td />}
               {columns.map((m) => (
                 <td key={m}>
                   {value(total, m)}
@@ -273,9 +297,12 @@ function AnalysisGrid({
               ))}
               {!byTime && <td>100%</td>}
             </tr>
-          </thead>
-          <tbody onPointerLeave={() => hover(null)}>
-            {rows.map((g) => (
+          }
+        >
+          {daily ? (
+            <TodayRows group={group} rows={rows} columns={columns} onModel={onModel} total={total.requests} />
+          ) : (
+            rows.map((g) => (
               <tr
                 key={g.id}
                 data-index={g.i ?? undefined}
@@ -293,19 +320,25 @@ function AnalysisGrid({
                     )
                   ) : (
                     <div className="ri-label">
-                      <span
-                        className="ri-name"
-                        title={
-                          ['session', 'agent', 'turn'].includes(group)
-                            ? `${g.name} · ${g.id}`
-                            : caption(report, group, g.id)
-                        }
-                      >
-                        {group === 'status'
-                          ? caption(report, group, g.id)
-                          : g.name.trim() || '未命名' + labels[group]}
-                      </span>
-                      {group === 'agent' && report.accessibleAgents?.includes(g.id) && (
+                      {group === 'model' ? (
+                        <button className="ri-name" onClick={() => onModel(g.id)}>
+                          {g.name}
+                        </button>
+                      ) : (
+                        <span
+                          className="ri-name"
+                          title={
+                            ['session', 'agent', 'turn'].includes(group)
+                              ? `${g.name} · ${g.id}`
+                              : caption(report, group, g.id)
+                          }
+                        >
+                          {group === 'status'
+                            ? caption(report, group, g.id)
+                            : g.name.trim() || '未命名' + labels[group]}
+                        </span>
+                      )}
+                      {openAgent && group === 'agent' && report.accessibleAgents?.includes(g.id) && (
                         <button aria-label={`${g.name} 全周期`} onClick={() => openAgent(g.id)}>
                           全周期
                         </button>
@@ -324,9 +357,9 @@ function AnalysisGrid({
                   </td>
                 )}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            ))
+          )}
+        </TableFrame>
         {!byTime && report.moreGroups && <small>只列前 500 组，可进一步筛选。</small>}
       </div>
     </>
@@ -334,88 +367,86 @@ function AnalysisGrid({
 }
 function RequestRows({ table }: { table: InsightReport }) {
   const [expanded, open] = useState('');
-  const columns: Metric[] = ['input', 'read', 'fresh', 'output', 'hit', 'total', 'cost', 'tools'];
+  const columns: Metric[] = ['requests', 'input', 'read', 'fresh', 'output', 'hit', 'total', 'cost', 'tools'];
   const stamp = clock(table.timezone);
   return (
     <div className="ri-scroll">
-      <table aria-label="请求明细">
-        <thead>
-          <tr>
+      <TableFrame
+        pagination={false}
+        tableClassName=""
+        label={table.interval === 'turn' ? '轮次明细' : table.settled ? '用量记录' : '请求明细'}
+        header={
+          <>
             <th>时间</th>
             <th>模型</th>
             <th>状态</th>
             {columns.map((k) => (
               <th key={k}>{metrics[k]}</th>
             ))}
-          </tr>
-        </thead>
-        <tbody>
-          {table.rows.map((r) => (
-            <Fragment key={r.id}>
-              <tr className="ri-clickable" onClick={() => open(expanded === r.id ? '' : r.id)}>
-                <td>
-                  <button aria-expanded={r.id === expanded} title={stamp(r.at)}>
-                    {expanded === r.id ? '⌄' : '›'} {stamp(r.at).slice(5)}
-                  </button>
+          </>
+        }
+      >
+        {table.rows.map((r) => (
+          <Fragment key={r.id}>
+            <tr className="ri-clickable" onClick={() => open(expanded === r.id ? '' : r.id)}>
+              <td>
+                <button aria-expanded={r.id === expanded} title={stamp(r.at)}>
+                  {expanded === r.id ? '⌄' : '›'} {r.settled ? '整轮结算 ' : ''} {stamp(r.at).slice(5)}
+                </button>
+              </td>
+              <td>{r.model ?? '—'}</td>
+              <td>
+                {r.status && r.status !== 'unknown' ? caption(table, 'status', r.status) : '—'} {r.http}
+              </td>
+              {columns.map((k) => (
+                <td key={k} title={String(r[k] ?? '—')}>
+                  {value(r, k)}
                 </td>
-                <td>{r.model ?? '—'}</td>
-                <td>
-                  {r.status && r.status !== 'unknown' ? caption(table, 'status', r.status) : '—'} {r.http}
-                </td>
-                {columns.map((k) => (
-                  <td key={k} title={String(r[k] ?? '—')}>
-                    {value(r, k)}
-                    {table.summary.mixed && r.unit && r[k] != null && /cost|million/i.test(k)
-                      ? ` ${r.unit}`
-                      : ''}
-                  </td>
-                ))}
-              </tr>
-              {expanded === r.id && (
-                <tr>
-                  <td colSpan={3 + columns.length}>
-                    <div className="ri-line ri-record">
-                      {(['key', ...facets] as const).map((k) => {
-                        const id = r[k];
-                        return id ? (
+              ))}
+            </tr>
+            {expanded === r.id && (
+              <tr>
+                <TableSpanningCell columnCount={3 + columns.length}>
+                  <div className="ri-line ri-record">
+                    {(['key', ...facets] as const).map((k) => {
+                      const id = r[k];
+                      return id ? (
+                        <span key={k}>
+                          {labels[k]} · {caption(table, k, id)}
+                        </span>
+                      ) : null;
+                    })}
+                  </div>
+                  <div className="ri-line ri-record">
+                    {(
+                      [
+                        'input',
+                        'read',
+                        'fresh',
+                        'write',
+                        'output',
+                        'reasoning',
+                        'tools',
+                        'cost',
+                        'ttft',
+                        'duration',
+                        'tps',
+                      ] as Metric[]
+                    ).map(
+                      (k) =>
+                        r[k] != null && (
                           <span key={k}>
-                            {labels[k]} · {caption(table, k, id)}
+                            {metrics[k]} {value(r, k)}
                           </span>
-                        ) : null;
-                      })}
-                    </div>
-                    <div className="ri-line ri-record">
-                      {(
-                        [
-                          'input',
-                          'read',
-                          'fresh',
-                          'write',
-                          'output',
-                          'reasoning',
-                          'tools',
-                          'cost',
-                          'ttft',
-                          'duration',
-                          'tps',
-                        ] as Metric[]
-                      ).map(
-                        (k) =>
-                          r[k] != null && (
-                            <span key={k}>
-                              {metrics[k]} {value(r, k)}
-                              {k === 'cost' && r.unit ? ` ${r.unit}` : ''}
-                            </span>
-                          ),
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              )}
-            </Fragment>
-          ))}
-        </tbody>
-      </table>
+                        ),
+                    )}
+                  </div>
+                </TableSpanningCell>
+              </tr>
+            )}
+          </Fragment>
+        ))}
+      </TableFrame>
     </div>
   );
 }
@@ -425,18 +456,22 @@ export function RequestInsights({
   agent,
   account,
   initialKey,
+  model,
+  fixed,
   wallet,
   name,
   onClose,
 }: Props) {
   const [inspect, openAgent] = useState<string>();
-  const [currency, chooseCurrency] = useState<string>();
-  const locked: Filters = agent ? { agent } : account ? { account } : {};
-  const [filters, setFilters] = useState<Filters>(initialKey ? { key: initialKey } : {});
-  const [panel, showPanel] = useState(false);
-  const [lines, setLines] = useState<Series[]>(defaultLines);
+  const [inspectModel, setModel] = useState<string>();
+  const personal = scope === 'mine' && !account && !model;
+  const free = !agent && !account && !initialKey && !model && scope !== 'mine';
+  const focus = useRef<HTMLDivElement>(null);
+  const locked = { agent, account, key: initialKey, model };
+  const [filters, setFilters] = useState<Filters>(fixed?.filters ?? {});
+  const [chosen, setLines] = useState<Series[]>();
   const [trajectory, showTrace] = useState(false);
-  const [group, setGroup] = useState<Dimension>('time');
+  const [group, setGroup] = useState<Dimension>(personal ? 'model' : 'time');
   const [unit, setUnit] = useState<Interval>('auto'),
     [zoom, setZoom] = useState<Bounds>(),
     [detail, select] = useState<InsightPoint>();
@@ -445,10 +480,27 @@ export function RequestInsights({
     [compare, toggle] = useState(false);
   const [custom, compareRange] = useState<{ from: string; to: string }>();
   const [now, tick] = useState(() => Math.floor(estimatedServerNow()));
+  const client = useQueryClient();
+  const user = client.getQueryData<AuthStatus>(['auth-status'])?.user;
+  const { queryKey } = useDailyUsageScope(user?.id ?? '');
+  useEffect(() => {
+    if (!personal && !agent) return;
+    return client.getQueryCache().subscribe((event) => {
+      if (
+        event.type === 'updated' &&
+        event.action.type === 'success' &&
+        (agent
+          ? event.query.queryKey[0] === 'tab-usage' && event.query.queryKey[1] === agent
+          : event.query.queryKey.length === queryKey.length &&
+            queryKey.every((part, i) => event.query.queryKey[i] === part))
+      )
+        tick(Math.floor(estimatedServerNow()));
+    });
+  }, [client, personal, queryKey, agent]);
   const [period, setPeriod] = useState(() => {
     const today = clock(displayTimeZone)(now).slice(0, 10);
     if (lifetime) return { from: '', to: '', rolling: false };
-    return agent || account || scope === 'mine'
+    return agent || account || initialKey || scope === 'mine'
       ? { from: today, to: today, rolling: false }
       : { from: '', to: '', rolling: true };
   });
@@ -457,7 +509,7 @@ export function RequestInsights({
     from: rolling ? now - 86400000 : from ? midnight(from, zone) : 0,
     until: to ? Math.min(now + 1, midnight(shiftDate(to, 1), zone)) : now + 1,
   });
-  const range = zoom ?? bounds(period.from, period.to, period.rolling);
+  const range = fixed?.range ?? zoom ?? bounds(period.from, period.to, period.rolling);
   const params = new URLSearchParams({
     scope,
     ...(group === 'time' ? {} : { group }),
@@ -471,12 +523,19 @@ export function RequestInsights({
     params.set('limit', '1');
     params.delete('interval');
     params.delete('group');
-  } else for (const [k, v] of entries({ ...filters, ...locked })) if (v) params.set(k, v);
+  } else {
+    const multi: Filters = {};
+    for (const [k, ids] of Object.entries(filters)) {
+      if (ids?.length === 1) params.set(k, ids[0]);
+      else if (ids?.length) multi[k as Group] = ids;
+    }
+    if (Object.keys(multi).length) params.set('multi', JSON.stringify(multi));
+    for (const [k, id] of Object.entries(locked)) if (id) params.set(k, id);
+  }
   const main = useReport(params);
-  const unitsWithCost = main.data?.summary.costByUnit;
-  const selectedUnit =
-    unitsWithCost?.find((item) => item.unit === currency)?.unit ?? unitsWithCost?.[0]?.unit;
-  const report = useMemo(() => main.data && inCurrency(main.data, selectedUnit), [main.data, selectedUnit]);
+  const report = main.data;
+  const filterOptions = useRef<InsightReport | undefined>(undefined);
+  if (report && !trajectory) filterOptions.current = report;
   const displayed = main.data?.dimension ?? 'time';
   const timezone = report?.timezone ?? zone,
     stamp = clock(timezone);
@@ -504,7 +563,8 @@ export function RequestInsights({
   }
   function apply(f: Filters) {
     reset();
-    showPanel(false);
+    setZoom(undefined);
+
     setFilters(f);
   }
   function dates(from: string, to: string, rolling: boolean) {
@@ -517,49 +577,91 @@ export function RequestInsights({
   const dims: Group[] = [
     'model',
     'project',
-    ...(agent ? [] : ['agent' as const]),
+    'agent',
     'account',
     'engine',
     'session',
-    'turn',
     'key',
     'upstream',
     'user',
-    'effort',
-    'status',
-    'context',
-    'cacheState',
+    'origin',
   ];
   const options = dims.filter(
     (k) =>
       k === group ||
-      (!locked[k] &&
-        (k === 'key' || k === 'upstream' ? !!report?.keys.length : !!report?.options[k]?.length)),
+      (!(k in locked && locked[k as keyof typeof locked]) &&
+        ((personal && ['model', 'project', 'account'].includes(k)) ||
+          (k === 'key' || k === 'upstream' ? !!report?.keys.length : !!report?.options[k]?.length))),
   );
-  const active = entries(filters),
-    title = titles[scope];
-  const root = account ? (name ?? account) : '清空筛选';
-  const canReconcile =
-    wallet?.dailyUsage?.length &&
-    ((initialKey && filters.key === initialKey && active.length === 1) || (account && !active.length)) &&
-    !zoom;
+  const title = titles[scope];
+  const canReconcile = wallet?.dailyUsage?.length && (initialKey || account) && !model && !zoom;
   const tabName = agent ? (report?.names?.agent?.[agent] ?? name) : undefined;
+  const scopeLabel =
+    fixed?.title ??
+    (agent
+      ? (tabName ?? 'agent')
+      : account
+        ? (name ?? account)
+        : initialKey
+          ? caption(report, 'key', initialKey)
+          : personal
+            ? '我的用量'
+            : '用量分析');
+  const today = clock(timezone)(now).slice(0, 10);
+  const periodLabel = !period.from ? '全周期' : period.from === today ? '今天' : period.from;
   return (
     <Dialog
       appearance="manager"
+      initialFocus={focus}
       size="report"
       maxHeight="92dvh"
-      maxWidth="min(1220px, 96vw)"
+      maxWidth="96vw"
       className="ri-dialog"
       title={title}
       hideTitle
       onClose={onClose}
       dismissOnTap={false}
       actions={
-        <div className="ri-toolbar">
-          {agent && (
+        <div className="ri-toolbar" ref={focus} tabIndex={-1}>
+          <strong title={scopeLabel}>{scopeLabel}</strong>
+          {!free && (
+            <span className="ri-lock">
+              <LockKeyhole size={12} />
+              {model && <b>{model}</b>}
+              {!fixed && !agent && periodLabel}
+            </span>
+          )}
+          {agent &&
+            !model &&
+            (['全周期', '今天'] as const).map((label) => (
+              <button
+                key={label}
+                aria-pressed={periodLabel === label}
+                onClick={() => {
+                  const day = label === '今天' ? stamp(estimatedServerNow()).slice(0, 10) : '';
+                  dates(day, day, false);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          {!trajectory && report && (
+            <small>
+              {report.truncated
+                ? '仅统计部分记录'
+                : report.limited
+                  ? '仅显示最近 2,000 个时间点'
+                  : report.interval === 'request'
+                    ? '每行 1 次模型请求'
+                    : report.interval === 'turn'
+                      ? '每行 1 轮 · 请求次数为轮内合计'
+                      : report.settled
+                        ? '含整轮结算 · 按结算时间'
+                        : ''}
+            </small>
+          )}
+          {agent && !model && (
             <div className="ri-tabs" role="group" aria-label="分析主题">
-              {tabName && <span title={tabName}>{tabName}</span>}
               <button aria-pressed={!trajectory} onClick={() => showTrace(false)}>
                 用量
               </button>
@@ -567,7 +669,7 @@ export function RequestInsights({
                 aria-pressed={trajectory}
                 onClick={() => {
                   reset();
-                  showPanel(false);
+
                   showTrace(true);
                 }}
               >
@@ -577,26 +679,15 @@ export function RequestInsights({
           )}
           <span className="ri-fill" />
           <div className="ri-controls">
-            {agent && (
-              <button
-                aria-pressed={!range.from}
-                onClick={() => {
-                  apply({});
-                  toggle(false);
-                  setUnit('auto');
-                  dates('', '', false);
-                }}
-              >
-                全周期
-              </button>
+            {free && (
+              <UsageRangePicker
+                {...period}
+                allowRolling
+                rolling24={period.rolling}
+                timezone={timezone}
+                onChange={dates}
+              />
             )}
-            <UsageRangePicker
-              {...period}
-              allowRolling
-              rolling24={period.rolling}
-              timezone={timezone}
-              onChange={dates}
-            />
             {!trajectory && (
               <>
                 <select
@@ -613,32 +704,11 @@ export function RequestInsights({
                     </option>
                   ))}
                 </select>
-                {unitsWithCost?.length ? (
-                  <select
-                    aria-label="费用币种"
-                    value={selectedUnit}
-                    onChange={(e) => chooseCurrency(e.target.value)}
-                  >
-                    {unitsWithCost.map(({ unit, cost }) => (
-                      <option key={unit} value={unit}>
-                        {currencyLabel(unit)} {numeric(cost)}
-                      </option>
-                    ))}
-                  </select>
-                ) : report?.summary.unit ? (
-                  <span>{currencyLabel(report.summary.unit)}</span>
-                ) : null}
-                <button aria-pressed={compare} onClick={() => toggle(!compare)}>
-                  对比上期
-                </button>
-                <button
-                  aria-expanded={panel}
-                  disabled={!report || main.isPlaceholderData}
-                  onClick={() => showPanel(!panel)}
-                >
-                  <SlidersHorizontal size={14} />
-                  筛选{active.length ? ` (${active.length})` : ''}
-                </button>
+                {free && (
+                  <button aria-pressed={compare} onClick={() => toggle(!compare)}>
+                    对比上期
+                  </button>
+                )}
               </>
             )}
             <button
@@ -646,8 +716,12 @@ export function RequestInsights({
               title="刷新"
               disabled={main.isFetching}
               onClick={() => {
+                if (zoom) {
+                  reset();
+                  setZoom(undefined);
+                }
                 tick(Math.floor(estimatedServerNow()));
-                if (zoom || (period.to && period.to < stamp(now).slice(0, 10))) void main.refetch();
+                if (fixed || zoom || (period.to && period.to < stamp(now).slice(0, 10))) void main.refetch();
               }}
             >
               <RefreshCw size={14} />
@@ -657,47 +731,18 @@ export function RequestInsights({
       }
     >
       <div className="ri-body" aria-busy={main.isFetching}>
-        {!trajectory && (account || active.length > 0 || zoom) && (
-          <div className="ri-line ri-path">
-            {active.length > 0 ? (
-              <button onClick={() => apply({})}>{root}</button>
-            ) : account ? (
-              <span>{root}</span>
-            ) : null}
-            {active.map(([k, id]) => (
-              <button
-                key={k}
-                aria-label={'移除' + labels[k]}
-                title={caption(report, k, id)}
-                onClick={() => {
-                  const next = { ...filters };
-                  delete next[k];
-                  apply(next);
-                }}
-              >
-                {labels[k]} · {caption(report, k, id)} ×
-              </button>
-            ))}
-            {zoom && (
-              <button
-                onClick={() => {
-                  reset();
-                  setZoom(undefined);
-                }}
-              >
-                还原缩放 · {stamp(zoom.from).slice(5, 16)} – {stamp(zoom.until - 1).slice(5, 16)}
-              </button>
-            )}
-          </div>
+        {free && filterOptions.current && (
+          <InsightFilters report={filterOptions.current} filters={filters} apply={apply} />
         )}
-        {panel && report && (
-          <InsightFilters
-            report={report}
-            filters={filters}
-            apply={apply}
-            close={() => showPanel(false)}
-            locked={locked}
-          />
+        {zoom && (
+          <button
+            onClick={() => {
+              reset();
+              setZoom(undefined);
+            }}
+          >
+            还原缩放 · {stamp(zoom.from).slice(5, 16)} – {stamp(zoom.until - 1).slice(5, 16)}
+          </button>
         )}
         {!trajectory && compare && (
           <div className="ri-line">
@@ -730,6 +775,12 @@ export function RequestInsights({
                     : '')}
           </div>
         )}
+        {!trajectory && !!report?.omittedRequests && (
+          <small role="status">
+            {report.omittedRequests} 次请求缺少{report.interval === 'turn' ? '轮次标识' : '逐笔回执'}
+            ，未计入本视图{report.interval !== 'turn' && agent ? '，可切换逐轮查看' : ''}
+          </small>
+        )}
         {main.isError ? (
           <p role="alert">
             用量分析加载失败，请检查权限或重试。<button onClick={() => void main.refetch()}>重试</button>
@@ -744,37 +795,34 @@ export function RequestInsights({
           )
         ) : !report.summary.requests ? (
           <p className="ri-empty" role="status">
-            所选范围内没有请求
+            {report.omittedRequests ? '所选粒度没有可核实的数据' : '所选范围内没有请求'}
           </p>
         ) : (
           <>
-            {report.truncated ? (
-              <small role="status">仅统计部分记录</small>
-            ) : report.limited ? (
-              <small role="status">仅显示最近 2,000 个时间点</small>
-            ) : null}
             <AnalysisGrid
               key={displayed + range.from + range.until + unit}
               report={report}
               group={displayed}
-              lines={lines}
+              lines={
+                chosen ??
+                (report.interval === 'request' ? defaultLines.filter((k) => k !== 'requests') : defaultLines)
+              }
               setLines={setLines}
-              openAgent={openAgent}
+              today={personal}
+              openAgent={free ? openAgent : undefined}
+              onModel={setModel}
               summaryLabel={
                 period.from && period.from === period.to && !zoom && period.from === stamp(now).slice(0, 10)
                   ? '今天合计'
                   : '合计'
               }
-              prior={
-                compare && valid && previous.data
-                  ? inCurrency(previous.data, selectedUnit ?? report.summary.unit)
-                  : undefined
-              }
+              prior={compare && valid && previous.data ? previous.data : undefined}
               onSelect={(p) => {
                 paginate(1);
-                select(p);
+                if (report.interval !== 'turn') select(p);
               }}
               onZoom={(b) => {
+                if (!free) return;
                 reset();
                 setZoom(b);
               }}
@@ -817,7 +865,8 @@ export function RequestInsights({
           <div className="ri-line ri-pages">
             <button aria-expanded={details} onClick={() => expand(!details)}>
               {details ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-              {report.settled ? '用量记录' : '请求明细'} · {table?.count ?? '—'}
+              {report.interval === 'turn' ? '轮次明细' : report.settled ? '用量记录' : '请求明细'} ·{' '}
+              {table?.count ?? '—'}
             </button>
             {detail && <button onClick={reset}>{stamp(detail.at).slice(5, 19)} ×</button>}
             <span className="ri-fill" />
@@ -843,6 +892,26 @@ export function RequestInsights({
               <RequestRows table={table} />
             ))}
         </>
+      )}
+      {inspectModel && (
+        <RequestInsights
+          scope={scope}
+          account={account}
+          initialKey={initialKey}
+          agent={agent}
+          model={inspectModel}
+          fixed={{
+            range,
+            filters: { ...filters, model: undefined },
+            title:
+              scopeLabel +
+              ' · ' +
+              (free
+                ? stamp(range.from).slice(5, 16) + ' – ' + stamp(range.until - 1).slice(5, 16)
+                : periodLabel),
+          }}
+          onClose={() => setModel(undefined)}
+        />
       )}
       {inspect && (
         <RequestInsights scope="tab" agent={inspect} lifetime onClose={() => openAgent(undefined)} />

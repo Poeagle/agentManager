@@ -71,14 +71,17 @@ function CodeView({text,language,wrap,fragment=false}:{text:string;language:stri
   </pre>;
 }
 
-// Only fold the toolbar into the section heading if every argument is still visible.
+// Decode the command exactly once. Keep additional arguments visible, and the original payload copyable.
 function commandView(fields:Fields|unknown[]|undefined) {
   if (!fields || Array.isArray(fields)) return;
   const command=fields.command??fields.cmd;
   const directory=fields.workdir??fields.cwd;
   if (!command || typeof command!=='string') return;
-  if (Object.keys(fields).length!==1+Number(directory!==undefined)) return;
-  if (directory===undefined || (typeof directory==='string' && directory)) return {command,directory};
+  const description=typeof fields.description==='string'?fields.description:undefined;
+  const options=Object.entries(fields).filter(([k,v])=>!(
+    (k===(fields.command!=null?'command':'cmd')) || (k==='description' && description) ||
+    (k===(fields.workdir!=null?'workdir':'cwd') && typeof v==='string' && v)));
+  return {command,directory:typeof directory==='string'?directory:undefined,description,options};
 }
 
 // Older servers supplied a separate, sometimes overlapping tail. Never join
@@ -111,14 +114,14 @@ export const ToolPayload=memo(function ToolPayload({title,value,summary,empty,st
   useEffect(()=>()=>pending.current?.abort(),[]);
   const detail=preview??(!status&&clipped?legacyPreview(fields,summary):undefined);
   const split=detail?.tail!==undefined&&full===undefined&&!raw;
-  const shell=detail?{command:full??detail.head,directory:detail.cwd}:status||clipped?undefined:commandView(fields);
+  const parsed=status?undefined:commandView(fields);
+  const shell=detail?{...parsed,command:full??detail.head,directory:detail.cwd??parsed?.directory}:clipped?undefined:parsed;
   const command=raw?undefined:shell;
   const canLoad=split && !!detail?.ref && !!loadCommand;
   const format=typeof value==='string' && !shell && !markdown;
   const formatted=useMemo(()=>format && text ? formatToolText(text) : text,[format,text]);
   const code=showingMarkdown?markdown.content:command?.command??formatted;
-  const embedded=!status && !shell && !clipped && fields && !Array.isArray(fields) && typeof (fields.command??fields.cmd)==='string';
-  const language=command?'shell':embedded?'tool-arguments':code && (/^\s*[{[]/.test(code)||/"[^"\n]+"[ \t]*:/.test(code))?'json':'';
+  const language=command?'shell':code && (/^\s*[{[]/.test(code)||/"[^"\n]+"[ \t]*:/.test(code))?'json':'' ;
   const Icon=command?SquareTerminal:status?TextAlignStart:ListFilter;
   const heading=command?'命令':title;
   const modeLabel=raw?(markdown?'预览':'命令'):detail?'参数预览':'原文';
@@ -160,6 +163,9 @@ export const ToolPayload=memo(function ToolPayload({title,value,summary,empty,st
     </div>
     {open && <div className="tool-payload" tabIndex={0}>
       {error && split && <p role="alert">{error}，已保留预览。</p>}
+      {command?.description && <strong className="tool-purpose">{command.description}</strong>}
+      {!!command?.options?.length && <div className="tool-options">{command.options.map(([key,v])=>
+        <span key={key}>{key==='timeout_s' && typeof v==='number' ? `超时 ${v} 秒` : `${key}: ${JSON.stringify(v)}`}</span>)}</div>}
       {command?.directory && <div className="tool-directory">
         <FolderOpen size={14} aria-label="工作目录"/><span>{command.directory}</span>
         <div className="conversation-code-actions"><CopyButton label="复制工作目录" text={command.directory}/></div>

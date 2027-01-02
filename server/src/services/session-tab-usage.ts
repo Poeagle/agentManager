@@ -52,10 +52,10 @@ const nativeIdSql = 'COALESCE(native_session_id,codex_session_id,claude_session_
 const environmentSql = "COALESCE(agent_environment_id,'native')";
 
 const tabQueries=new WeakMap<Database.Database,{layout:string;read:Database.Statement}>();
-function compileTabUsage(db:ReturnType<typeof getDb>):Database.Statement {
+export function lifetimeSourcesSql(db:ReturnType<typeof getDb>) {
   const agentIdSql='COALESCE(agent_id,cli_type,'+legacySessionAgentSql+')';
   const schemas=statisticsSchemas(db);
-  return db.prepare(`
+  return `
     WITH RECURSIVE tabs(id) AS (
       VALUES (@id)
       UNION
@@ -82,6 +82,10 @@ function compileTabUsage(db:ReturnType<typeof getDb>):Database.Statement {
         CROSS JOIN ${schema}.session_statistics_sources n ON n.source=p.source
         WHERE ${unboundNativeSource}`).join(' UNION ')}
     )
+    `;
+}
+function compileTabUsage(db:ReturnType<typeof getDb>):Database.Statement {
+  return db.prepare(`${lifetimeSourcesSql(db)}
     SELECT s.source,(SELECT a.summary FROM session_statistics_sources a WHERE a.source=s.source) AS summary,
       EXISTS (SELECT 1 FROM statistics_receipts r WHERE r.source=s.source AND r.inherited=1) AS inherited
     FROM sources s WHERE s.source IS NOT @current OR EXISTS (SELECT 1 FROM direct WHERE source=@current)

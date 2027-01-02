@@ -266,8 +266,8 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
     if(dimension==='project') await pending;
     const options={model:groups.map(g=>g.id),project:['work'],agent:['tab'],session:['native'],turn:['t'],engine:['e'],account:['a'],effort:['low'],context:['small'],cacheState:['命中']};
     const many=Array.from({length:20},(_,i)=>({id:'p'+i,name:'Project '+i,...metrics(50)}));
-    const mixed={mixed:true,cost:null,perMillion:null,costPerRequest:null,costByUnit:[{unit:'CNY',priced:200,cost:4,perMillion:2,costPerRequest:.02},{unit:'USD',priced:800,cost:8,perMillion:1,costPerRequest:.01}]};
-    const fees=dimension==='effort';
+    const mixed={mixed:true,cost:12,perMillion:null,costPerRequest:null,costByUnit:[{unit:'CNY',priced:200,cost:4,perMillion:2,costPerRequest:.02},{unit:'USD',priced:800,cost:8,perMillion:1,costPerRequest:.01}]};
+    const fees=dimension==='engine';
     await route.fulfill({json:{points:fees?points.map(p=>({...p,...mixed})):points,summary:{...metrics(1000),...(fees?mixed:{})},options,accessibleAgents:['tab'],names:{agent:{tab:'UI'}},
       groups:dimension==='project'?many:fees?[{...metrics(1000),...mixed,id:'low',name:'low'}]:dimension==='agent'?[{...metrics(1000),id:'tab',name:'UI'}]:groups,
       keys:[],rows:[],count:1000,page:1,interval:'hour',timezone:'Asia/Shanghai'}});
@@ -280,8 +280,8 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   await expect(grid.getByRole('row')).toHaveCount(12);
   await expect(globalAnalysis.locator('.ri-sum')).toContainText('92%');
   await expect(globalAnalysis.locator('.ri-sum')).toContainText('1,000');
-  await expect(globalAnalysis.locator('.ri-sum')).toContainText('0.01');
-  await expect(trend.locator('.ri-combo')).toHaveCount(2);
+  await expect(globalAnalysis.locator('.ri-sum')).toContainText('10');
+  await expect(trend.locator('.ri-combo')).toHaveCount(1);
   await expect(trend.locator('[data-series="read"]')).toBeVisible();
   await page.setViewportSize({width:1366,height:900});
   await trend.press('ArrowRight');
@@ -297,7 +297,7 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   await expect(line).toContainText('432K');
   await expect(line).toContainText('0.48');
   await expect(line).toContainText('88%');
-  await expect(trend.locator('.ri-cursor')).toHaveCount(2);
+  await expect(trend.locator('.ri-cursor')).toHaveCount(1);
   await globalAnalysis.screenshot({path:test.info().outputPath('combined.png')});
   for(const k of ['输出','请求次数','缓存读取','未缓存输入'])await metric(k).uncheck();
   await expect(trend.locator('.ri-combo')).toHaveCount(1);
@@ -318,6 +318,9 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
     await globalAnalysis.screenshot({path:test.info().outputPath(`requests-${width}.png`)});
   }
   await grid.getByText('Atlas',{exact:true}).click();
+  await expect(page.getByRole('dialog',{name:'全局分析'}).last().locator('.ri-lock')).toContainText('Atlas');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog',{name:'全局分析'})).toHaveCount(1);
   await expect(globalAnalysis.locator('.ri-path')).toHaveCount(0);
   const dims=globalAnalysis.getByRole('group',{name:'分组维度'});
   await expect.soft(dims).not.toContainText('模型请求 · 按',{timeout:100});
@@ -332,18 +335,22 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   } finally {resume();}
   await expect(globalAnalysis.getByRole('columnheader').first()).toHaveText('项目');
   expect.soft(await stable()).toEqual(initial);
-  await dims.getByRole('button',{name:'推理档位'}).click();
-  await expect(globalAnalysis.getByLabel('费用币种')).toContainText('人民币 4');
-  await globalAnalysis.getByLabel('费用币种').selectOption('USD');
-  await expect(globalAnalysis.locator('.ri-sum')).toContainText('≈8');
-  await expect(grid).toContainText('0.01');
-  await globalAnalysis.getByLabel('费用币种').selectOption('CNY');
-  await expect(globalAnalysis.locator('.ri-sum')).toContainText('≈4');
-  await expect(grid).toContainText('0.02');
+  await expect(dims).not.toContainText(/推理档位|缓存状态/);
+  await expect(globalAnalysis.getByLabel('费用币种')).toHaveCount(0);
+  await dims.getByRole('button',{name:'引擎',exact:true}).click();
+  await expect(globalAnalysis.locator('.ri-sum')).toContainText('12');
+  const filters=globalAnalysis.getByRole('group',{name:'用量筛选'});
+  await filters.getByRole('button',{name:'模型筛选'}).click();
+  await filters.getByLabel('Atlas').check();
+  const multi=page.waitForRequest(req=>new URL(req.url()).searchParams.get('multi')===JSON.stringify({model:['Atlas','Nova']}));
+  await filters.getByLabel('Nova').check();await multi;
+  await filters.getByRole('button',{name:'模型筛选'}).click();
+  await expect(filters).toContainText('+1');
+  await filters.getByRole('button',{name:'重置'}).click();
   await expect(globalAnalysis.getByRole('slider')).toBeVisible();
   await dims.getByRole('button',{name:'agent',exact:true}).click();
   await globalAnalysis.getByRole('button',{name:'UI 全周期'}).click();
-  await expect(page.getByRole('dialog',{name:'agent 用量分析'}).getByRole('button',{name:/时间范围.*全部历史/})).toBeVisible();
+  await expect(page.getByRole('dialog',{name:'agent 用量分析'}).getByRole('button',{name:"全周期",exact:true})).toBeVisible();
   await page.getByRole('button',{name:'关闭agent 用量分析'}).click();
   await globalAnalysis.getByRole('button',{name:'关闭全局分析'}).click();
   await page.unroute(endpoint);
@@ -720,7 +727,7 @@ test('shows disk capacity and progressive directory sizes, and stops polling on 
   const dialog=page.getByRole('dialog',{name:'Disk usage'});
   await expect(dialog.getByText(/已用 .*总量 .*可用/)).toBeVisible();
   await expect(dialog.getByText(/扫描中/)).toBeVisible();
-  await expect(dialog.getByText('3.0 GiB')).toBeVisible();
+  await expect(dialog.getByText('3.0 GiB',{exact:true})).toBeVisible();
   await page.setViewportSize({width:820,height:720});
   await expect(dialog).toBeVisible();
   expect(await dialog.locator('.disk-usage-table').evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true);
@@ -735,7 +742,7 @@ test('shows disk capacity and progressive directory sizes, and stops polling on 
   await expect(dialog.getByText('未找到可读取的子目录')).toBeVisible();
   expect(queries.at(-1)?.get('path')).toBe(child);
   await dialog.getByRole('button',{name:'Up'}).click();
-  await expect(dialog.getByText('3.0 GiB')).toBeVisible();
+  await expect(dialog.getByText('3.0 GiB',{exact:true})).toBeVisible();
   finish=false;
   await dialog.getByRole('button',{name:'Refresh'}).click();
   await expect(dialog.getByText(/扫描中/)).toBeVisible();

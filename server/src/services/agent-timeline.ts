@@ -50,15 +50,14 @@ export function retainTrace(
     );
 }
 
-type Sample = CallReading & { source: string; engine?: string; turn?: true };
-export function agentTimeline(
-  q: InsightQuery,
-  ctx: AgentContext,
-  facts: Fact[],
-  partial: boolean,
-): AgentTimeline {
-  const engine = agentForSession(ctx.session).descriptor.id;
-  const { db, key: current, owner } = reportSource(ctx)!;
+// Use the same binding, ownership and retention checks for usage and context evolution.
+export function* observedTraces(q: InsightQuery, ctx: AgentContext, current: string) {
+  yield {
+    source: current,
+    engine: agentForSession(ctx.session).descriptor.id,
+    trace: trace(ctx),
+    events: [] as TimelineEvent[],
+  };
   const rows = getDb()
     .prepare(
       `SELECT source,events,trace FROM tab_usage_transitions
@@ -71,6 +70,26 @@ export function agentTimeline(
       current,
       q.from,
     ) as Iterable<{ source: string; events: string; trace: string | null }>;
+  for (const row of rows) {
+    const { engine, events } = JSON.parse(row.events) as { engine: string; events: TimelineEvent[] };
+    yield {
+      source: row.source,
+      engine,
+      events,
+      trace: row.trace ? (JSON.parse(row.trace) as CallTrace) : undefined,
+    };
+  }
+}
+
+type Sample = CallReading & { source: string; engine?: string; turn?: true };
+export function agentTimeline(
+  q: InsightQuery,
+  ctx: AgentContext,
+  facts: Fact[],
+  partial: boolean,
+): AgentTimeline {
+  const engine = agentForSession(ctx.session).descriptor.id;
+  const { db, key: current, owner } = reportSource(ctx)!;
   const samples: Sample[] = [],
     events: TimelineEvent[] = [];
   const engines = new Map([[current, engine]]),
@@ -112,16 +131,14 @@ export function agentTimeline(
     detailed.add(source);
     for (const call of series.calls) if (inside(call)) samples.push({ ...call, source, engine });
   }
-  append(current, engine, trace(ctx));
-  for (const row of rows) {
+  for (const entry of observedTraces(q, ctx, current)) {
     if (engines.size > 64) {
       limited = true;
       break;
     }
-    const meta = JSON.parse(row.events);
-    engines.set(row.source, meta.engine);
-    events.push(...meta.events.filter(inside));
-    if (row.trace) append(row.source, meta.engine, JSON.parse(row.trace));
+    engines.set(entry.source, entry.engine);
+    events.push(...entry.events.filter(inside));
+    append(entry.source, entry.engine, entry.trace);
   }
   // Prefer observed calls for a source; never add its settlements to the same series.
   for (const f of facts) {

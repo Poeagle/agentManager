@@ -1316,3 +1316,30 @@ it('sends compact inventory for cold files and preserves changed, removed, repla
  expect(calls.mock.calls.length-race).toBe(3);
  expect((await collect()).rows[0].tokens.total_tokens).toBe(2600);
 });
+
+it('includes external account events by original time and turn in admin analytics only',async()=>{
+ const {readInsights,parseInsights}=await import('../src/services/request-insights.js');
+ const db=getDb();
+ const add=db.prepare(`INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,model,tokens,at) VALUES('native',?,'2026-01-02','/home/cli/work','gpt-6.1-sol',?,?)`);
+ for(const [i,t] of ['t1','t1','t2'].entries())add.run('test'+i,JSON.stringify({_session:'external',_turn:t,input_tokens:12,cached_input_tokens:10,output_tokens:2,total_tokens:14}),`2026-01-02T00:0${i}:00Z`);
+ const q=parseInsights({scope:'platform',interval:'turn',group:'user',from:String(Date.parse('2026-01-02')),until:String(Date.parse('2026-01-03'))})!;
+ const view={viewer:'fixture'};
+ const report=readInsights(q,view);
+ expect(report.points.map(p=>p.requests)).toEqual([2,1]);
+ expect(report.groups[0]).toMatchObject({name:'cli',requests:3,total:42});
+ expect(JSON.stringify(report)).not.toContain('/home/');
+ expect(readInsights({...q,interval:'minute'},view).points).toHaveLength(3);
+ expect(readInsights({...q,scope:'mine'},view).summary.requests).toBe(0);
+});
+
+it('matches account receipts only by scoped request identity; a reused ID cannot erase another account',async()=>{
+ const {dailyLedger}=await import('../src/services/agents/codex/daily-ledger.js');
+ const {usageRequestKey}=await import('../src/services/agents/codex/usage-storage.js');
+ const db=getDb(), start=Date.parse('2026-02-02'),id=usageRequestKey('r')!;
+ const add=db.prepare(`INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,model,tokens,at) VALUES(?,?,'2026-02-02','/home/cli/work','gpt-6.1-sol',?,?)`);
+ for(const account of ['native','account:second'])add.run(account,id,JSON.stringify({_session:'same',_turn:'turn-'+account,input_tokens:12,cached_input_tokens:10,output_tokens:2,total_tokens:14}),new Date(start).toISOString());
+ const platform={id:'one',at:start,key:'',requests:1,account:'native',session:'same',tokens:{total_tokens:14},turn:undefined};
+ const rows=[...dailyLedger.externalReceipts(db,{start,end:start+1000,limit:10},new Map([['r',platform]]))];
+ expect(rows.map(r=>r.account)).toEqual(['account:second']);
+ expect(platform.turn).toBe('turn-native');
+});

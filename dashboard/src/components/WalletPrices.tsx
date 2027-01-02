@@ -1,3 +1,4 @@
+import {TableSpanningCell} from './table/DataTable';
 import type {ReactNode} from 'react';
 import type {AgentModelPricing,UpstreamKey} from '../lib/api';
 import {TableFrame} from './table/DataTable';
@@ -44,7 +45,7 @@ export function WalletPrices({provider,rate,summary}:{provider:UpstreamKey;rate?
           <td>{amount(rates.input)}</td><td>{amount(rates.cached)}</td><td>{amount(rates.output)}</td>
           {writes && <><td>{amount(rates.cache_write_5m)}</td><td>{amount(rates.cache_write_1h)}</td></>}
         </tr>;
-      }) : <tr key={model}><td>{model}</td><td colSpan={writes?6:4}>暂无报价</td></tr>)}
+      }) : <tr key={model}><td>{model}</td><TableSpanningCell columnCount={writes?6:4}>暂无报价</TableSpanningCell></tr>)}
     </TableFrame>
   </div>;
 }

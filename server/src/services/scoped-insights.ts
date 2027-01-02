@@ -3,6 +3,7 @@ import { CREDITS_PER_USD } from './session-usage-report.js';
 import type { Fact } from './request-insights.js';
 import type { AgentContext } from './agents/types.js';
 import { agentForSession, dailyLedger, usageEnvironments } from './agents/index.js';
+import { observedTraces } from './agent-timeline.js';
 import { getDb } from '../db/index.js';
 import { statisticsSchemas } from '../db/statistics-database.js';
 import { sessionPresenter } from './session-labels.js';
@@ -11,6 +12,7 @@ import { ownedToday, sidebarAgents, visibleEngines } from './user-daily-usage.js
 import { projectBindings } from './daily-usage-bindings.js';
 import { dailyActor, dailyAttribution } from './daily-usage-facts.js';
 import { reportSource } from './session-statistics.js';
+import { lifetimeSourcesSql } from './session-tab-usage.js';
 import { tabUsageSourcesSql } from './session-usage-report.js';
 import { receiptDigest, unindexedGatewayReceipt } from './agents/gateway-receipts.js';
 import { apiUsageHistory } from './agents/api-usage-history.js';
@@ -75,12 +77,20 @@ function keyWindows() {
 // Receipt attribution alone does not grant access to a tab or its saved label.
 export function insightAgents(facts: Fact[], viewer?: string) {
   const agents: Record<string, string> = Object.create(null);
-  const ids = [...new Set(facts.flatMap(f => f.agent ? [f.agent] : []))];
+  const ids = [...new Set(facts.flatMap((f) => (f.agent ? [f.agent] : [])))];
   if (!viewer || !ids.length) return { agents, accessibleAgents: [] };
-  const sessions = getDb().prepare(`SELECT id, project_id, created_by_user_id, mode, substr(task,1,160) task
-    FROM sessions WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)) as {
-      id: string; project_id: string | null; created_by_user_id: string | null; mode: string; task: string;
-    }[];
+  const sessions = getDb()
+    .prepare(
+      `SELECT id, project_id, created_by_user_id, mode, substr(task,1,160) task
+    FROM sessions WHERE id IN (SELECT value FROM json_each(?))`,
+    )
+    .all(JSON.stringify(ids)) as {
+    id: string;
+    project_id: string | null;
+    created_by_user_id: string | null;
+    mode: string;
+    task: string;
+  }[];
   const allowed = readableSessionLevels(viewer, sessions);
   const present = sessionPresenter(viewer);
   for (const session of sessions) {
@@ -112,6 +122,8 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
   const params = { owner: viewer, start: q.from, end: q.until, limit: cap + 1 };
   const schemas = statisticsSchemas(db);
   let native: Iterable<Native>;
+  let uncovered = 0,
+    incomplete = false;
   if (tab) {
     const current = context && reportSource(context);
     if (!current || !context || context.session.id !== q.agent)
@@ -121,11 +133,12 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
       owner: current.owner,
       project: context.session.project_id ?? null,
       tab: q.agent,
+      id: q.agent,
       current: current.key,
     };
     native = db
       .prepare(
-        `${tabUsageSourcesSql} ${schemas
+        `${q.timeline ? tabUsageSourcesSql : lifetimeSourcesSql(db) + ', tab_sources AS (SELECT source FROM sources)'} ${schemas
           .map(
             (
               s,
@@ -139,33 +152,114 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
     const adapter = agentForSession(context.session);
     const turns = adapter.statistics.settledTurns?.(context);
     if (turns === null) throw Object.assign(new Error('Settlements unavailable'), { statusCode: 503 });
-    // A settlement is not a request. Keep this source exclusive to the agent report.
     const settled =
       db.prepare(`SELECT source,j.key idx,j.value fact FROM retained_usage_turns h CROSS JOIN json_each(h.turns) j
    WHERE h.tab=@tab AND h.project IS @project AND h.owner IS @owner AND h.source<>@current
    UNION ALL SELECT @current,key,value FROM json_each(@turns) LIMIT @limit`);
+    const bySource = new Map<string, Fact[]>();
+    let records = 0;
     for (const row of settled.iterate({ ...scope, turns: JSON.stringify(turns ?? []) }) as Iterable<{
       source: string;
       idx: number;
       fact: string;
     }>) {
+      if (++records > cap) {
+        incomplete = true;
+        break;
+      }
       const t = JSON.parse(row.fact),
         at = Date.parse(t.item_at);
-      if (at >= q.from && at < q.until)
-        facts.push({
-          id: receiptDigest(row.source, row.idx).slice(0, 24),
-          at,
-          settled: true,
-          source: q.timeline ? row.source : undefined,
-          agent: q.agent,
-          session: row.source === current.key ? (context.nativeId ?? undefined) : undefined,
-          key: '',
-          requests: t.requests,
-          tools: t.tool_calls,
-          tokens: t.tokens ?? {},
-          cost: t.cost ?? undefined,
-        });
+      if (!Number.isFinite(at)) {
+        incomplete = true;
+        continue;
+      }
+      if (!bySource.has(row.source)) bySource.set(row.source, []);
+      bySource.get(row.source)!.push({
+        id: receiptDigest(row.source, row.idx).slice(0, 24),
+        at,
+        settled: true,
+        source: q.timeline ? row.source : undefined,
+        agent: q.agent,
+        session:
+          row.source === current.key
+            ? (context.nativeId ?? undefined)
+            : receiptDigest(row.source, 'session').slice(0, 24),
+        key: '',
+        requests: t.requests,
+        tools: t.tool_calls,
+        tokens: t.tokens ?? {},
+        cost: t.cost ?? undefined,
+      });
     }
+    // A final reply counts *attempts*. The trace only contains observed calls. Check the
+    // complete source before applying a time filter: a turn can span several buckets.
+    const inside = (at: number) => at >= q.from && at < q.until;
+    if (!q.timeline && q.interval !== 'turn' && (turns !== undefined || bySource.size)) {
+      for (const { source, engine, trace } of observedTraces(q, context, current.key)) {
+        if (!trace?.calls.length || trace.calls.some((c) => c.turn)) continue;
+        const rows = bySource.get(source) ?? [];
+        if (source !== current.key && !rows.length) continue;
+        const fine = q.interval === 'request' || q.interval === 'minute';
+        if (trace.limited && !fine) continue;
+        const calls = trace.calls;
+        const last = rows.at(-1)?.at;
+        const closed = last == null ? [] : calls.filter((c) => c.at <= last);
+        const expected = rows.reduce((n, r) => n + r.requests, 0);
+        const missing = Math.max(0, expected - closed.length);
+        const mismatch =
+          rows.length &&
+          rows.every((r) => r.tokens.total_tokens != null) &&
+          rows.reduce((n, r) => n + r.tokens.total_tokens!, 0) !==
+            closed.reduce((n, c) => n + (c.input ?? 0) + (c.output ?? 0), 0);
+        // A coarse view can keep actual settlements, but cannot silently replace them
+        // with an incomplete scan. Include live calls beyond the last closing reply.
+        const fallback = !fine && (missing > 0 || mismatch || closed.length > expected);
+        if (!fallback) {
+          bySource.delete(source);
+          if (trace.limited || mismatch) incomplete = true;
+          if (missing && rows.some((r) => inside(r.at))) {
+            if (
+              rows.every((r) => inside(r.at)) &&
+              closed.every((c) => inside(c.at)) &&
+              !q.model &&
+              !q.multi &&
+              !q.session
+            )
+              uncovered += missing;
+            else incomplete = true;
+          }
+        }
+        for (const [i, c] of calls.entries()) {
+          if (!inside(c.at) || (fallback && last != null && c.at <= last)) continue;
+          if (facts.length > cap) break;
+          facts.push({
+            id: receiptDigest(source, `call:${i}:${c.at}`).slice(0, 24),
+            at: c.at,
+            requests: 1,
+            agent: q.agent,
+            engine,
+            model: c.model,
+            project: permitted(context.session.project_id),
+            tools: c.tools,
+            // The journal records completion, not a gateway start. Do not infer streaming or TTFT.
+            timing: { duration: c.duration, status: c.status, retry: c.retry },
+            session:
+              source === current.key
+                ? (context.nativeId ?? undefined)
+                : receiptDigest(source, 'session').slice(0, 24),
+            key: '',
+            tokens: {
+              input_tokens: c.input,
+              cached_input_tokens: c.read,
+              output_tokens: c.output ?? null,
+              total_tokens: c.input != null && c.output != null ? c.input + c.output : null,
+            },
+            cost: c.cost != null && c.unit ? { amount: c.cost, unit: c.unit } : undefined,
+          });
+        }
+      }
+    }
+    for (const rows of bySource.values()) for (const row of rows) if (inside(row.at)) facts.push(row);
   } else {
     // Reuse the sender evidence used by the daily totals, before building any facets.
     const lookups = schemas.map(
@@ -185,6 +279,7 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
       )
       .iterate(params) as Iterable<Native>;
   }
+  const indexed: [string, Fact][] = [];
   for (const r of native) {
     const f = JSON.parse(r.fact);
     const writes = Array.isArray(f.cache_write_tokens)
@@ -197,7 +292,7 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
       requests: 1,
       tools: r.tools,
       engine: r.engine,
-      account: account(r.engine, r.environment),
+      account: global && r.engine === dailyLedger.agent ? r.environment : account(r.engine, r.environment),
       session: r.session,
       agent: r.agent ?? undefined,
       project: permitted(r.project),
@@ -209,6 +304,7 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
       cost: f.cost ?? undefined,
       key: f.cost?.basis === 'api' ? (inventory?.resolve(r.environment, r.at) ?? '') : '',
     });
+    if (global && r.engine === dailyLedger.agent) indexed.push([r.id, facts.at(-1)!]);
     if (facts.length > cap) break;
   }
   if (!tab && db.prepare("SELECT 1 FROM sqlite_master WHERE name='subscription_receipts'").get()) {
@@ -238,6 +334,15 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
       });
     }
   }
+  if (global) {
+    for (const f of facts) f.origin = f.agent || f.user ? '平台内' : '未确认';
+    for (const f of dailyLedger.externalReceipts(db, params, indexed)) {
+      f.account = account(dailyLedger.agent, f.account!);
+      facts.push(f);
+    }
+  }
+  // Match ledger identities before resolving shared display accounts.
+  for (const [, f] of indexed) f.account = account(dailyLedger.agent, f.account!);
   // Use the same reference denomination as the daily label, before summing.
   for (const row of facts) {
     const c = row.cost;
@@ -285,5 +390,5 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
     if (f.agent && channels.has(f.agent)) names.agent![f.agent] = channels.get(f.agent)!;
     if (q.account && f.account === (groups.get(q.account) ?? q.account)) f.account = q.account;
   }
-  return { keys, names, facts, partial, accessibleAgents };
+  return { keys, names, facts, partial: partial || incomplete, accessibleAgents, uncovered };
 }

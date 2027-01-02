@@ -14,11 +14,11 @@ it('converts Credits to USD and leaves unknown prices unknown',()=>{
  expect(formatEstimatedTokenCost(null,'USD',false)).toBe('—');
 });
 
-it('keeps currencies separate, converts credits once and groups before rounding',()=>{
+it('combines raw amounts, converts credits once and groups before rounding',()=>{
  const costs=[{unit:'CNY',amount:0,complete:true},{unit:'credits',amount:25,complete:true},
   {unit:'EUR',amount:null,complete:false},{unit:'USD',amount:0.125,complete:true}];
  expect(compactUsageCosts(costs).map(({unit,amount,complete})=>[unit,amount,complete])).toEqual([
-  ['CNY',0,true],['USD',1.125,true],['EUR',null,false],
+  ['USD',1.125,false],
  ]);
  expect(formatEstimatedTokenCost(0,'EUR',true)).toBe('0.00*');
  expect(formatEstimatedTokenCost(0.003,'EUR',false)).toBe('<0.01');

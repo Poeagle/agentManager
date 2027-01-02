@@ -584,7 +584,7 @@
   min-height: 28px;
   padding: 0 2px;
   font-size: var(--text-ui-12);
-  font-weight: 400;
+  font-weight: 600;
 }
 .phone-account-slot:empty,
 .phone-account-slot:not(:empty) + .phone-account-name {
@@ -641,7 +641,7 @@
   font-style: normal;
 }
 .phone-agent-usage :is(strong, b, em), .phone-usage-footer .phone-context-usage {
-  font-weight: 400;
+  font-weight: 600;
 }
 .phone-agent-usage, .phone-context-usage {
   text-align: center;

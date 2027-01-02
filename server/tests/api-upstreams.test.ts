@@ -1187,4 +1187,7 @@ it('limits personal insights to the authenticated actor without returning the ad
  expect((await get('scope=tab&agent=other')).statusCode).toBe(404);
  expect((await get('scope=tab&agent=other&timeline=1')).statusCode).toBe(404);
  expect((await get('scope=mine&timeline=1')).statusCode).toBe(400);
+ const multi=(f:object)=>get('scope=mine&multi='+encodeURIComponent(JSON.stringify(f)));
+ expect((await multi({model:['mine','hidden']})).json().summary.requests).toBe(1);
+ expect((await multi({user:[admin]})).statusCode).toBe(400);
 });

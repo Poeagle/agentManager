@@ -1,5 +1,5 @@
 import {usePhoneCardDismissals} from '../lib/phone-card-dismissals';
-import {PhoneAgentUsage,PhoneContextUsage} from './PhoneUsage';
+import {PhoneContextUsage} from './PhoneUsage';
 import { phoneTimeSeparators } from '../lib/phone-time';
 import {useTouchPhone} from '../lib/phone-workspace';
 import {ProgramCard} from './ProgramResults';
@@ -36,7 +36,7 @@ import {
   type NativeCompaction,
 } from "../lib/use-conversation-compaction";
 import { ConversationCompactionStatus } from "./ConversationCompactionStatus";
-import { ConversationControls } from "./ConversationControls";
+import { AgentLifetime, ConversationControls } from "./ConversationControls";
 import { ConversationCacheDropGroup } from "./ConversationCacheDrop";
 import {currentUsageUpdate,pendingTurnUsage,mergeCacheTimeline,type CacheTimeline,type SessionCacheDrop,type SessionMetadata} from '../lib/session-metadata';
 import { ConversationSessionContext, type ContextEntry } from "./ConversationAutomaticContext";
@@ -1253,6 +1253,11 @@ export function SessionConversation({
               Date.parse(saved.usage_observed_at) > observed) return;
             compaction.usage(update.usage, update.observed_at);
             queryClient.setQueryData(key, update);
+            // Journal-backed engines publish a usage frame, not a statistics-index event.
+            if (previous?.usage.total?.total_tokens !== update.usage.total?.total_tokens ||
+                previous?.native_id !== update.native_id) {
+              void queryClient.invalidateQueries({queryKey: ["tab-usage", session.id], exact:true});
+            }
           }
           return;
         }
@@ -3602,13 +3607,12 @@ export function SessionConversation({
             <div className="phone-account-slot" ref={setAccountTarget}/>
             <ActiveSessionAccountStatus session={session} phone/>
             {page?.native_id && page.native_id===nativeId && <PhoneContextUsage key={nativeId} sessionId={session.id} usage={contextUsage} controls={active&&controls?.native_id===nativeId?controls:undefined} observedAt={contextUpdate?.observed_at}/>}
-            {page?.native_id && <PhoneAgentUsage sessionId={session.id} nativeId={page.native_id} userId={userId}/>}
+            {page?.native_id && <span className="phone-agent-usage"><AgentLifetime sessionId={session.id}/></span>}
           </div>}
           {!touchPhone && (!notificationView||composerOptionsOpen) && agentSupports(session, "controls") &&
             (!!page?.native_id || !!holding) &&
             canRead && (
               <ConversationControls
-                dailyScope={page?.native_id?{userId,nativeId:page.native_id}:undefined}
                 toolbarTarget={toolbarTarget}
                 sessionId={session.id}
                 active={active}

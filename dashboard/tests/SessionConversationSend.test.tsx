@@ -182,10 +182,10 @@ describe('conversation send transaction', () => {
     act(()=>{emit('native','first');emit('native','first');});
     await waitFor(()=>expect(footer).toHaveTextContent('Context 256K | 25%'));
     expect(footer).toHaveTextContent('Cache 80%');
-    expect(footer).toHaveTextContent('120K');
+    expect(footer).not.toHaveTextContent('120K');
     act(()=>Socket.latest.emit({type:'usage',native_id:'native',observed_at:'2027-01-01T00:00:00Z',usage:{window:256000,last:{total_tokens:128000},total:{total_tokens:248000}}}));
     await waitFor(()=>expect(footer).toHaveTextContent('Context 256K | 50%'));
-    expect(footer).toHaveTextContent('248K');
+    expect(footer).not.toHaveTextContent('248K');
     expect(footer).not.toHaveTextContent('120K');
   });
 
@@ -714,15 +714,13 @@ describe('conversation send transaction', () => {
     fireEvent.keyDown(editor,{key:'Enter',ctrlKey:true});
     expect(api.agent.checkSend).not.toHaveBeenCalled();
     expect(submit).not.toHaveBeenCalled();
-    const usage=await screen.findByLabelText('Cumulative token usage');
-    expect(usage).toHaveTextContent('1K');
-    expect(screen.getByRole('button',{name:'Details'})).toBeVisible();
+    expect(screen.queryByLabelText('Cumulative token usage')).toBeNull();
+    expect(screen.getByRole('button',{name:'会话详情'})).toBeVisible();
     act(() => Socket.latest.emit({
       type:'usage',native_id:'native',observed_at:'2026-11-26T04:04:00Z',
       usage:{total:{total_tokens:2000},last:{total_tokens:200},window:1000},
     }));
-    await waitFor(()=>expect(usage).toHaveTextContent('2K'));
-    expect(screen.getByRole('button',{name:'View context token details'})).toHaveTextContent('20%');
+    await waitFor(()=>expect(screen.getByRole('button',{name:'View context token details'})).toHaveTextContent('20%'));
   });
 
   it.each(['claude','codex','opencode','deepseek','pi','freehand'] as const)('omits quote in user details but quotes a %s reply, restores the draft, and links to its source',async cli_type=>{
@@ -1867,8 +1865,7 @@ it.each(['claude','codex'] as const)('shows the current %s phone context separat
   const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
   const view=render(<QueryClientProvider client={client}><SessionConversation session={target} active onRaw={()=>{}}/></QueryClientProvider>);
   try {
-    const today=await screen.findByLabelText('当前 agent 今日用量');
-    await waitFor(()=>expect(today).toHaveTextContent('0 · 0.00 · 0 次'));
+    expect(screen.queryByLabelText('当前 agent 今日用量')).toBeNull();
     const context=await screen.findByLabelText('当前会话上下文窗口');
     expect(context).toHaveTextContent('200K (25%)');
     const update=(native_id:string,last:number,window:number|null=200000)=>act(()=>Socket.latest.emit({

@@ -262,3 +262,9 @@ it('returns the same real incremental scan as a fresh parser after an append and
   await compare();
  }finally{await stopResidentScans();}
 });
+it('takes the receipt turn before stale context, also without a context marker',async()=>{
+ const primary=(id:string)=>JSON.stringify({timestamp:'2026-01-02T01:00:00Z',type:'token_usage_record',payload:{response_id:id,turn_id:id,usage:{input_tokens:10,output_tokens:0,total_tokens:10}}})+'\n';
+ await writeFile(file,meta+primary('one')+JSON.stringify({type:'turn_context',payload:{turn_id:'old'}})+'\n'+primary('two'));
+ const result=await scan('full','2026-01-02',{includeEvents:true});
+ expect(result.events.map((e:any)=>e.turn)).toEqual(['one','two']);
+});

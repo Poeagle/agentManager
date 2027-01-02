@@ -31,12 +31,7 @@ test('renders each native delta before the item completes and keeps one progress
     await route.fulfill({response,json:{...await response.json(),
       usage:{window:258400,last:{total_tokens:129200},total:{total_tokens:1850000}}}});
   });
-  await page.route('**/api/sessions/*/conversation/usage-report?*',route=>{
-    const query=JSON.parse(new URL(route.request().url()).searchParams.get('query')!);
-    if(query.view!=='total'||query.timezone!=='Asia/Shanghai'||!query.from||query.to!==query.from)return route.continue();
-    return route.fulfill({json:{report:{rows:[{usage:{requests:58,complete:true,tokens:{total_tokens:3850000},
-      costs:[{amount:162.5,unit:'credits',complete:true}]}}],next_offset:null}}});
-  });
+  await page.route('**/api/sessions/*/tab-usage',route=>route.fulfill({json:{usage:{total_tokens:3850000,complete:true,costs:[{amount:162.5,unit:'credits',complete:true}]}}}));
   const accounts=[
     {id:'account:other',name:'无关账号',enabled:true,auth_mode:'account',kind:'account'},
     {id:'native',name:'研发账号',enabled:true,auth_mode:'account',kind:'account'},
@@ -73,13 +68,13 @@ test('renders each native delta before the item completes and keeps one progress
   await expect(chat.locator('.session-chat-message-statistics:visible,.session-chat-boundary:visible,.conversation-brief-context:visible,.conversation-status-metrics:visible')).toHaveCount(0,{timeout:2000});
   await expect.soft(chat.locator('.session-chat-quote-action svg:visible')).toHaveCount(0,{timeout:700});
   await expect(chat.getByRole('button',{name:'复制Agent 回复'}).first()).toBeVisible();
-  const today=chat.getByLabel('当前 agent 今日用量');
+  const today=chat.getByLabel('agent 累计用量');
   const context=chat.getByLabel('当前会话上下文窗口');
   await expect(context).toHaveText('258.4K (50%)');
-  await expect(today).toContainText('3.9M');
+  await expect(today).toHaveAttribute('title',/3,850,000 tokens/);
   await expect(today).not.toContainText(/今日|Token|预估/);
   await expect(today).toContainText('6.50');
-  await expect(today).toContainText('58 次');
+  await expect(today).toHaveText('agent 累计 6.50');
   await page.screenshot({path:info.outputPath('agent-daily.png')});
   const ime=await page.context().newCDPSession(page);
   try {
@@ -213,7 +208,6 @@ test('renders each native delta before the item completes and keeps one progress
   await expect(remaining).toHaveCSS('font-weight', '600');
   await expect(context).toHaveCSS('font-weight', '600');
   await expect(accountName).toHaveCSS('font-weight', '400');
-  expect(await today.locator('strong,b,em').evaluateAll(items => items.map(el => getComputedStyle(el).fontWeight))).toEqual(['600','600','600']);
   await page.setViewportSize({ width: 320, height: 844 });
   await expect(remaining.getByText('73% (22.56)')).toBeInViewport({ratio:1});
   expect(await today.evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBe(0);
@@ -224,7 +218,6 @@ test('renders each native delta before the item completes and keeps one progress
   const quotaBox=(await remaining.boundingBox())!,usageBox=(await today.boundingBox())!;
   expect(Math.abs(quotaBox.y+quotaBox.height/2-usageBox.y-usageBox.height/2)).toBeLessThan(3);
   expect(quotaBox.x+quotaBox.width).toBeLessThanOrEqual(usageBox.x);
-  expect(await today.locator('strong,b,em').evaluateAll(items=>new Set(items.map(el=>getComputedStyle(el).color)).size)).toBe(3);
   await chat.locator('.session-chat-composer').screenshot({path:info.outputPath('balance-footer.png')});
   await expect(bar).not.toContainText('无关账号');
   await page.screenshot({path:info.outputPath('phone-compose.png')});
@@ -353,27 +346,25 @@ test('renders each native delta before the item completes and keeps one progress
   const metricsLog=join(logs,`rollout-${native}.jsonl`),metricRecord=(type:string,payload:unknown)=>JSON.stringify({timestamp:new Date().toISOString(),type,payload})+'\n';
   const metricUsage=(total:number)=>metricRecord('event_msg',{type:'token_count',info:{total_token_usage:{total_tokens:total},last_token_usage:{input_tokens:10000,cached_input_tokens:9999,output_tokens:200,reasoning_output_tokens:50,total_tokens:10200}}});
   appendFileSync(metricsLog,metricRecord('turn_context',{turn_id:turnId,model:'gpt-6.1-sol',service_tier:'default'})+metricRecord('event_msg',{type:'task_started',turn_id:turnId})+metricRecord('response_item',{type:'message',id:itemId,role:'assistant',phase:'commentary',content:[{type:'output_text',text:'第一段已经到达。第二段继续到达。'}]})+metricUsage(10200)+metricRecord('response_item',{type:'function_call',call_id:'live-command'}));
-  await expect(bubble.locator('.session-chat-message-statistics')).toContainText('10.2K (<0.01)',{timeout:1000});
+  await expect(bubble.locator('.session-chat-message-statistics')).toContainText('10.2K (<0.01 | 99.99%)',{timeout:1000});
   const currentStats=chat.locator('.session-chat-progress-pending .session-chat-message-statistics');
   await expect(currentStats).toContainText('— rounds | 1 call',{timeout:1000});
   dispatched=performance.now();appendFileSync(metricsLog,metricUsage(20400));
-  await expect(currentStats).toContainText('10.2K (<0.01)',{timeout:1000});expect(performance.now()-dispatched).toBeLessThan(1000);
+  await expect(currentStats).toContainText('10.2K (<0.01 | 99.99%)',{timeout:1000});expect(performance.now()-dispatched).toBeLessThan(1000);
   await expect(currentStats).toContainText('1 round | 1 call');
   await expect(currentStats).not.toContainText('step ·');
-  const totalCost=currentStats.getByLabel('Estimated total (USD)',{exact:true});
-  const inputCost=currentStats.getByLabel('Estimated uncached input (USD)',{exact:true});
-  await expect(totalCost).toHaveCSS('font-weight','700');
-  await expect(totalCost).toHaveCSS('color','rgb(220, 38, 38)');
-  await expect(inputCost).toHaveCSS('color','rgb(126, 34, 206)');
-  await expect(currentStats.locator('.session-chat-tool-counts')).toHaveCSS('color','rgb(29, 78, 216)');
-  const healthy=await currentStats.locator('.session-chat-cache-hit').evaluate(node=>getComputedStyle(node).color);const channels=healthy.match(/[\d.]+/g)!.map(Number);expect(channels[1]).toBeGreaterThan(channels[0]);
-  await page.evaluate(()=>document.documentElement.setAttribute('data-theme','midnight'));
-  await expect(totalCost).toHaveCSS('color','rgb(255, 128, 120)');
-  await expect(inputCost).toHaveCSS('color','rgb(196, 161, 255)');
-  await expect(currentStats.locator('.session-chat-tool-counts')).toHaveCSS('color','rgb(121, 180, 255)');
-  const dark=await currentStats.locator('.session-chat-cache-hit').evaluate(node=>getComputedStyle(node).color);expect(dark.match(/[\d.]+/g)!.map(Number)[1]).toBeGreaterThan(channels[1]);
+  const totalCost=currentStats.getByLabel('Estimated total',{exact:true});
+  const inputCost=currentStats.getByLabel('Estimated uncached input',{exact:true});
+  await expect(totalCost).toHaveCSS('font-weight','400');
+  for(const theme of ['light','midnight']) {
+    await page.evaluate(theme=>document.documentElement.setAttribute('data-theme',theme),theme);
+    for(const field of [totalCost,inputCost,currentStats.locator('.session-chat-cache-hit')]) {
+      await expect(field.locator('[data-metric-value]')).toHaveAttribute('style',/--usage-low/);
+    }
+    await expect(currentStats.locator('.session-chat-tool-counts')).toHaveCSS('color',theme==='light'?'rgb(29, 78, 216)':'rgb(121, 180, 255)');
+  }
   await page.evaluate(()=>document.documentElement.setAttribute('data-theme','light'));
-  await expect(bubble.locator('.session-chat-message-statistics')).toContainText('10.2K (<0.01)');
+  await expect(bubble.locator('.session-chat-message-statistics')).toContainText('10.2K (<0.01 | 99.99%)');
 
   dispatched=performance.now();emit('item/completed',{threadId,turnId,item:{type:'commandExecution',id:'live-command',command:'npm run live-check',status:'completed',aggregatedOutput:'check passed'}});
   await expect(toolRow).toContainText('完成',{timeout:1000});expect(performance.now()-dispatched).toBeLessThan(1000);

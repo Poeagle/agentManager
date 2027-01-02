@@ -1,7 +1,8 @@
 /** Half-open intervals in Unix milliseconds. Missing metrics are not zero. */
-export const intervals = ['auto', 'request', 'minute', 'hour', 'day', 'week', 'month'] as const;
+export const intervals = ['auto', 'request', 'turn', 'minute', 'hour', 'day', 'week', 'month'] as const;
 export type Interval = (typeof intervals)[number];
 export const facets = [
+  'origin',
   'model',
   'engine',
   'account',
@@ -22,6 +23,7 @@ export type Group = Facet | 'key' | 'upstream';
 export type InsightQuery = Partial<Record<Facet, string>> & {
   scope: Scope;
   timeline?: true;
+  multi?: Partial<Record<Group, string[]>>;
   group?: Group;
   key?: string;
   upstream?: string;
@@ -32,11 +34,12 @@ export type InsightQuery = Partial<Record<Facet, string>> & {
   page: number;
   limit: number;
 };
-export type UnitCost = Pick<InsightMetrics,
+export type UnitCost = Pick<
+  InsightMetrics,
   'cost' | 'inputCost' | 'cacheCost' | 'outputCost' | 'costPerRequest' | 'perMillion' | 'priced'
 > & { unit: string };
 export interface InsightMetrics {
-  /** Present only when no single currency represents all priced rows. */
+  /** Optional original subtotals for accounting clients. Analysis uses cost across all receipts. */
   costByUnit?: UnitCost[];
   requests: number;
   tools: number | null;
@@ -88,6 +91,7 @@ export interface InsightRow extends Partial<Record<Facet, string>>, InsightMetri
   at: number;
   key: string;
   id: string;
+  settled?: boolean;
   http?: number;
   logical?: string;
   retry?: number;
@@ -103,6 +107,7 @@ export interface InsightReport {
   moreGroups: boolean;
   truncated: boolean;
   settled: boolean;
+  omittedRequests?: number;
   points: InsightPoint[];
   comparison: Array<InsightMetrics & { key: string; name: string }>;
   keys: Array<{ id: string; name: string; upstream: string }>;
@@ -122,6 +127,8 @@ export interface CallReading {
   model?: string;
   input: number | null;
   read: number | null;
+  output?: number | null;
+  tools?: number;
   duration?: number;
   cost?: number;
   unit?: string;

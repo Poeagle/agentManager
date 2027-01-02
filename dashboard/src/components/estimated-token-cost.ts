@@ -8,23 +8,16 @@ export function estimatedTokenAmount(amount:number|null|undefined,unit:string) {
  return unit==='credits'?{unit:'USD',amount:amount/CREDITS_PER_USD}:{unit,amount};
 }
 
-// Normalize subscription equivalents once. Never add different currencies.
-export function compactUsageCosts(costs: ConversationCostEstimate[]): ConversationCostEstimate[] {
- const groups=new Map<string,ConversationCostEstimate[]>();
- for(const cost of costs){
-   const unit=cost.unit==='credits'?'USD':cost.unit;
-   if(!groups.has(unit))groups.set(unit,[]);
-   groups.get(unit)!.push(cost);
- }
- return Array.from(groups,([unit,items])=>{
-   if(items.length===1&&items[0].unit===unit)return items[0];
-   const sum=(part?:'input'|'cache'|'output'|'reasoning')=>items.reduce<number|null>((n,c)=>{
-     const value=estimatedTokenAmount(part?c.breakdown?.[part]:c.amount,c.unit);
-     return value?(n??0)+value.amount:n;
-   },null);
-   return {unit,amount:sum(),complete:items.every(c=>c.complete&&c.amount!=null),
-     breakdown:items.every(c=>c.breakdown)?{input:sum('input')!,cache:sum('cache')!,output:sum('output')!,reasoning:sum('reasoning')}:undefined};
- });
+// Credits are stored in accounting units; normalize once, then sum without FX or per-provider rounding.
+export function compactUsageCosts(items: ConversationCostEstimate[]): ConversationCostEstimate[] {
+  if(!items.length) return [];
+  if(items.length===1 && items[0].unit!=='credits')return items;
+  const sum=(part?:'input'|'cache'|'output'|'reasoning')=>items.reduce<number|null>((n,c)=>{
+    const value=estimatedTokenAmount(part?c.breakdown?.[part]:c.amount,c.unit);
+    return value?(n??0)+value.amount:n;
+  },null);
+  return [{unit:'USD',amount:sum(),complete:items.every(c=>c.complete&&c.amount!=null),
+    breakdown:items.every(c=>c.breakdown)?{input:sum('input')!,cache:sum('cache')!,output:sum('output')!,reasoning:sum('reasoning')}:undefined}];
 }
 
 export function estimatedCostColor(amount:number|null|undefined, unit:string) {

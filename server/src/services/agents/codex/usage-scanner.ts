@@ -346,7 +346,7 @@ for identity,(path,st) in zip(inventory_ids,paths):
      request_model=p.get('model',model);request_tier=p.get('service_tier',tier)
      request_model=request_model[:120] if isinstance(request_model,str) else None
      request_tier=request_tier[:120] if isinstance(request_tier,str) else None
-     pending=(stamp,token_values(p['usage']),response_key,r.get('ordinal') if type(r.get('ordinal'))==int else None,cwd,request_model,request_tier,provider,turn,session,after,inherited_ordinal)
+     pending=(stamp,token_values(p['usage']),response_key,r.get('ordinal') if type(r.get('ordinal'))==int else None,cwd,request_model,request_tier,provider,p['turn_id'][:200] if isinstance(p.get('turn_id'),str) and p['turn_id'].strip() else turn,session,after,inherited_ordinal)
      sent_primary=False
      continue
     if kind!='event_msg' or p.get('type')!='token_count' or not p.get('info'):continue

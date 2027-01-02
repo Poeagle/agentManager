@@ -33,11 +33,16 @@ export function parseInsights(input: Record<string, unknown>, now = Date.now()):
     until = now + 1,
     page = 1,
     limit = 30,
+    multi,
     ...filters
   } = input;
   if (
     (timeline !== undefined &&
-      (timeline !== '1' || scope !== 'tab' || !filters.agent || Object.keys(filters).length !== 1)) ||
+      (timeline !== '1' ||
+        multi !== undefined ||
+        scope !== 'tab' ||
+        !filters.agent ||
+        Object.keys(filters).length !== 1)) ||
     !scopes.some((s) => s === scope) ||
     (group !== undefined && ![...facets, 'key', 'upstream'].some((g) => g === group)) ||
     !intervals.some((i) => i === interval) ||
@@ -65,6 +70,31 @@ export function parseInsights(input: Record<string, unknown>, now = Date.now()):
       return null;
     Object.assign(query, { [k]: v });
   }
+  if (multi !== undefined) {
+    if (typeof multi !== 'string' || multi.length > 6000) return null;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(multi);
+    } catch {
+      return null;
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    query.multi = {};
+    for (const [k, ids] of Object.entries(parsed)) {
+      if (
+        ![...facets, 'key', 'upstream'].includes(k) ||
+        k in filters ||
+        (scope === 'tab' && k === 'agent') ||
+        ((scope === 'mine' || scope === 'tab') && ['key', 'user', 'upstream'].includes(k)) ||
+        !Array.isArray(ids) ||
+        !ids.length ||
+        ids.length > 100 ||
+        !ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 512)
+      )
+        return null;
+      Object.assign(query.multi, { [k]: [...new Set(ids)] });
+    }
+  }
   return query;
 }
 export type Fact = Partial<Record<Facet, string>> & {
@@ -74,7 +104,7 @@ export type Fact = Partial<Record<Facet, string>> & {
   requests: number;
   tokens: Record<string, number | null>;
   cost?: ReceiptCost;
-  timing?: RequestTiming;
+  timing?: Partial<RequestTiming>;
   tools?: number;
   settled?: boolean;
   source?: string;
@@ -114,6 +144,7 @@ function aggregate(rows: Fact[], span: number): InsightMetrics {
       retryKnown++;
       if (m.retry > 0) retries++;
     }
+    if (m.duration == null) continue;
     if (m.ttft != null) {
       times.push(m.ttft);
       if (t.output_tokens != null && m.duration > m.ttft) {
@@ -123,7 +154,7 @@ function aggregate(rows: Fact[], span: number): InsightMetrics {
     }
     duration += m.duration;
     timed++;
-    if (m.duration > 0) edges.push(at, -(at + m.duration));
+    if (m.stream != null && m.duration > 0) edges.push(at, -(at + m.duration));
   }
   // Half-open lifetimes: end before start at the same timestamp.
   let active = 0,
@@ -146,8 +177,8 @@ function aggregate(rows: Fact[], span: number): InsightMetrics {
     read = sum((r) => r.tokens.cached_input_tokens),
     total = sum((r) => r.tokens.total_tokens);
   const mixed = units.size > 1,
-    cost = mixed ? null : sum((r) => r.cost?.amount);
-  const part = (k: 'input' | 'cache' | 'output') => (mixed ? null : sum((r) => r.cost?.breakdown?.[k]));
+    cost = sum((r) => r.cost?.amount);
+  const part = (k: 'input' | 'cache' | 'output') => sum((r) => r.cost?.breakdown?.[k]);
   const known = success + failed + interrupted;
   const fresh = sum(({ tokens: t, timing }) => {
     const write = timing?.write ?? t.cache_write_tokens ?? 0;
@@ -166,11 +197,15 @@ function aggregate(rows: Fact[], span: number): InsightMetrics {
     unit: mixed ? undefined : units.keys().next().value,
     // A unit bucket contains only its own priced receipts. Its denominators must
     // never include another currency's requests or an unpriced receipt.
-    ...(mixed && {costByUnit: [...units.keys()].sort().map(unit => {
-      const {cost, inputCost, cacheCost, outputCost, costPerRequest, perMillion, priced} =
-        aggregate(units.get(unit)!, span);
-      return {unit, cost, inputCost, cacheCost, outputCost, costPerRequest, perMillion, priced};
-    })}),
+    ...(mixed && {
+      costByUnit: [...units.keys()].sort().map((unit) => {
+        const { cost, inputCost, cacheCost, outputCost, costPerRequest, perMillion, priced } = aggregate(
+          units.get(unit)!,
+          span,
+        );
+        return { unit, cost, inputCost, cacheCost, outputCost, costPerRequest, perMillion, priced };
+      }),
+    }),
     total,
     fresh,
     input,
@@ -220,7 +255,7 @@ function aggregate(rows: Fact[], span: number): InsightMetrics {
 }
 // Calendar boundaries use the platform reporting timezone (server local), not 24-hour arithmetic.
 function bucket(at: number, interval: InsightReport['interval'], beijing: boolean) {
-  if (interval === 'request') return [at, at + 1];
+  if (interval === 'request' || interval === 'turn') return [at, at + 1];
   if (beijing && interval !== 'minute' && interval !== 'hour') {
     const offset = 28800000,
       d = new Date(at + offset);
@@ -287,7 +322,8 @@ function activityNames(
       const id = row[field];
       if (!id || visible.has(id) || !ids.has(id)) continue;
       const entry = activity.get(id);
-      if (!entry || row.at < entry.first.at) activity.set(id, { first: row, last: row.at, agent: row.agent, model: row.model });
+      if (!entry || row.at < entry.first.at)
+        activity.set(id, { first: row, last: row.at, agent: row.agent, model: row.model });
     }
     const labels = new Map<string, string>();
     const counts = new Map<string, number>();
@@ -316,7 +352,11 @@ export function summarizeInsights(
   const keyInfo = new Map(keys.map((k) => [k.id, k]));
   const sets = new Map(facets.map((k) => [k, new Set<string>()]));
   const available: Fact[] = [];
-  const selected = facts
+  const filters = Object.entries(query.multi ?? {}).map(([field, ids]) => ({
+    field: field as keyof NonNullable<InsightQuery['multi']>,
+    values: new Set(ids),
+  }));
+  const matching = facts
     .filter((f) => {
       if (f.at < query.from || f.at >= query.until) return false;
       if (
@@ -332,17 +372,22 @@ export function summarizeInsights(
       f.status = f.timing?.status ?? 'unknown';
       available.push(f);
       for (const k of facets) if (f[k]) sets.get(k)!.add(f[k]!);
-      return facets.every((k) => !query[k] || query[k] === f[k]);
+      return (
+        facets.every((k) => !query[k] || query[k] === f[k]) &&
+        filters.every(({ field, values }) =>
+          values.has((field === 'upstream' ? keyInfo.get(f.key)?.upstream : f[field]) ?? ''),
+        )
+      );
     })
     .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
   const options = Object.fromEntries(
     [...sets].map(([k, s]) => [k, [...s].sort().slice(0, 1000)]),
   ) as InsightReport['options'];
-  const span = query.until - (query.from || selected[0]?.at || 0);
+  const span = query.until - (query.from || matching[0]?.at || 0);
   const interval =
     query.interval !== 'auto'
       ? query.interval
-      : query.session && selected.length <= 1500
+      : query.session && matching.length <= 1500 && matching.every((r) => !r.settled && r.requests === 1)
         ? 'request'
         : span <= 3600000
           ? 'minute'
@@ -351,6 +396,19 @@ export function summarizeInsights(
             : span <= day * 550
               ? 'day'
               : 'month';
+  // Never infer turn boundaries from spacing; never split a settlement into synthetic calls.
+  let omittedRequests = 0;
+  const selected = matching.filter((r) => {
+    const eligible =
+      interval === 'turn'
+        ? r.settled || !!r.turn
+        : interval === 'request' || interval === 'minute'
+          ? !r.settled && r.requests === 1
+          : true;
+    if (!eligible) omittedRequests += r.requests;
+    return eligible;
+  });
+  const turns = new Map<string, number>();
   const groups = new Map<number, Fact[]>(),
     distribution = new Map<string, Fact[]>(),
     byKey = new Map<string, Fact[]>();
@@ -362,14 +420,25 @@ export function summarizeInsights(
       if (!distribution.has(id)) distribution.set(id, []);
       distribution.get(id)!.push(row);
     }
-    if (!groups.has(at)) groups.set(at, []);
-    groups.get(at)!.push(row);
+    // Ordinal requests can share the same millisecond. Calendar buckets still aggregate.
+    let index = interval === 'request' || interval === 'turn' ? groups.size : at;
+    if (interval === 'turn' && !row.settled) {
+      const key = JSON.stringify([row.engine, row.account, row.agent, row.session, row.turn]);
+      index = turns.get(key) ?? index;
+      turns.set(key, index);
+    }
+    if (!groups.has(index)) groups.set(index, []);
+    groups.get(index)!.push(row);
     if (!byKey.has(row.key)) byKey.set(row.key, []);
     byKey.get(row.key)!.push(row);
   }
-  const points = [...groups].slice(-2000).map(([start, rows]) => {
+  const points = [...groups].slice(-2000).map(([index, rows]) => {
+    const start = interval === 'request' || interval === 'turn' ? rows[0].at : index;
     const at = Math.max(start, query.from),
-      until = Math.min(query.until, bucket(start, interval, query.scope !== 'upstream')[1]);
+      until =
+        interval === 'turn'
+          ? rows.at(-1)!.at + 1
+          : Math.min(query.until, bucket(start, interval, query.scope !== 'upstream')[1]);
     const events = [
       ...new Set(
         rows.flatMap((f) => [
@@ -379,28 +448,54 @@ export function summarizeInsights(
         ]),
       ),
     ];
-    return { at, until, ...aggregate(rows, interval === 'request' ? 0 : until - at), events };
+    return {
+      at,
+      until,
+      ...aggregate(rows, interval === 'request' || interval === 'turn' ? 0 : until - at),
+      events,
+    };
   });
   const comparison = keys.flatMap((k) =>
     byKey.has(k.id) ? [{ key: k.id, name: k.name, ...aggregate(byKey.get(k.id)!, span) }] : [],
   );
-  const page = Math.min(query.page, Math.ceil(selected.length / query.limit) || 1);
-  const rows = selected
-    .slice()
-    .reverse()
-    .slice((page - 1) * query.limit, page * query.limit)
-    .map((f): InsightRow => {
-      const { at, key, id, timing } = f;
-      return {
-        at,
-        key,
-        id,
-        ...Object.fromEntries(facets.map((k) => [k, f[k]])),
-        http: timing?.http,
-        retry: timing?.retry,
-        ...aggregate([f], 0),
-      };
-    });
+  const count = interval === 'turn' ? groups.size : selected.length;
+  const page = Math.min(query.page, Math.ceil(count / query.limit) || 1);
+  const rows =
+    interval === 'turn'
+      ? [...groups.values()]
+          .reverse()
+          .slice((page - 1) * query.limit, page * query.limit)
+          .map((records): InsightRow => {
+            const first = records[0];
+            const shared = Object.fromEntries(
+              facets.filter((k) => records.every((r) => r[k] === first[k])).map((k) => [k, first[k]]),
+            );
+            return {
+              ...shared,
+              id: first.id,
+              at: first.at,
+              key: records.every((r) => r.key === first.key) ? first.key : '',
+              settled: first.settled,
+              ...aggregate(records, 0),
+            };
+          })
+      : selected
+          .slice()
+          .reverse()
+          .slice((page - 1) * query.limit, page * query.limit)
+          .map((f): InsightRow => {
+            const { at, key, id, timing } = f;
+            return {
+              at,
+              key,
+              id,
+              ...Object.fromEntries(facets.map((k) => [k, f[k]])),
+              settled: f.settled,
+              http: timing?.http,
+              retry: timing?.retry,
+              ...aggregate([f], 0),
+            };
+          });
   const ranked = [...distribution]
     .map(([id, records]) => {
       const name =
@@ -429,9 +524,13 @@ export function summarizeInsights(
     keys,
     options,
     rows,
-    count: selected.length,
+    count,
+    omittedRequests,
     page,
-    partial: partial || selected.some((f) => f.requests !== 1 || f.tokens.total_tokens == null),
+    partial:
+      partial ||
+      omittedRequests > 0 ||
+      selected.some((f) => (!f.settled && f.requests !== 1) || f.tokens.total_tokens == null),
     limited: groups.size > 2000,
   };
 }
@@ -439,8 +538,12 @@ export function summarizeInsights(
 export function readInsights(query: InsightQuery, access?: InsightAccess) {
   if (query.scope !== 'upstream') {
     if (!access) throw new Error('Missing usage scope');
-    const { keys, facts, names, partial, accessibleAgents } = scopedReceipts(query, access, cap);
+    const { keys, facts, names, partial, accessibleAgents, uncovered } = scopedReceipts(query, access, cap);
     const report = summarizeInsights(query, keys, facts, partial, names);
+    if (uncovered) {
+      report.partial = true;
+      report.omittedRequests = (report.omittedRequests ?? 0) + uncovered;
+    }
     report.accessibleAgents = accessibleAgents;
     if (query.timeline && query.scope === 'tab' && access.context)
       report.timeline = agentTimeline(query, access.context, facts, partial);
@@ -458,6 +561,11 @@ export function readInsights(query: InsightQuery, access?: InsightAccess) {
     const upstream = providers.find((p) => p.fields.baseUrl === url)?.name ?? new URL(url).host;
     keys.push({ id, name: inventory.labels.get('provider:' + id) ?? upstream, upstream });
     if ((query.key && !routes.includes(query.key)) || (query.upstream && query.upstream !== upstream))
+      continue;
+    if (
+      (query.multi?.key && !query.multi.key.includes(id)) ||
+      (query.multi?.upstream && !query.multi.upstream.includes(upstream))
+    )
       continue;
     const history = apiUsageHistory(routes);
     for (const w of [
@@ -533,5 +641,5 @@ export function readInsights(query: InsightQuery, access?: InsightAccess) {
     }
   }
   const { agents, accessibleAgents } = insightAgents(facts, access?.viewer);
-  return { ...summarizeInsights(query, keys, facts, partial, {agent:agents}), accessibleAgents };
+  return { ...summarizeInsights(query, keys, facts, partial, { agent: agents }), accessibleAgents };
 }

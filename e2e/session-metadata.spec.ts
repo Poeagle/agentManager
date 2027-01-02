@@ -126,9 +126,9 @@ test('streams per-part USD-equivalent estimates as Codex token usage grows',asyn
   await expect(session.chat.getByText('正在执行模型请求',{exact:true})).toBeVisible();
   appendFileSync(session.log,usage(4,1100000));
   const live=session.chat.locator('.session-chat-progress summary .session-chat-message-statistics');
-  await expect(live).toContainText('1.1M (1.29)｜100K (0.20)｜900K (0.09 | 90%)｜10K (0.10)｜100K (1.00)');
+  await expect(live).toContainText('1.1M (2.08 | 90.00%)｜100K (0.40)｜900K (0.18 | 90%)｜10K (0.15)｜100K (1.50)');
   appendFileSync(session.log,usage(5,2200000));
-  await expect(live).toContainText('2.2M (2.58)｜200K (0.40)｜1.8M (0.18 | 90%)｜20K (0.20)｜200K (2.00)');
+  await expect(live).toContainText('2.2M (4.16 | 90.00%)｜200K (0.80)｜1.8M (0.36 | 90%)｜20K (0.30)｜200K (3.00)');
   appendFileSync(session.log,message(6,'priced-final','assistant','计费统计完成','final_answer')+event(7,'task_complete',{turn_id:'priced-live'}));
   await expect(session.chat.getByText('计费统计完成',{exact:true})).toBeVisible();
 });
@@ -169,14 +169,13 @@ test('shows the same persisted Codex estimates, request intervals and dated cach
   await expect(incident).toContainText('11K ｜ 10K (90.91%)');
   await expect(incident).toContainText('10K ｜ 0 (0.0%)');
   await expect(incident).toContainText('2026-11-20');
-  const estimatedAmount=session.chat.locator('.conversation-total-credits');
-  await expect(estimatedAmount).toHaveText(/^Est\. [\d,]+\.\d\d(?:\*)?$/);
-  await expect(estimatedAmount).toHaveCSS('font-weight','400');
-  expect(await estimatedAmount.locator('[data-metric-value]').evaluate(el=>getComputedStyle(el).color!==getComputedStyle(el.parentElement!).color)).toBe(true);
+  const estimatedAmount=session.chat.getByLabel('agent 累计用量');
+  await expect(estimatedAmount).toHaveAttribute('title',/31,060 tokens/);
+  await expect(estimatedAmount).toHaveText(/^agent 累计 [<≈]?[\d,]+\.\d+(?:\*)?$/);
   const final=session.chat.locator('[data-phase=final]').filter({hasText:'第二问答复'});
   await expect(final.locator('.session-chat-message-statistics')).toContainText('1 round | 0 calls');
   await expect(incident.locator('button')).toHaveCount(0);
-  await page.getByRole('button',{name:'Details',exact:true}).click();
+  await page.getByRole('button',{name:'会话详情',exact:true}).click();
   const details=page.getByRole('dialog',{name:'会话详情',exact:true});
   await expect(details.getByRole('tab',{name:'概览'})).toBeFocused();
   expect((await details.boundingBox())!.width).toBeGreaterThan(1000);
@@ -262,7 +261,7 @@ test('Claude uses the same session details and persists request facts before rem
   expect(result.metadata.summary).toMatchObject({totals:{requests:1,cost:null,tokens:{input_tokens:11000,cached_input_tokens:8000,total_tokens:11040}}});
   await page.goto('/');
   await expect(session.chat.getByText('Claude 答复',{exact:true})).toBeVisible();
-  await page.getByRole('button',{name:'Details',exact:true}).click();
+  await page.getByRole('button',{name:'会话详情',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'会话详情',exact:true});
   await expect(dialog.getByRole('rowheader',{name:'模型请求（Round）'}).locator('..')).toContainText('1');
   await dialog.getByRole('tab',{name:'会话详情'}).click();
@@ -387,7 +386,7 @@ test('shows retained interval pages and their details after a same-tab replaceme
   await page.goto('/');
   const table=page.getByRole('table',{name:'agent 用量'});
   async function openDetails(){
-    await page.getByRole('button',{name:'Details',exact:true}).click();
+    await page.getByRole('button',{name:'会话详情',exact:true}).click();
     await page.getByRole('tab',{name:'会话详情'}).click();
     await expect(tokenCell(table, '450')).toBeVisible();
     await expect(table.getByRole('button',{name:'展开历史未完成答复',exact:true})).toBeVisible();
@@ -435,7 +434,10 @@ test('shows retained interval pages and their details after a same-tab replaceme
   await table.getByRole('button',{name:'展开2026-11-20',exact:true}).click();
   await table.getByRole('button',{name:'展开gpt-6.1-sol',exact:true}).click();
   await expect(table.locator('tr[data-interval-depth="2"]')).toContainText('default');
-  await page.getByLabel('用量开始日期').fill('2026-11-21');
+  await page.getByRole('button',{name:/^时间范围 /}).click();
+  const period=page.getByRole('dialog',{name:'选择时间范围'});
+  await period.getByLabel('开始日期').fill('2026-11-21');
+  await period.getByRole('button',{name:'应用'}).click();
   await expect(table.getByText('暂无匹配的用量记录')).toBeVisible();
   await page.reload();
   await openDetails();
@@ -476,7 +478,7 @@ test('keeps the shown Item counts and usage within their Progress across consecu
   await expect(group.getByText(executionUsageLabel)).toHaveCount(0);
   await expect(group.locator('.session-chat-progress-entry')).toHaveCount(2);
   await expect(group.locator('summary')).toContainText('2 steps');
-  await page.getByRole('button',{name:'Details',exact:true}).click();
+  await page.getByRole('button',{name:'会话详情',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'会话详情',exact:true});
   await dialog.getByRole('tab',{name:'会话详情'}).click();
   const table=dialog.getByRole('table',{name:'agent 用量'});
@@ -586,7 +588,7 @@ test('keeps progress usage and scroll position stable with cache drops under a s
       const before = await layout(usage);
       expect(before[1]).toBeGreaterThan(0);
       const box = (await usage.boundingBox())!;
-      await page.mouse.move(box.x + 2, box.y + 1);
+      await page.mouse.move(box.x + 6, box.y + box.height/2);
       for (let frame = 0; frame < 8; frame++) {
         await page.evaluate(() => new Promise(requestAnimationFrame));
         expect(await layout(usage)).toEqual(before);
@@ -660,7 +662,7 @@ test('uses adjacent cached-input counts and ignores a ratio drop caused by new i
   await expect(incident).toContainText('额外费用未知');
   await page.reload();
   await expect(incident).toHaveCount(1);
-  await page.getByRole('button',{name:'Details',exact:true}).click();
+  await page.getByRole('button',{name:'会话详情',exact:true}).click();
   const details=page.getByRole('dialog',{name:'会话详情',exact:true});
   await details.getByRole('tab',{name:'缓存异常'}).click();
   await expect(details.getByRole('table',{name:'缓存命中输入减少明细'})).toContainText('请求间隔 2.484秒');
@@ -703,7 +705,7 @@ test('aligns scheduled inputs and compaction summaries with replies and keeps ma
     const icon = await summary.locator('.conversation-card-icon').boundingBox();
     await session.chat.screenshot({path:testInfo.outputPath(`alignment-${width}.png`)});
     const footer = output.locator('footer');
-    await expect(footer.locator('time')).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    await expect(footer.locator('time')).toHaveText(/^\d{4}-\d{2}-\d{2} · \d{2}:\d{2}:\d{2}$/);
     expect((await footer.boundingBox())!.y).toBeGreaterThan((await output.locator('.conversation-markdown').boundingBox())!.y);
     expect(Math.abs(icon!.x-(await output.locator('.session-chat-agent-icon').boundingBox())!.x)).toBeLessThan(2);
     {
@@ -712,7 +714,7 @@ test('aligns scheduled inputs and compaction summaries with replies and keeps ma
       const phase = await heading.locator('.session-chat-kind').boundingBox();
       expect(Math.abs(icon!.x-agentIcon!.x)).toBeLessThan(2);
       const timestamp=heading.locator('.session-chat-timestamp');
-      await expect(timestamp).toHaveCSS('font-size','11px');
+      await expect(timestamp).toHaveCSS('font-size','12px');
       const date=(await timestamp.boundingBox())!;
       expect(date.x-agentIcon!.x).toBeCloseTo(28,0);
       expect(Math.abs(agentIcon!.y+agentIcon!.height/2-date.y-date.height/2)).toBeLessThanOrEqual(1);
@@ -801,7 +803,7 @@ test('shows one cache drop next to an in-turn compaction and keeps it after relo
   await expect(incident).toContainText('Elapsed: 4.954s');
   await expect(incident.locator('time')).toHaveText(['2026-11-20 17:01:00', '2026-11-20 17:00:55']);
   expect(await summary.evaluate(node=>node.closest('[data-context-kind="compaction_summary"]')?.nextElementSibling?.matches('[data-cache-drop-id]'))).toBe(true);
-  await page.getByRole('button',{name:'Details',exact:true}).click();
+  await page.getByRole('button',{name:'会话详情',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'会话详情',exact:true});
   await dialog.getByRole('tab',{name:'缓存异常'}).click();
   const cache=dialog.getByRole('table',{name:'缓存命中输入减少明细'});
@@ -880,7 +882,7 @@ test('shows the manual compaction cache drop once its first ordinary request arr
   await expect(session.chat.locator('[data-phase=final]').filter({hasText:'压缩后答复'}).locator('[data-cache-drop-id]')).toHaveCount(1);
   await page.reload();
   await expect(incident).toHaveCount(1);
-  await page.getByRole('button',{name:'Details',exact:true}).click();
+  await page.getByRole('button',{name:'会话详情',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'会话详情'});
   await dialog.getByRole('tab',{name:'缓存异常'}).click();
   const table=dialog.getByRole('table',{name:'缓存命中输入减少明细'});
@@ -934,7 +936,7 @@ test('shows complete estimates with default speed and uses native Fast settings 
   writeFileSync(session.log,record(0,'session_meta',{id:session.nativeId})+round(1,'standard','默认速度答复'));
   await page.goto('/');
   const finalAmount=(text:string)=>session.chat.locator('[data-phase="final"]').filter({hasText:text})
-    .getByLabel('Estimated total (USD)',{exact:true});
+    .getByLabel('Estimated total',{exact:true});
   await expect(finalAmount('默认速度答复')).toHaveText('<0.01');
   await expect(finalAmount('默认速度答复')).toHaveCSS('font-weight','400');
   appendFileSync(session.log,event(7,'thread_settings_applied',{thread_settings:{model:'gpt-6-luna',service_tier:'priority'}})+
@@ -946,7 +948,7 @@ test('shows complete estimates with default speed and uses native Fast settings 
   const row=session.chat.locator('[data-phase="final"]').filter({hasText:'默认速度答复'});
   await row.locator('[data-usage="cache"]').hover();
   const tip=page.getByRole('tooltip').filter({hasText:'缓存命中'});
-  for(const text of ['11.39K Token','gpt-6-luna','倍率 ×1','0.01 USD','0.00011392 USD'])await expect(tip).toContainText(text);
+  for(const text of ['11.39K Token','gpt-6-luna','倍率 ×1','0.01','0.00011392'])await expect(tip).toContainText(text);
   await page.screenshot({path:info.outputPath('usage-hover-1280.png')});
   await page.keyboard.press('Escape');
   await expect(tip).toHaveCount(0);
@@ -959,7 +961,7 @@ test('shows complete estimates with default speed and uses native Fast settings 
   await page.setViewportSize({width:390,height:844});
   await row.locator('[data-usage="output"]').click();
   const output=page.getByRole('tooltip').filter({hasText:'输出'});
-  await expect(output).toContainText('0.000025 USD');
+  await expect(output).toContainText('0.000025');
   expect(await output.evaluate(node=>node.getBoundingClientRect().left>=0 && node.getBoundingClientRect().right<=innerWidth)).toBe(true);
   await page.screenshot({path:info.outputPath('usage-hover-390.png')});
   const {metadata}=await read(page,session.api+'/conversation/metadata');
@@ -1016,9 +1018,9 @@ test('waits for actual usage after commentary and counts a reasoning-only reques
   const item=group.locator('.session-chat-progress-entry .session-chat-message-statistics').first();
   await expect(header).toHaveText('等待用量回执');
   await expect(item).toHaveText('等待用量回执');
-  const footer=page.getByLabel('Session information').filter({visible:true});
+  const footer=session.chat.getByLabel('Model and session status').filter({visible:true});
   // The detached native turn is still open and can receive the next receipt.
-  await expect(footer.getByText('等待用量回执',{exact:true})).toBeVisible();
+  await expect(footer.getByRole('button',{name:'会话详情'})).toBeVisible();
   await expect(footer.getByText('记录不完整',{exact:true})).toHaveCount(0);
   appendFileSync(session.log,record(24.121,'token_usage_record',{turn_id:turn,response_id:'visible-receipt',
     usage:{total_tokens:281353,input_tokens:279734,cached_input_tokens:278784,output_tokens:1619,reasoning_output_tokens:1500}}));
