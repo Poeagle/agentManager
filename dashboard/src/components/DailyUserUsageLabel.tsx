@@ -83,8 +83,8 @@ function DailyUsageDialog({queryKey, timezone, day, connected, onClose}: {
         aria-pressed={groupBy === dimension} aria-controls={tableId} onClick={() => changeDimension(dimension)}>
         <span className="daily-usage-prefix">按{dimension === 'engine' && ' '}</span>{dimension === 'engine' ? 'Engine' : dimensions[dimension]}
       </button>)}
+      <AnalysisButton className="" scope="mine">分析</AnalysisButton>
     </div>
-    <AnalysisButton scope="mine">分析</AnalysisButton>
     <div className="daily-usage-pages" ref={setPagerHost}/>
     <time dateTime={date} title={date+' · '+timezone}><span>{date.slice(0,5)}</span>{date.slice(5)}</time>
   </>;

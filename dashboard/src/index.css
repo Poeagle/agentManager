@@ -368,7 +368,7 @@ select:hover {
 /* Single-choice views: local components own placement and responsive sizing. */
 :is([role=tablist], .daily-usage-dimensions, .ci-tabs, .ci-interval, .permission-tabs,
     .permission-subjects, .reading-filter, .program-output-switch, .ranking-period,
-    .pair-switch, .ck-calls > nav, .settings-panel-navigation) button:where([aria-pressed], [aria-selected], [aria-current], .settings-panel-navigation button) {
+    .pair-switch, .ck-calls > nav, .settings-panel-navigation) button:where([aria-pressed], [aria-selected], [aria-current], .ranking-period button[aria-haspopup="dialog"], .daily-usage-dimensions button[aria-haspopup="dialog"], .settings-panel-navigation button) {
   min-height:28px;
   padding:2px 10px;
   border:0;
