@@ -1089,3 +1089,72 @@ it('lists only upstream data and capability descriptors without inspecting engin
  expect(list.json().agents.every((a:any)=>a.agent&&!a.state)).toBe(true);
  expect(inspect).not.toHaveBeenCalled();
 });
+
+it('routes one migrated DeepSeek Key to native Responses and the official Messages endpoint', async () => {
+  const { claudeRuntimeProvider } = await import('../src/services/agents/claude/providers.js');
+  const { codexEngineBaseUrl } = await import('../src/services/agents/codex/xai-responses.js');
+  const { messagesUrl } = await import('../src/services/agents/model-routing.js');
+  const baseUrl = 'https://api.deepseek.com';
+  const fields = { baseUrl, models: ['m'], defaultModel: 'm', protocol: R };
+  writeAgentManagement('codex', { defaults: {}, providers: [
+    { id: 'old', name: 'old', kind: 'responses', enabled: true, fields },
+  ] });
+  getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)')
+    .run('agent_management_codex_provider_secret:old', sealAgentSecret(crypto.randomUUID(), 'codex-provider:old'));
+  migrateEngineKeys();
+  const edit = { action: 'save_key', id: 'old', name: 'old', upstreamId: listUpstreams()[0].id,
+    fields: { models: ['m'], protocol: R, modelProtocols: JSON.stringify({ m: [R, M] }) } };
+  expect((await write(edit, user)).statusCode).toBe(403);
+  expect((await write(edit)).statusCode).toBe(200);
+  expect(codexEngineBaseUrl('old',readAgentManagement('codex').providers[0].fields,3210)).toBe(baseUrl);
+  const session = { id: 'test', created_by_user_id: admin, agent_environment_id: 'claude-provider:_codex_old' };
+  const provider = claudeRuntimeProvider(session, () => true)!;
+  if (['darwin','linux'].includes(process.platform)) expect(provider.direct?.('m')?.baseUrl).toBe(baseUrl + '/anthropic');
+  const request = vi.spyOn(globalThis,'fetch').mockImplementation(async () => Response.json({}, {status:429}));
+  const result = await app.inject({method:'POST',url:'/claude-providers/_codex_old/v1/messages',
+    headers:{'x-api-key':deriveAgentSecret('claude-messages-bridge:_codex_old')},
+    payload:{model:'m',messages:[{role:'user',content:'hello'}]}});
+  expect(result.statusCode).toBe(429);
+  expect(request).toHaveBeenCalledOnce();
+  expect(String(request.mock.calls[0][0])).toBe(baseUrl + '/anthropic/v1/messages');
+  for (const path of ['/v1','/anthropic']) expect(messagesUrl(baseUrl + path).href).toBe(baseUrl + '/anthropic/v1/messages');
+  for (const url of [baseUrl + '/tenant/v1',baseUrl + ':8443/v1','https://xindu.xyz/v1'])
+    expect(messagesUrl(url).href).toBe(url + '/messages');
+});
+
+it.each([
+  ['https://api.deepseek.com','https://api.deepseek.com/anthropic'],
+  ['https://api.deepseek.com/v1','https://api.deepseek.com'],
+  ['https://xindu.xyz/v1','https://xindu.xyz'],
+])('rejects duplicate credentials across known protocol endpoints %s and %s', async (baseUrl, alias) => {
+  const add = {action:'save_key',baseUrl,name:'first',apiKey:crypto.randomUUID(),fields:{protocol:R,models:['m']}};
+  expect((await write(add)).statusCode).toBe(200);
+  const second = {...add,baseUrl:alias,name:'second',fields:{...add.fields,protocol:M}};
+  expect((await write(second)).statusCode).toBe(409);
+  expect(listUpstreams()).toHaveLength(1);
+  const saved = await write({...second,apiKey:crypto.randomUUID()});
+  expect(saved.statusCode).toBe(200);
+  expect((await write({...second,id:saved.json().keyId})).statusCode).toBe(409);
+  expect((await write({...second,baseUrl:alias+'/tenant'})).statusCode).toBe(200);
+});
+
+it.each([
+  ['https://api.deepseek.com/anthropic','https://api.deepseek.com'],
+  ['https://xindu.xyz','https://xindu.xyz/v1'],
+  ['https://xindu.xyz/tenant','https://xindu.xyz/tenant'],
+])('uses the same OpenAI base for probing, direct and bridged connections from %s', async (baseUrl, expected) => {
+  const { codexEngineBaseUrl } = await import('../src/services/agents/codex/xai-responses.js');
+  const { providerApiUrl } = await import('../src/services/agents/provider-probe.js');
+  const fields = { protocol: M, models: ['m'], modelProtocols: JSON.stringify({ m: [C, R] }) };
+  const saved = await write({action:'save_key',baseUrl,name:'shared',apiKey:crypto.randomUUID(),fields});
+  const id = saved.json().keyId;
+  expect(providerApiUrl(baseUrl, 'models')).toBe(expected + '/models');
+  expect(codexEngineBaseUrl(id, apiSourceById(id)!.fields, 3210)).toBe(expected);
+  expect(modelAccounts.route('provider:' + id, {model:'m',nativeMessages:true}).baseUrl).toBe(expected);
+  const request = vi.spyOn(globalThis,'fetch').mockImplementation(async () => Response.json({}, {status:429}));
+  await app.inject({method:'POST',url:'/claude-providers/_codex_'+id+'/v1/messages',
+    headers:{'x-api-key':deriveAgentSecret('claude-messages-bridge:_codex_'+id)},
+    payload:{model:'m',messages:[{role:'user',content:'hello'}]}});
+  expect(request).toHaveBeenCalledOnce();
+  expect(String(request.mock.calls[0][0])).toBe(expected + '/chat/completions');
+});

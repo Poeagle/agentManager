@@ -1,3 +1,4 @@
+import { openAiBaseUrl } from './model-routing.js';
 import { recordApiReceipt } from './gateway-receipts.js';
 import { keyInventory, walletIdentity } from './api-keys.js';
 import { modelReceipt } from './response-usage.js';
@@ -137,7 +138,7 @@ export function providerApiUrl(
   endpoint: string,
   path: 'models' | 'responses' | 'chat/completions',
 ): string {
-  const url = new URL(trimEndpoint(endpoint));
+  const url = new URL(openAiBaseUrl(trimEndpoint(endpoint)));
   const suffix = path === 'chat/completions' ? '/chat/completions' : `/${path}`;
   const knownSuffixes = ['/chat/completions', '/responses', '/models'];
   for (const known of knownSuffixes) {

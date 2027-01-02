@@ -19,7 +19,31 @@ export function protocolSelector(fields: StoredProvider['fields'], client: Clien
   };
 }
 
+// Only verified protocol roots share credentials. Never collapse tenant paths,
+// custom ports or arbitrary endpoints just because their display names match.
+export const deepseekOrigin = 'https://api.deepseek.com';
+const deepseekRoots = [deepseekOrigin, deepseekOrigin + '/v1', deepseekOrigin + '/anthropic'];
+const xinduOrigin = 'https://xindu.xyz';
+const xinduRoots = [xinduOrigin, xinduOrigin + '/v1'];
+
+export function isOfficialDeepSeek(baseUrl: unknown): boolean {
+  if (typeof baseUrl !== 'string' || !URL.canParse(baseUrl)) return false;
+  return deepseekRoots.includes(new URL(baseUrl).href.replace(/\/+$/, ''));
+}
+
+export function protocolRoots(endpoint: string) {
+  return [deepseekRoots, xinduRoots].find(roots => roots.includes(endpoint)) ?? [endpoint];
+}
+
+export function openAiBaseUrl(endpoint: string) {
+  const root = endpoint.replace(/\/+$/, '');
+  if (root === deepseekOrigin + '/anthropic') return deepseekOrigin;
+  if (root === xinduOrigin) return xinduOrigin + '/v1';
+  return endpoint;
+}
+
 export function messagesUrl(endpoint: string) {
+  if (isOfficialDeepSeek(endpoint)) return new URL('/anthropic/v1/messages', deepseekOrigin);
   const url = new URL(endpoint);
   const prefix = url.pathname.replace(/\/+$/, '').replace(/\/(messages|responses|chat\/completions|models)$/i, '');
   url.pathname = (prefix || '/v1') + '/messages';

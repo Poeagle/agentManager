@@ -30,7 +30,8 @@ import {mergeReferences,referenceSummary,type ReferencedCost,type UsdReference} 
 import {tokenPriceBreakdown,apiTariffAt,estimatePublicApiCost,pricingSnapshot,publicApiModel,type PricingBand,type PublicApiCatalog} from '../model-pricing.js';
 import {createHash,randomUUID} from 'node:crypto';
 import {officialApiCatalog as officialEndpoint,officialModelId} from '../provider-pricing.js';
-import {deepseekCatalogModel,deepseekDay,deepseekOrigin,deepseekReferenceId,estimateDeepseekBreakdown,isOfficialDeepSeek} from '../deepseek-pricing.js';
+import {deepseekCatalogModel,deepseekDay,deepseekReferenceId,estimateDeepseekBreakdown} from '../deepseek-pricing.js';
+import { deepseekOrigin, isOfficialDeepSeek } from '../model-routing.js';
 import {codexApiEstimate,codexApiPricing} from './statistics-cost.js';
 import type {TokenCostBreakdown} from '../types.js';
 import {initUsageProvenance,usageOrigins} from './usage-provenance.js';

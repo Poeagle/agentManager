@@ -602,6 +602,21 @@ export function UpstreamLibrary({
   );
 }
 
+const protocolLabels = new Map([
+  ['anthropic_messages', 'Claude'], ['messages', 'Claude'], ['responses', 'Responses'],
+  ['chat_completions', 'Chat'], ['gemini', 'Gemini'],
+]);
+function protocolSummary(provider: UpstreamKey) {
+  const fallback = field(provider, 'protocol') || provider.kind;
+  const raw = field(provider, 'modelProtocols');
+  if (!raw) return protocolLabels.get(fallback) ?? '—';
+  const rules = new Map(Object.entries(JSON.parse(raw) as Record<string, string[]>));
+  const orders = new Set(provider.models.map(model =>
+    (rules.get(model) ?? [fallback]).map(protocol => protocolLabels.get(protocol) ?? '—').join(' → '),
+  ));
+  return orders.size === 1 ? [...orders][0] : '按模型';
+}
+
 function keyData(entry: Entry & { parent: Group }, columnCount: number, info?: CodexEngineBalance) {
   const { provider: p, duplicate } = entry;
   const account = field(p, 'account') || info?.accountName;
@@ -624,17 +639,7 @@ function keyData(entry: Entry & { parent: Group }, columnCount: number, info?: C
       : <span>{info?.currency === 'USD' ? '$' : info?.currency}
           {metricText(n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 }), metric==='limit'?undefined:metricColor(metric,n))}</span>;
   const count = (n?: number | null) => (n == null ? '—' : <span>{metricText(formatUsageTokens(n), metricColor('requests',n))}</span>);
-  const wire = field(p, 'protocol') || p.kind;
-  const protocol =
-    wire === 'anthropic_messages' || wire === 'messages'
-      ? 'Claude'
-      : wire === 'gemini'
-        ? 'Gemini'
-        : wire === 'chat_completions'
-          ? 'Chat'
-          : wire === 'responses'
-            ? 'Responses'
-            : '—';
+  const protocol = protocolSummary(p);
   return {
     provider: p,
     displayName: duplicate ? p.name + ' · ' + duplicate : p.name.trim() || '未命名 Key',
@@ -939,7 +944,7 @@ function KeyRow({
           <td title={p.name}>
             <span>{displayName}</span>
           </td>
-          <td>{row.protocol}</td>
+          <td title={row.protocol}>{row.protocol}</td>
           <UpstreamGroupCell group={group} />
           <td title={p.models.join(' · ')}>{p.defaultModel || '—'}</td>
           <td title={info?.upstreamRate != null ? '上游返回的倍率' : '已配置倍率'}>
@@ -994,7 +999,7 @@ export function PhoneKeyRow({
             {row.displayName}
           </span>
         </th>
-        <td>{row.protocol === 'Responses' ? 'Resp.' : row.protocol}</td>
+        <td title={row.protocol}>{row.protocol.includes(' → ') ? '多协议' : row.protocol === 'Responses' ? 'Resp.' : row.protocol}</td>
         <td>
           {info?.error === 'unsupported' && info.amount == null ? '不支持' : money(info?.amount,'balance')}
           {info?.status === 'stale' && (

@@ -1,5 +1,5 @@
 import {changeApiBindings} from './api-usage-history.js';
-import { wireProtocols } from './model-routing.js';
+import { protocolRoots, wireProtocols } from './model-routing.js';
 import { legacyBinding } from './legacy-provider-bindings.js';
 import { apiKeyProbe, reconcileProbes } from './provider-probe.js';
 import { randomUUID } from 'node:crypto';
@@ -470,8 +470,12 @@ export async function changeUpstreams(body: unknown, user: string) {
       )
     )
       fail('该上游已存在同名 Key，请编辑原 Key 或使用其他名称', 409);
-    const duplicate = data.apiKey && inventory.bySecret(url, data.apiKey);
-    if (duplicate && duplicate !== members) fail('该上游已经保存此 Key，请直接使用原条目', 409);
+    if (data.apiKey) {
+      for (const root of protocolRoots(url)) {
+        const duplicate = inventory.bySecret(root, data.apiKey);
+        if (duplicate && duplicate !== members) fail('该上游已经保存此 Key，请在原条目按模型设置协议', 409);
+      }
+    }
     keyId = data.id ?? '_key_' + randomUUID().replaceAll('-', '').slice(0, 24);
     const selected = members?.find((m) => m.route === keyId);
     const previous = selected?.record.fields.initialize;

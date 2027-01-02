@@ -470,8 +470,8 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     expect(own.route(binding).chat).toBe(true);
     expect(saved.statusCode).toBe(200);
     expect(saved.body).not.toContain(data.apiKey);
-    expect(engine.environment!.choices!(user)[0]).toMatchObject({ name: 'Edited', models: ['model2'] });
-    expect(modelAccounts.choices(user)[0]).toMatchObject({ name: 'Fixture', models: ['model1', 'model2'] });
+    expect(engine.environment!.choices!(user)[0]).toMatchObject({ id: binding, name: '127.0.0.1:1 · Edited', models: ['model2'] });
+    expect(modelAccounts.choices(user)[0]).toMatchObject({ id: 'provider:fixture', name: '127.0.0.1:1 · Fixture', models: ['model1', 'model2'] });
     expect((await app.inject({url:'/api/agent-management/upstreams',method:'PUT',headers:write,payload:{action:'delete_key',id:apiAlias(agent,'fixture')}})).statusCode).toBe(200);
     expect(engine.environment!.choices!(user).map(p=>p.id)).toEqual(['provider:fixture']);
   });

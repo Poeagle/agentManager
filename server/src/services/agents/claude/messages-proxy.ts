@@ -17,7 +17,7 @@ import {apiProviders} from '../provider-interop.js';
 import { authorizedApiProvider } from '../shared-api.js';
 import {responsesBridgeKey,responsesBridgeUrl,isXaiResponsesHost} from '../responses-endpoint.js';
 import { routeSecret } from '../api-keys.js';
-import { protocolSelector, messagesUrl, ensureMessagesCache } from '../model-routing.js';
+import { openAiBaseUrl, protocolSelector, messagesUrl, ensureMessagesCache } from '../model-routing.js';
 import { dropRejectedChatOptions, chatToMessages, messagesToChat, messagesToResponse, responseToMessages, toClaudeStream, type StreamTiming } from '../protocol-bridge.js';
 
 type Json = Record<string, any>;
@@ -128,7 +128,7 @@ export const protocolProxyPlugin: FastifyPluginAsync<ProxyOptions> = async (app,
     const messages = protocol === 'anthropic_messages';
     // Gemini and xAI both enter Codex's local Responses bridge, which owns upstream auth and stream conversion.
     const useResponsesBridge = !messages && (protocol === 'gemini' || (protocol === 'responses' && isXaiResponsesHost(source.fields.baseUrl)));
-    const baseUrl = useResponsesBridge ? responsesBridgeUrl(id,config.port) : source.fields.baseUrl;
+    const baseUrl = useResponsesBridge ? responsesBridgeUrl(id,config.port) : openAiBaseUrl(source.fields.baseUrl);
     const apiKey = ticket ? undefined : useResponsesBridge ? responsesBridgeKey(id) : routeSecret(id);
     if (!ticket && !apiKey) return reply.code(404).send({ error: { type: 'invalid_request_error', message: 'Codex Provider 不可用' } });
     const convertStart = performance.now();

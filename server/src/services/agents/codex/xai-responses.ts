@@ -30,7 +30,7 @@ export type XaiRewriteState = {
 };
 
 import {isXaiResponsesHost,responsesBridgeUrl} from '../responses-endpoint.js';
-import { directEndpoint, protocolSelector } from '../model-routing.js';
+import { directEndpoint, openAiBaseUrl, protocolSelector } from '../model-routing.js';
 import type { StoredProvider } from '../management-store.js';
 
 // A shared app-server has one URL for its entire model catalog. Mixed catalogs
@@ -50,7 +50,7 @@ export function codexEngineUsesLocalBridge(fields: StoredProvider['fields']): bo
 export function codexEngineBaseUrl(providerId: string, fields: StoredProvider['fields'], port: number): string {
   const baseUrl = typeof fields.baseUrl === 'string' ? fields.baseUrl : '';
   if (!codexEngineUsesLocalBridge(fields)) return fields.upstreamId || fields.sourceBinding
-    ? baseUrl.replace(/\/(responses|messages|chat\/completions|models)\/?$/, '') : baseUrl;
+    ? openAiBaseUrl(baseUrl.replace(/\/(responses|messages|chat\/completions|models)\/?$/, '')) : baseUrl;
   return responsesBridgeUrl(providerId,port);
 }
 

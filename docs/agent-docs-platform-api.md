@@ -1,5 +1,7 @@
 # `agent-docs` 全平台能力设计
 
+7.115.0 起，`upstream.update` 新增或轮换凭据时，DeepSeek 官方根地址、`/v1`、`/anthropic` 之间及星度根地址、`/v1` 之间分别检查重复凭据。重复返回 409。通过原 Key 的 `fields.modelProtocols` 选择每个模型的协议顺序。
+
 7.114.0 在 `agent_config.list` 和 `upstream.update` 的 `upstreams[].keys[]` 及其 `variants[]` 返回 `modelPricing[]`。按 Key 所属上游与配置的模型 ID 解析，优先上游报价，缺价不推断，读写权限不变。[查询单价](../server/src/data/agent-skills/agent-docs/references/providers.md#上游-key-模型单价)。
 
 7.110.0 将 `customer_key.list` 的 `internal_keys` 限定为实际有连接的账号。最后一个连接关闭后不再返回该行。历史统计迁到 `internal_usage`，按 `account` 匹配 `accounts[].id`，只列有请求的账号，合并等价绑定。`accounts[].sdk` 新增 `agent_id`、`environment_id` 和 `settings_id`，按前两项匹配官方账号，传 `settings_id` 给 `customer_key.update`，无连接时仍可设置。现有手动 Key 和 SDK 设置 ID 保持不变。

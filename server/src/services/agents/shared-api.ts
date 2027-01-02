@@ -1,4 +1,4 @@
-import { protocolSelector } from './model-routing.js';
+import { openAiBaseUrl, protocolSelector } from './model-routing.js';
 import { accountLabel, apiSourceById, keyInventory, routingSnapshot, routeConfigured, routeSecret } from './api-keys.js';
 import { config } from '../../config.js';
 import { detectProviderProtocol } from './provider-probe.js';
@@ -154,7 +154,7 @@ export const configuredAccounts: AccountSource & { probe: typeof detectProviderP
       billing: {...provider.fields, protocol},
       baseUrl: bridge
         ? responsesBridgeUrl(id,config.port)
-        : provider.fields.baseUrl,
+        : messages || gemini ? provider.fields.baseUrl : openAiBaseUrl(provider.fields.baseUrl),
       chat: protocol === 'chat_completions',
       key,
     };

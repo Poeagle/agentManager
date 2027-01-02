@@ -1,6 +1,6 @@
 import {pricingSnapshot,publishedHolidays,tokenPriceBreakdown} from './model-pricing.js';
+import { isOfficialDeepSeek } from './model-routing.js';
 
-export const deepseekOrigin='https://api.deepseek.com';
 const timezone='Asia/Shanghai';
 const peakHours=[[9,12],[14,18]];
 const source='https://api-docs.deepseek.com/zh-cn/quick_start/pricing/';
@@ -12,14 +12,6 @@ const holidayFallback:Record<number,string[][]>={
  2026:[['01-01','01-03'],['02-15','02-23'],['04-04','04-06'],['05-01','05-05'],['06-19','06-21'],['09-25','09-27'],['10-01','10-07']],
  2027:[['01-01','01-03'],['02-05','02-13'],['04-03','04-05'],['05-01','05-05'],['06-09','06-09'],['09-15','09-15'],['10-01','10-07']],
 };
-
-export function isOfficialDeepSeek(baseUrl:unknown):boolean {
- if(typeof baseUrl!=='string')return false;
- try{
-  const url=new URL(baseUrl);
-  return url.origin===deepseekOrigin&&!url.username&&!url.password&&!url.search&&!url.hash&&['','/v1','/anthropic'].includes(url.pathname.replace(/\/+$/,''));
- }catch{return false;}
-}
 
 function modelTariff(model:string|null,at=Infinity){
  const synced=pricingSnapshot('deepseek',at)?.data;

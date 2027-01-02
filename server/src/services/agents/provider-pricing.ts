@@ -1,6 +1,7 @@
 import type {StoredProvider} from './management-store.js';
 import {apiTariffAt,tokenPriceBreakdown,confirmedClaudeMetadata,estimatePublicApiCost,publicApiModel,pricingSnapshot,type PublicApiCatalog} from './model-pricing.js';
-import {deepseekCatalogModel,deepseekListRates,deepseekReferenceId,deepseekRates,isOfficialDeepSeek} from './deepseek-pricing.js';
+import {deepseekCatalogModel,deepseekListRates,deepseekReferenceId,deepseekRates} from './deepseek-pricing.js';
+import { isOfficialDeepSeek } from './model-routing.js';
 import type {AgentModelMetadata} from './types.js';
 import {storedModelCapabilities,parseModelCapabilities} from './model-capabilities.js';
 

@@ -436,6 +436,10 @@ it('discovers the upstream settings and restricts writes to settings managers',a
   const endpoint_id='PUT /api/agent-management/upstreams';
   const search=await app.inject({url:'/api/agent-docs/apis?'+new URLSearchParams({q:'上游 Provider',method:'PUT',limit:'1'}),headers});
   expect(search.json().endpoints[0]?.endpoint_id).toBe(endpoint_id);
+  const protocols=await app.inject({url:'/api/agent-docs/apis?'+new URLSearchParams({q:'同一 Key 多协议',method:'PUT',limit:'1'}),headers});
+  expect(protocols.json().endpoints[0]?.endpoint_id).toBe(endpoint_id);
+  const detail=await app.inject({url:'/api/agent-docs/apis?resource=upstream&operation=update',headers});
+  expect(detail.body).toContain('/anthropic/v1/messages');
   const payload={endpoint_id,request_id:'up-add',body:{action:'save_upstream',name:'Test',baseUrl:'https://test.invalid/v1'}};
   const result=await app.inject({method:'POST',url:'/api/agent-docs/invoke',headers,payload});
   expect(result.json().result.data.upstreams[0].name).toBe('Test');

@@ -509,3 +509,15 @@ it('groups protocol endpoints without mixing tenants or ports and lets a new Key
  fireEvent.click(add.getByRole('button',{name:'探测模型'}));
  await waitFor(()=>expect(api.agentManagement.detectKey).toHaveBeenCalledWith(expect.objectContaining({upstreamId:'messages',protocol:'anthropic_messages'})));
 });
+
+it.each([false,true])('shows effective protocol order and distinguishes per-model choices (phone=%s)',async phone=>{
+ const order=['chat_completions','responses'];
+ const key=(id:string,rules:Record<string,string[]>)=>({...provider,id,name:id,fields:[...provider.fields,
+  {key:'modelProtocols',type:'text' as const,label:'协议',value:JSON.stringify(rules)}]});
+ const keys=[key('shared',{'model-a':order,'model-b':order}),key('mixed',{'model-a':order})];
+ vi.mocked(api.agentManagement.list).mockResolvedValue({agents:[],upstreams:[{id:'u',name:'Gateway',baseUrl:'https://fixture.invalid',initialize:[],keys}]});
+ render(<QueryClientProvider client={client}><AgentManagementPanel userId="alice" phone={phone}/></QueryClientProvider>);
+ const shared=await screen.findByRole('row',{name:/shared/});
+ expect(within(shared).getByTitle('Chat → Responses')).toHaveTextContent(phone?'多协议':'Chat → Responses');
+ expect(await screen.findByRole('row',{name:/mixed/})).toHaveTextContent('按模型');
+});

@@ -532,12 +532,14 @@ test('groups protocol endpoints under one upstream and keeps each Key destinatio
     {id:'deepseek-root',name:'deepseek',baseUrl:'https://api.deepseek.com',initialize:[],keys:[key('deepseek-responses','ds','responses','https://api.deepseek.com')]},
     {id:'deepseek-anthropic',name:'api.deepseek.com 2',baseUrl:'https://api.deepseek.com/anthropic',initialize:[],keys:[key('deepseek-claude','DeepSeek','anthropic_messages','https://api.deepseek.com/anthropic')]},
   ];
+  catalog.upstreams[2].keys[0].fields.push({key:'modelProtocols',value:JSON.stringify({'fixture-model':['responses','anthropic_messages']})});
   await page.route('**/api/agent-management?view=upstreams',route=>route.fulfill({json:catalog}));
   await page.route('**/api/codex/environments/*/balance*',route=>route.fulfill({json:{status:'unsupported',error:'unsupported'}}));
   await page.goto('/');
   await page.getByTitle('My account').click();
   await page.getByRole('button',{name:'Agent 配置'}).click();
   const table=page.getByRole('table',{name:'上游与 Key'});
+  await expect(table.getByRole('row',{name:/编辑 Key ds/})).toContainText('Responses → Claude');
   const parents=table.locator(':scope > tbody > tr.library-parent');
   await expect(parents).toHaveCount(2);
   await expect(table.getByRole('button',{name:'收起上游 xindu'}).locator('..')).toContainText('2 个地址');
