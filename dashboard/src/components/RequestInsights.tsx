@@ -507,6 +507,8 @@ export function RequestInsights({
     select(undefined);
   }
   function magnify(b: Bounds) {
+    // The plot remounts for the new range. Keep Escape inside this dialog.
+    focus.current?.focus({ preventScroll: true });
     reset();
     setZoom(b);
   }
@@ -701,16 +703,6 @@ export function RequestInsights({
       <div className="ri-body" aria-busy={main.isFetching}>
         {!trajectory && filterOptions.current && (
           <InsightFilters locked={locked} report={filterOptions.current} filters={filters} apply={apply} />
-        )}
-        {zoom && (
-          <button
-            onClick={() => {
-              reset();
-              setZoom(undefined);
-            }}
-          >
-            还原缩放 · {stamp(zoom.from).slice(5, 19)} – {stamp(zoom.until - 1).slice(5, 19)}
-          </button>
         )}
         {!trajectory && compare && (
           <div className="ri-line">

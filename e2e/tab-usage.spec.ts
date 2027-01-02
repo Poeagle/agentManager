@@ -95,13 +95,27 @@ test('shows lifetime usage with children after tab changes and reload',async({pa
   await expect(graph.locator('.ri-ticks span').first()).toHaveText(/\d\d:\d\d:\d\d/);
   await expect(timeline.locator('.ri-sample')).not.toContainText('第 ');
   const box=(await graph.boundingBox())!;
+  const zoomed=page.waitForResponse(response=>{
+    const url=new URL(response.url());
+    return url.pathname.endsWith('/upstreams/insights') && url.searchParams.get('timeline')==='1'
+      && url.searchParams.get('from')===String(Date.parse(now)-86400000) && response.ok();
+  });
   await page.mouse.move(box.x+box.width-1,box.y+10);
   await page.mouse.down();
   await page.mouse.move(box.x+1,box.y+10,{steps:5});
   await page.mouse.up();
-  await expect(insights.getByRole('button',{name:/还原缩放/})).toBeVisible();
-  await insights.locator('header strong').first().click();
-  await expect(insights.getByRole('button',{name:/还原缩放/})).toHaveCount(0);
+  await zoomed;
+  await expect(graph).toHaveAttribute('aria-valuemax','2');
+  await expect(insights.getByText(/还原缩放/)).toHaveCount(0);
+  expect((await graph.boundingBox())!.y).toBeCloseTo(box.y,0);
+  const restored=page.waitForResponse(response=>{
+    const url=new URL(response.url());
+    return url.pathname.endsWith('/upstreams/insights') && url.searchParams.get('timeline')==='1'
+      && url.searchParams.get('from')==='0' && response.ok();
+  });
+  await page.keyboard.press('Escape');
+  await restored;
+  await expect(insights).toBeVisible();
   await graph.press('ArrowLeft');
   await expect(graph).toHaveAttribute('aria-valuenow','1');
   await expect(timeline.locator('.ri-sample')).toContainText('缓存输入 1M');

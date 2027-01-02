@@ -281,8 +281,9 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     await page.mouse.down();
     await page.mouse.move(chart.x+chart.width*.52,chart.y+10,{steps:6});
     await page.mouse.up();
-    await expect(analysis.getByRole('button',{name:/还原缩放/})).toBeVisible();
     await expect(plotArea).toHaveAttribute('aria-valuemax','1');
+    await expect(analysis.getByText(/还原缩放/)).toHaveCount(0);
+    expect((await plotArea.locator('.ri-field').boundingBox())!.y).toBeCloseTo(chart.y,0);
     await analysis.locator('header strong').first().click();
     await expect(plotArea).toHaveAttribute('aria-valuemax','2');
     await expect(filter).toHaveAttribute('data-chosen','true');
