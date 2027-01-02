@@ -1,6 +1,9 @@
 """Freehand 0.2.1 entry point. Managed by the platform on Linux and macOS."""
 import asyncio
+from contextvars import ContextVar
+from email.utils import parsedate_to_datetime
 import errno
+import math
 from functools import partial
 import http.client
 import json
@@ -94,6 +97,61 @@ def wait_for_reconnect(delay, check_cancel):
         step = min(delay, 0.25)
         time.sleep(step)
         delay -= step
+
+
+OVERLOAD_BACKOFF = (5, 10, 20)
+# One budget per native POST, isolated across concurrent sessions and tool continuations.
+overload_attempt = ContextVar("overload_attempt", default=None)
+
+
+class RetryOverload(Exception):
+    pass
+
+
+def install_overload_retry(providers):
+    # Repeat only the exact model POST. Each attempt gets a fresh socket tracker,
+    # stream parser, cancellation hook and platform receipt. Never resubmit a turn.
+    post = providers._post
+
+    def send(agent, *args, **kwargs):
+        for attempt in range(len(OVERLOAD_BACKOFF) + 1):
+            agent._check_cancel()
+            token = overload_attempt.set(attempt)
+            try:
+                return post(agent, *args, **kwargs)
+            except RetryOverload as retry:
+                wait_for_reconnect(retry.args[0], agent._check_cancel)
+            finally:
+                overload_attempt.reset(token)
+
+    providers._post = send
+
+
+def overloaded(error):
+    if not isinstance(error, dict):
+        return False
+    code = error.get("code") or error.get("type")
+    if code in ("server_overloaded", "server_is_overloaded", "overloaded_error", "policy_capacity_unavailable"):
+        return True
+    message = error.get("message")
+    return (code in (None, "server_error", "service_unavailable_error", "error") and isinstance(message, str)
+            and re.search(r"\b(?:servers?|model) (?:is |are )?(?:currently |temporarily )?(?:overloaded|at capacity)\b",
+                          message[:512], re.I) is not None)
+
+
+def overload_delay(headers, attempt):
+    delay = OVERLOAD_BACKOFF[attempt]
+    raw = headers.get("Retry-After") if headers else None
+    if raw is None:
+        return delay
+    try:
+        seconds = float(raw)
+    except ValueError:
+        try:
+            seconds = parsedate_to_datetime(raw).timestamp() - time.time()
+        except (ValueError, TypeError, OverflowError):
+            return delay
+    return max(delay, math.ceil(seconds)) if math.isfinite(seconds) else delay
 
 
 def direct_open(do_open, check_cancel, connection, req, **kwargs):
@@ -233,8 +291,16 @@ class DirectChannel:
                 try:
                     response = native.open(req, timeout=timeout)
                 except urllib.error.HTTPError as exc:
-                    receipt.close(exc.code, False)
-                    exc.close()
+                    try:
+                        if exc.code in (503, 529):
+                            receipt.headers = exc.headers
+                            try:
+                                receipt.observe(exc.read(65536), http_error=True)
+                            except (OSError, http.client.HTTPException):
+                                pass
+                    finally:
+                        exc.close()
+                        receipt.close(exc.code, False)
                     raise OSError("Model HTTP " + str(exc.code)) from None
                 except Exception as exc:
                     receipt.transport.update(failurePhase=receipt.phase, failureReason=connection_reason(exc))
@@ -298,8 +364,12 @@ class DirectReceipt:
         self.channel, self.rid = channel, rid
         self.phase = "setup"
         self.transport = {}
+        if overload_attempt.get():
+            self.transport["overloadRetries"] = overload_attempt.get()
         self.pending = b""
-        self.closed = self.finished = False
+        self.failed = self.closed = self.finished = False
+        self.headers = None
+        self.before_output = True
 
     def feed(self, chunk):
         lines = (self.pending + chunk).split(b"\n")
@@ -310,16 +380,65 @@ class DirectReceipt:
             if line.startswith(b"data:"):
                 self.observe(line[5:])
 
-    def observe(self, raw):
+    def report_failure(self, response, error, usage, attempt, http_error):
+        # Never pass provider error text through the diagnostics pipe.
+        busy = overloaded(error)
+        if http_error and not busy:
+            return
+        self.failed = True
+        code = error.get("code") if isinstance(error, dict) else None
+        safe = code if code in ("invalid_json_schema", "upstream_error") else "provider_error"
+        failure = dict(type="response.failed", response=dict(error=dict(code=safe)))
+        if isinstance(usage, dict):
+            # Per-item attribution can dwarf the actual counters.
+            counts = {k: v for k, v in usage.items() if k != "attribution"}
+            if len(json.dumps(counts)) <= 131072:
+                failure["response"].update(usage=counts, id=response.get("id"))
+        self.channel.send(dict(id=self.rid, event=failure, overload=busy))
+        if not busy:
+            return
+        self.transport["overloadRetries"] = attempt
+        if not self.before_output:
+            self.transport["overload"] = "partial"
+        elif attempt >= len(OVERLOAD_BACKOFF):
+            self.transport["overload"] = "exhausted"
+        else:
+            delay = overload_delay(self.headers, attempt)
+            if delay > 60:
+                self.transport["overload"] = "later"
+                return
+            self.transport.update(overload="retry", retryDelay=delay)
+            raise RetryOverload(delay)
+
+    def observe(self, raw, http_error=False, event_type=None):
         if len(raw) > 2097152:
+            self.before_output = False
             return
         try:
             event = json.loads(raw)
         except ValueError:
+            self.before_output = False
             return
         if not isinstance(event, dict):
+            self.before_output = False
             return
-        kind = event.get("type")
+        kind = event.get("type") or event_type
+        attempt = overload_attempt.get()
+        if attempt is not None:
+            response = event.get("response")
+            response = response if isinstance(response, dict) else event
+            error = response.get("error") or (event if kind == "error" else None)
+            usage = response.get("usage") or event.get("usage")
+            if response.get("output") or event.get("choices") or event.get("delta") or (
+                    usage and (not isinstance(usage, dict) or usage.get("output_tokens") or usage.get("completion_tokens"))):
+                self.before_output = False
+            if kind in ("response.failed", "error") or (not kind and error):
+                return self.report_failure(response, error, usage, attempt, http_error)
+            if http_error:
+                return
+            # Unknown frames may contain output or tool effects. Fail closed.
+            if kind not in ("response.created", "response.in_progress", "ping", "keepalive"):
+                self.before_output = False
         if kind in ("message_stop", "response.completed", "response.incomplete") or event.get("usage"):
             self.finished = True
         # ACP carries assistant text. Only report accounting and progress events.
@@ -349,13 +468,13 @@ class DirectReceipt:
     def close(self, status, complete):
         if not self.closed:
             self.closed = True
-            self.channel.send(dict(id=self.rid, end=True, status=status, complete=complete, **self.transport), True)
+            self.channel.send(dict(id=self.rid, end=True, status=status, complete=complete and not self.failed, **self.transport), True)
 
 
 class DirectResponse:
     def __init__(self, response, receipt):
         self.response, self.receipt = response, receipt
-        self.headers = response.headers
+        self.headers = receipt.headers = response.headers
 
     def __enter__(self):
         return self
@@ -370,9 +489,14 @@ class DirectResponse:
         self.response.close()
 
     def __iter__(self):
+        event = None
         for line in self.response:
             if line.startswith(b"data:"):
-                self.receipt.observe(line[5:])
+                self.receipt.observe(line[5:], event_type=event)
+            elif line.startswith(b"event:"):
+                event = line[6:134].strip().decode("utf-8", "replace")
+            elif not line.strip():
+                event = None
             yield line
 
     def read(self):
@@ -400,6 +524,7 @@ def socket_run(acp, options):
     from freehand.runtime import providers
     if "OCTO_MODEL_FD" in os.environ:
         channel = DirectChannel()
+        install_overload_retry(providers)
         native = auth.api_opener
         providers.anthropic_client = channel.messages_client
         auth.api_opener = lambda **kw: channel.opener(native(**kw), kw.get("check_cancel"))

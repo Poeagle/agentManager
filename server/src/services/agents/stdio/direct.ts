@@ -18,6 +18,7 @@ const phases = {
   headers: '等待响应头',
   stream: '接收响应',
 };
+const overloadStates = { retry: true, exhausted: true, partial: true, later: true };
 const reasons = {
   dns: '域名解析失败',
   certificate: '证书校验失败',
@@ -101,11 +102,15 @@ export function directChannel(options: {
       if (options.collaboration) text = text.replaceAll(options.collaboration, '[隐藏]');
       events?.startup?.(text);
     }
+    let reportedFailure = false;
     return {
-      observe(event: unknown) {
+      observe(event: unknown, overload: boolean) {
         const bytes = Buffer.from(info.stream ? 'data: ' + JSON.stringify(event) + '\n\n' : JSON.stringify(event));
         meter.write(bytes);
-        progress?.write(bytes);
+        if (!overload) {
+          if (progress && (event as {type?: string})?.type === 'response.failed') reportedFailure = true;
+          progress?.write(bytes);
+        }
       },
       finish(status?: number, complete = false, frame?: Record<string, unknown>) {
         progress?.end();
@@ -115,7 +120,20 @@ export function directChannel(options: {
         const retries = frame?.connectRetries;
         const retried = typeof retries === 'number' && Number.isInteger(retries) && retries > 0 && retries <= 5;
         timer.finish(status,complete,retried?retries:frame&&retries==null?0:undefined);
-        if (!complete) {
+        const count = frame?.overloadRetries;
+        const attempt = typeof count === 'number' && Number.isInteger(count) && count >= 0 && count <= 3 ? count : undefined;
+        const delay = frame?.retryDelay;
+        const overload = attempt === undefined ? undefined : diagnosticCode(overloadStates, frame?.overload);
+        if (overload === 'retry' && attempt !== undefined && attempt < 3 &&
+            typeof delay === 'number' && Number.isInteger(delay) && delay > 0 && delay <= 60) {
+          events?.progress(`模型服务过载，${delay} 秒后自动重试（${attempt + 1}/3）`);
+        } else if (overload === 'exhausted') {
+          events?.failed('模型服务仍然过载，已重试 3 次，请稍后再试');
+        } else if (overload === 'partial') {
+          events?.failed('模型服务过载，响应可能已有部分输出，未自动重试，请核对本轮记录');
+        } else if (overload === 'later') {
+          events?.failed('模型服务过载，上游要求等待超过 60 秒，请稍后再试');
+        } else if (!complete && !reportedFailure) {
           if (status && status >= 400) events?.failed('Provider 请求失败（HTTP ' + status + '）');
           else if (phase && reason) {
             const unsent = phase === 'connect' || phase === 'proxy' || phase === 'tls';
@@ -125,6 +143,8 @@ export function directChannel(options: {
           } else events?.failed('Provider 响应中断，执行结果未知，请先核对本轮记录');
         }
         trace?.finish(status, complete, {
+          ...(overload && { overload }),
+          ...(attempt !== undefined && { overloadRetries: attempt }),
           ...(phase && reason && { failurePhase: phase, failureReason: reason }),
           ...(retried && {
             connectRetries: retries,
@@ -176,7 +196,7 @@ export function directChannel(options: {
           const request = pending.get(id);
           if (frame.start && !request && pending.size < 8) {
             pending.set(id, begin(frame.start));
-          } else if (request && frame.event) request.observe(frame.event);
+          } else if (request && frame.event) request.observe(frame.event, frame.overload === true);
           else if (request && frame.end) {
             pending.delete(id);
             request.finish(frame.status, frame.complete === true, frame);

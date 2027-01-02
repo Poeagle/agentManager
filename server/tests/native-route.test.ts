@@ -751,3 +751,186 @@ it('limits direct project credentials to an admin using their own project and se
     db.cleanup();
   }
 });
+
+it('retries explicit Freehand overloads before output, reports the limit and never replays ambiguous failures', async () => {
+  const db = createTestDatabase();
+  const failures: string[] = [];
+  const progress: string[] = [];
+  const traces: unknown[] = [];
+  const stop = routeDiagnostics((r) => traces.push(r.fields));
+  const turn = new TurnUsage();
+  const key = randomUUID();
+  const calls: Record<string, string[]> = {};
+  const upstream = createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const { input } = JSON.parse(raw);
+    const attempt = (calls[input] ??= []).push(raw);
+    const error = {
+      type: 'service_unavailable_error',
+      code: 'server_error',
+      message: `Our servers are currently overloaded. Please try again later. ${key}`,
+    };
+    if (input === 'http' && attempt === 1)
+      return res.writeHead(503, { 'Retry-After': '8' }).end(JSON.stringify({ error }));
+    if (input === 'later') res.setHeader('Retry-After', '3600');
+    res.setHeader('Content-Type', 'text/event-stream');
+    const send = (type: string, data: any = {}) => res.write(`data: ${JSON.stringify({ type, ...data })}\n\n`);
+    send('response.created', { response: { output: [] } });
+    if ((input === 'recover' && attempt > 1) || input === 'http') {
+      send('response.completed', { response: { id: input, usage: { input_tokens: 11, output_tokens: 3 } } });
+    } else {
+      if (input === 'partial') send('response.output_text.delta', { delta: 'part' });
+      if (input === 'tool') send('response.output_item.added', { item: { type: 'function_call', name: 'bash' } });
+      if (input === 'generic') error.message = key;
+      if (input === 'limit') send('error', { error: { code: 'server_overloaded', message: key } });
+      else
+        send('response.failed', {
+          response: {
+            error,
+            ...(input === 'recover' && { usage: { input_tokens: 23, output_tokens: 0 } }),
+            ...(input === 'usage' && {
+              usage: { input_tokens: 61, output_tokens: 2 },
+              output: [{ type: 'message' }],
+            }),
+          },
+        });
+    }
+    res.end();
+  });
+  try {
+    (await import('../src/services/agents/model-pricing.js')).initModelPricing();
+    upstream.listen(0, '127.0.0.1');
+    await once(upstream, 'listening');
+    const baseUrl = 'http://127.0.0.1:' + (upstream.address() as any).port + '/v1';
+    const channel = directChannel({
+      agent: 'freehand',
+      binding: 'p',
+      key,
+      model: 'm',
+      protocol: 'responses',
+      url: baseUrl + '/responses',
+      cwd: db.dir,
+      effort: () => undefined,
+      receipt: () => ({
+        turn,
+        route: { baseUrl, key, chat: false },
+        events: { progress: (label) => progress.push(label), failed: (message) => failures.push(message) },
+      }),
+    });
+    const child = spawn(
+      'python3',
+      [
+        '-I',
+        '-B',
+        '-c',
+        `
+import json, runpy, urllib.request
+from types import SimpleNamespace
+from unittest.mock import patch
+bridge = runpy.run_path('src/data/freehand_acp.py')
+channel = bridge['DirectChannel']()
+def check():
+    if scenario == 'cancel' and waited:
+        raise InterruptedError('cancelled')
+def post(agent, url, headers, body, read_stream):
+    client = channel.opener(urllib.request.build_opener(urllib.request.ProxyHandler({})), check)
+    req = urllib.request.Request(url, data=json.dumps(body).encode())
+    with client.open(req, timeout=2) as response:
+        for line in response:
+            if line.startswith(b'data:'):
+                kind = json.loads(line[5:])['type']
+                if kind in ('error', 'response.failed'):
+                    raise ValueError('stream failure')
+                if kind == 'response.completed':
+                    return 'ok'
+    raise ValueError('unexpected EOF')
+providers = SimpleNamespace(_post=post)
+bridge['install_overload_retry'](providers)
+for scenario in ('recover', 'http', 'limit', 'partial', 'tool', 'usage', 'generic', 'later', 'cancel'):
+    waited = []
+    with patch('time.sleep', waited.append):
+        try:
+            status = providers._post(SimpleNamespace(_check_cancel=check), channel.launch['url'], {},
+                dict(model='m', stream=True, input=scenario), None)
+        except (OSError, ValueError):
+            status = 'failed'
+        print(scenario, status, sum(waited))
+`,
+      ],
+      { env: { PATH: process.env.PATH }, stdio: ['ignore', 'pipe', 'pipe', 'pipe'] },
+    );
+    const exit = once(child, 'close');
+    let result = '';
+    try {
+      child.stdout.on('data', (data) => (result += data));
+      child.stderr.resume();
+      channel.direct(child.stdio[3] as Duplex);
+      expect((await exit)[0]).toBe(0);
+    } finally {
+      child.kill();
+      await exit;
+      await channel.close();
+    }
+    expect(result.trim().split('\n')).toEqual([
+      'recover ok 5.0',
+      'http ok 8.0',
+      'limit failed 35.0',
+      'partial failed 0',
+      'tool failed 0',
+      'usage failed 0',
+      'generic failed 0',
+      'later failed 0',
+      'cancel failed 0.25',
+    ]);
+    expect(Object.values(calls).map((bodies) => bodies.length)).toEqual([2, 2, 4, 1, 1, 1, 1, 1, 1]);
+    for (const bodies of Object.values(calls)) expect(new Set(bodies).size).toBe(1);
+    expect(progress.filter((label) => label.includes('过载'))).toHaveLength(6);
+    expect(progress).toContainEqual(expect.stringMatching(/过载.*8 秒.*1\/3/));
+    expect(failures).toEqual([
+      expect.stringMatching(/过载.*已重试 3 次/),
+      ...Array(3).fill(expect.stringMatching(/过载.*未自动重试/)),
+      expect.stringMatching(/执行错误/),
+      expect.stringMatching(/过载.*稍后/),
+    ]);
+    expect(traces).toHaveLength(14);
+    expect(traces[0]).toMatchObject({ finished: false, overload: 'retry', inputTokens: 23, cacheRead: null });
+    expect(traces[1]).toMatchObject({ finished: true, overloadRetries: 1, inputTokens: 11 });
+    expect(traces[7]).toMatchObject({ finished: false, overload: 'exhausted', overloadRetries: 3 });
+    expect(turn.progress('turn', null)).toMatchObject({
+      requests: 14,
+      complete: false,
+      tokens: { input_tokens: 106, output_tokens: 8, cached_input_tokens: null },
+    });
+    expect(traces[10]).toMatchObject({ finished: false, inputTokens: 61, outputTokens: 2 });
+    expect(JSON.stringify({ failures, progress, traces })).not.toContain(key);
+  } finally {
+    stop();
+    if (upstream.listening) await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    db.cleanup();
+  }
+});
+
+it.each([undefined, 0, 42])(
+  'keeps failed Responses cache attribution %s distinct and counts the receipt once',
+  (cached) => {
+    const turn = new TurnUsage();
+    const meter = turn.request('https://xindu.xyz/v1', 'fixture', true);
+    meter.resume();
+    const failure = {
+      type: 'response.failed',
+      response: {
+        usage: {
+          input_tokens: 61,
+          output_tokens: 0,
+          input_tokens_details: { cached_tokens: cached },
+        },
+      },
+    };
+    meter.end(`data: ${JSON.stringify(failure)}\n\ndata: ${JSON.stringify(failure)}\n\n`);
+    expect(turn.progress('turn', null)).toMatchObject({
+      requests: 1,
+      tokens: { input_tokens: 61, cached_input_tokens: cached ?? null, output_tokens: 0 },
+    });
+  },
+);

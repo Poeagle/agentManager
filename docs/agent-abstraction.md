@@ -657,6 +657,10 @@ OpenCode、Pi 和 dsh 优先检查 `managed-tools/bin`，macOS 也识别 `/opt/h
 
 Freehand 宿主直连 Responses 和 Chat Completions 时，先建立连接，再写入模型请求。临时 DNS 故障、连接拒绝、网络不可达、超时、TLS 握手提前断开等临时连接中断或代理隧道 502/503/504 可触发指数退避，依次等待 0.5、1、2、4、8 秒，最多重连 5 次。每次建连使用原超时与 10 秒的较小值。提供取消检查时，等待中每 250 毫秒检查一次。取消、证书校验失败、开始写入请求后的故障及模型 HTTP 错误均不触发重连。重连共用一次用量回执，成功后恢复原响应超时。`Native model route` 用 `retryPhase`、`retryReason`、`connectRetries` 记录最近一次重连的原因和实际重连次数，失败时用 `failurePhase`、`failureReason` 区分建连、代理隧道、TLS、上传、等待响应头与接收响应。日志仅保留预定义分类。界面区分模型请求未发送和执行结果未知。
 
+Freehand 宿主直连 Responses 和 Chat Completions 时，若上游在输出前明确报告模型过载，可在同一轮重试当前模型请求。识别流内失败事件、JSON 错误和 HTTP 503/529 的结构化过载错误。仅有状态码、普通服务端错误或意外断流时不重发。收到正文、推理、工具事件、非空输出、正数输出用量或无法判断的流事件后停止自动重试。原生通用重试保持关闭，已执行的工具和用户消息不会重新提交。
+
+过载后依次等待 5、10、20 秒，若 `Retry-After` 更长则遵守上游要求，超过 60 秒时停止并提示稍后再试。等待中可取消。进度显示原因、等待时间和次数。日志只记 `overload` 分类和 `overloadRetries` 次数。每次实际提交独立计量，`response.failed` 带完整输入和输出用量时按回执统计，缺少缓存读数时保持未知。回归入口为 `native-route.test.ts`。
+
 OpenCode、Pi 和 dsh 支持直连 Google Gemini，使用其他认证方式的中继保留代理。OpenCode、Pi 和 dsh 的 Gemini 代理使用独立宿主的私有 `POST /api/v1/models/{model}:streamGenerateContent`，按授权绑定核对路径中的模型和运行时凭据，拒绝请求体改写模型。该路径不在 Web 服务或平台 API 目录发布。Gemini 订阅沿用授权桥。Freehand 暂沿用 Gemini 转换路径。
 
 代理模式下的 Messages 请求通过独立宿主的私有 `/api/v1/messages` 或 Freehand 专用 Socket 进入网关。Freehand 恢复时在原生锁内执行引擎的协议转换，不跨协议复用签名推理块。代理路径由网关注入上游凭据。保留原生缓存断点，仅对已验证的 xindu Messages 且未设置断点的请求补充自动缓存。按最终回执合并普通输入、缓存读取和创建量，区分 5 分钟和 1 小时写入费。流中断不生成完整回执。

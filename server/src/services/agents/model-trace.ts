@@ -42,6 +42,7 @@ export function traceRoute(res: ServerResponse | undefined, route: {
   };
   function finish(status?:number, finished = false, transport?: {
     failurePhase?: string; failureReason?: string;
+    overload?: string; overloadRetries?: number;
     connectRetries?: number; retryReason?: string; retryPhase?: string;
   }) {
     if (transport) Object.assign(fields, transport);

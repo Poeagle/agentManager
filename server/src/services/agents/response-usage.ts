@@ -80,7 +80,8 @@ export function responseUsage(stream: boolean, record: UsageRecorder, observe?: 
         if (event.type === 'error') done = true;
         return;
       }
-      if (event.type && event.type !== 'response.completed' && event.type !== 'response.incomplete') return;
+      const failed = event.type === 'response.failed';
+      if (event.type && !failed && event.type !== 'response.completed' && event.type !== 'response.incomplete') return;
       const metadata = event.usageMetadata;
       if (metadata && Array.isArray(event.candidates)) {
         if (!event.candidates.some((item: any) => item?.finishReason)) return;
@@ -97,7 +98,8 @@ export function responseUsage(stream: boolean, record: UsageRecorder, observe?: 
       }
       const usage = event.response?.usage ?? event.usage;
       const responses = xindu && usage?.input_tokens != null && usage?.output_tokens != null;
-      const tokens = modelReceipt(usage, responses);
+      // Failure receipts may bill input without reporting whether it was cached.
+      const tokens = modelReceipt(usage, responses && !failed);
       if (tokens) {
         done = true;
         const id = event.response?.id ?? event.id;
