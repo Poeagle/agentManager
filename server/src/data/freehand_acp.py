@@ -575,7 +575,10 @@ async def relay(reader, writer):
 CONTEXT_GUIDANCE = (
     "Shorter contexts reduce recurring input costs and help you stay focused. "
     "Prompt caching rewards unchanged prefixes. "
-    "When pruning, preserving a complete earlier request as a prefix can improve cache reuse."
+    "In one Astra test, trimming the last six characters from a previous 72K-token input "
+    "before appending new content reduced cached tokens from 64K to 34K. "
+    "In transcript.json, [harness] turn N follows model call N and its tool results. "
+    "Its context count is for the input to call N, usually through the previous status line plus any intervening messages."
 )
 
 
