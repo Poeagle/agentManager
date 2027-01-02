@@ -84,3 +84,13 @@ export function createUsageViews(db: Database.Database, staging = false, partiti
     END;
   `);
 }
+
+// The marker is committed with all imported accounts. Workers open their own
+// read-only connections, so they must detect the same storage generation.
+const sqlConnections=new WeakSet<Database.Database>();
+export function usesUsageDatabase(db:Database.Database){
+ if(sqlConnections.has(db))return true;
+ if(!db.prepare("SELECT 1 FROM main.sqlite_schema WHERE name='usage_sqlite_generation'").get())return false;
+ sqlConnections.add(db);
+ return true;
+}

@@ -190,7 +190,7 @@ it.each([
         await within(await within(dialog).findByRole('table', { name: '用量分布' })).findByText('今天合计'),
       ).toBeVisible();
       expect(
-        within(dialog).queryAllByRole('button', { name: /^(Key|上游|Engine 账号)(筛选)?$/ }),
+        within(dialog).queryAllByRole('button', { name: /^(Key|上游|Provider)(筛选)?$/ }),
       ).toHaveLength(0);
       const paths = vi
         .mocked(fetchJSON)
@@ -248,7 +248,7 @@ it.each(['admin', 'member'])('opens one personal analysis with account details, 
     expect(
       await within(await within(dialog).findByRole('table', { name: '用量分布' })).findByText('今天合计'),
     ).toBeVisible();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Engine 账号' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Provider' }));
     expect(await within(dialog).findByText('余额')).toBeVisible();
     const expand = await within(dialog).findByRole('button', { name: '展开 account one' });
     await userEvent.click(expand);

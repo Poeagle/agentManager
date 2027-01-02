@@ -730,3 +730,24 @@ it.each(agentDescriptors().filter(d=>!!getAgent(d.id).statistics.settledTurns).m
       expect(read('turn',at,at+60000).summary.tools).toBe(3);
     } finally {log.close();}
   });
+
+it('keeps early calls and events in a long agent trajectory',async()=>{
+ const {readInsights,parseInsights}=await import('../src/services/request-insights.js');
+ const id='acfe0000-0000-0000-0000-000000000021';
+ tab('long',id,null,'own','codex');
+ const source=receipt(id,2100,2,'USD','codex');
+ const at=Date.parse('2026-12-01T16:01:00Z');
+ const insert=getDb().prepare("INSERT INTO session_statistics_requests VALUES(?,?,'generation',0,NULL,?,?)");
+ const compact=getDb().prepare("INSERT INTO session_statistics_events VALUES(?,?,?,1,'native',NULL,?)");
+ for(let i=0;i<2100;i++){
+   const time=new Date(at+i).toISOString();
+   insert.run(source,'r'+i,1,JSON.stringify({id:'r'+i,at:time,tokens:{input_tokens:i,total_tokens:i+1}}));
+   if(i%4===0)compact.run(source,'c'+i,time,JSON.stringify({action:'compact',state:'completed'}));
+ }
+ const q=parseInsights({scope:'tab',agent:'long',from:'0',timeline:'1'});
+ const t=readInsights(q!,{viewer:owner,context:sessionAgentContext(getSession('long')!)}).timeline!;
+ expect(t.calls).toHaveLength(2100);
+ expect(t.calls[0].at).toBe(at);
+ expect(t.events).toHaveLength(525);
+ expect(t.limited).toBe(false);
+});

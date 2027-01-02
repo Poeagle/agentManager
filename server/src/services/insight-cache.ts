@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { statisticsSchemas } from '../db/statistics-database.js';
+import { tokenColumns,receiptDetails } from '../db/statistics-storage.js';
 import { dailyBindings, projectBindings } from './daily-usage-bindings.js';
 import { dailyActor, dailyAttribution, dayRange, dailyStatement } from './daily-usage-facts.js';
 import { dailyLedger } from './agents/index.js';
@@ -41,14 +41,21 @@ function sources(db: Database.Database, start: number, end: number) {
   ).all({ start, end }) as Stamp[];
 }
 
-type Row = {
+export type InsightReceipt = {
   fallback?: number;
   unbound?: number;
   source: string;
   id: string;
   at: number;
   tools: number;
-  fact: string;
+  shape:string;
+  details:Buffer|string;
+  amount:number|null;
+  input_tokens:number|null;
+  cached_input_tokens:number|null;
+  output_tokens:number|null;
+  total_tokens:number|null;
+  reasoning_output_tokens:number|null;
   engine: string;
   environment: string;
   session: string;
@@ -56,11 +63,10 @@ type Row = {
   project: string | null;
   user: string | null;
 };
-export function nativeFact(r: Row): NativeFact {
-  const f = JSON.parse(r.fact);
-  const writes = Array.isArray(f.cache_write_tokens)
-    ? f.cache_write_tokens.reduce((a: number, b: number) => a + b, 0)
-    : null;
+export const insightColumns=(shape: 'r.shape' | 'price.shape' = 'r.shape')=>`${shape},r.details,r.amount,${tokenColumns.map(k=>'r.'+k)}`;
+export function nativeFact(r: InsightReceipt): NativeFact {
+  const f = JSON.parse(r.shape);
+  const {write,turn,breakdown}=receiptDetails(r.details);
   return {
     request: r.id,
     api: f.cost?.basis === 'api',
@@ -77,37 +83,34 @@ export function nativeFact(r: Row): NativeFact {
       project: r.project ?? undefined,
       user: r.user ?? undefined,
       unbound: r.unbound === 1,
-      turn: f.turn_id ?? undefined,
+      turn,
       model: f.dimensions?.model ?? undefined,
       effort: f.dimensions?.effort ?? undefined,
-      tokens: { ...f.tokens, cache_write_tokens: writes },
-      cost: f.cost ?? undefined,
+      tokens: { input_tokens:r.input_tokens,cached_input_tokens:r.cached_input_tokens,
+        output_tokens:r.output_tokens,total_tokens:r.total_tokens,reasoning_output_tokens:r.reasoning_output_tokens,
+        cache_write_tokens:write },
+      cost: f.cost ? {...f.cost,amount:r.amount,breakdown} : undefined,
       key: '',
     },
   };
 }
 
 function load(db: Database.Database, changed: Map<string, Block>, start: number, end: number, limit: number) {
-  const lookups = statisticsSchemas(db).map(
-    (s) =>
-      `(SELECT fact FROM ${s}.statistics_request_details d WHERE d.source=a.source AND d.request_id=a.id)`,
-  );
   const read = dailyStatement(
     db,
     `WITH today AS MATERIALIZED (SELECT value source FROM json_each(@sources)),
-    ${dailyLedger.evidence(db)}, ${projectBindings('b.binding_owner', true)}, classified AS MATERIALIZED (
+    ${dailyLedger.insightEvidence(db)}, ${projectBindings('b.binding_owner', true)}, classified AS MATERIALIZED (
       SELECT b.*,b.binding_owner IS NULL AND b.original_tab IS NULL
         AND NOT EXISTS(SELECT 1 FROM session_statistics_events e WHERE e.source=b.receipt_source AND e.evidence='platform')
         AND NOT EXISTS(SELECT 1 FROM session_tab_usage_sources h WHERE h.source=b.receipt_source) unbound
       FROM project_bindings b
-    ), attributed AS MATERIALIZED (
-      SELECT r.source,r.request_id id,r.at_ms at,r.tool_calls tools,b.agent engine,b.environment,b.receipt_native_id session,
+    )
+      SELECT r.source,r.request_id id,r.at_ms at,r.tool_calls tools,${insightColumns()},b.agent engine,b.environment,b.receipt_native_id session,
       b.original_tab agent,coalesce(p.project,CASE WHEN b.channel IS NOT NULL THEN 'virtual:superAgent' ELSE b.project END) project,
       ${dailyActor('b')} user, r.at_ms>=t.since AND p.actor IS NULL fallback,
       b.unbound AND t.source IS NULL unbound
       FROM day_receipts r JOIN classified b ON b.receipt_source=r.source ${dailyAttribution}
-      ORDER BY at DESC LIMIT @limit)
-      SELECT a.*, ${lookups.length === 1 ? lookups[0] : `coalesce(${lookups})`} fact FROM attributed a`,
+      ORDER BY r.at_ms DESC LIMIT @limit`,
   );
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   let count = 0;
@@ -116,7 +119,7 @@ function load(db: Database.Database, changed: Map<string, Block>, start: number,
     end,
     limit,
     sources: JSON.stringify([...changed.keys()]),
-  }) as Iterable<Row>) {
+  }) as Iterable<InsightReceipt>) {
     const block = changed.get(row.source)!;
     if (row.fallback && row.engine === dailyLedger.agent) {
       const dependency = (block.recovery ??= {

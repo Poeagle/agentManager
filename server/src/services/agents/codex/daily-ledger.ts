@@ -1,7 +1,7 @@
 import {tokenColumns} from '../../../db/statistics-storage.js';
 import {usageDay} from './usage-time.js';
 import type {Fact} from '../../request-insights.js';
-import {projectionTokens,usageRequestKey} from './usage-storage.js';
+import {projectionTokens,usageRequestKey,usesUsageDatabase} from './usage-storage.js';
 import {receiptUsdEstimate} from './usage-credits.js';
 import {directoryUser} from './usage-directory-user.js';
 import {receiptDigest} from '../gateway-receipts.js';
@@ -19,8 +19,8 @@ import {statisticsSchemas} from '../../../db/statistics-database.js';
 import {userProjectIds} from '../../../auth.js';
 
 // Only match a missing sender when both the native receipt and the workspace agree.
-function dailyEvidence(db:Database.Database,priceFilter?:string,narrow=false,live=false,scoped=false) {
-  const bindings = dailyReceipts(db,priceFilter,narrow,scoped);
+function dailyEvidence(db:Database.Database,priceFilter?:string,narrow=false,live=false,scoped=false,details=false) {
+  const bindings = dailyReceipts(db,priceFilter,narrow,scoped,details);
   const empty='recovered(source,request_id,actor) AS (SELECT NULL,NULL,NULL WHERE 0)';
   if(!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_conflicts'").get())return bindings+', '+empty;
   registerUsageLedger(db);
@@ -203,7 +203,7 @@ function gatewayReceipts(db:Database.Database,projects=false) {
 export const dailyLedger = {
   externalReceipts,
   warmReceipts(db: Database.Database,start:number,end:number,limit:number) {
-    if(!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='usage_partitions'").get())return;
+    if(!usesUsageDatabase(db)&&!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='usage_partitions'").get())return;
     for(const _row of externalRows(db,{start,end,limit},true)) { /* populate immutable archive blocks */ }
   },
   // Only sources relying on ledger recovery depend on these revisions.
@@ -232,6 +232,7 @@ export const dailyLedger = {
   gatewayReceipts,
   agent: 'codex',
   evidence: dailyEvidence,
+  insightEvidence:(db:Database.Database)=>dailyEvidence(db,undefined,false,false,false,true),
   project: ledgerProject,
   projectReceipts,
   quotaPrice,
@@ -245,17 +246,75 @@ export const dailyLedger = {
 type LedgerRecord = {
   account:string;event_key:string;at:string;cwd:string;model:string|null;tier:string|null;tokens:string;
 };
-function unpackRow(r:LedgerRecord) {
-  const t=JSON.parse(r.tokens);
+function unpackRow(r:LedgerRecord,t=JSON.parse(r.tokens)) {
   return {account:r.account,event_key:r.event_key,
     id:receiptDigest('account',r.account,r.event_key).slice(0,24),at:Date.parse(r.at),cwd:r.cwd,model:r.model,tier:r.tier,t,
     session:typeof t._session==='string'?t._session:undefined,turn:typeof t._turn==='string'?t._turn:undefined};
 }
 type LedgerRow=ReturnType<typeof unpackRow>;
 const archives=new WeakMap<Database.Database,Map<string,LedgerRow[]>>();
+// A read transaction rechecks visibility, conflicts and ownership. Only the
+// original observations of an unchanged hour may survive between queries.
+function* sqlRows(db:Database.Database,params:{start:number;end:number;limit:number},warm:boolean) {
+ let cache=archives.get(db);
+ if(!cache)archives.set(db,cache=new Map());
+ let count=0,seen=0;
+ for(const rows of cache.values())count+=rows.length;
+ const windows=dailyStatement(db,`SELECT hour,account,hex(revision) version FROM usage_hours
+   WHERE hour BETWEEN ? AND ? AND (account='native' OR account LIKE 'account:%') ORDER BY hour DESC`);
+ const read=dailyStatement(db,`SELECT account,event_id,at,cwd,model,tier,metadata,request_key,expanded,${tokenColumns}
+   FROM codex_usage_records INDEXED BY usage_hour_lookup WHERE day IS NOT NULL AND account=? AND CAST(unixepoch(at) / 3600 AS INTEGER)=?
+   AND provider IS NOT 'native' ORDER BY julianday(at) DESC LIMIT ?`);
+ const rejected=new Map<string,Set<string>>();
+ if(!warm)for(const [account,key] of db.prepare('SELECT account,lower(hex(event_id)) FROM codex_usage_conflicts').raw().iterate() as Iterable<[string,string]>){
+   if(!rejected.has(account))rejected.set(account,new Set());
+   rejected.get(account)!.add(key);
+ }
+ const from=Math.floor(params.start/3600000),last=Math.floor((params.end-1)/3600000);
+ for(const {account,hour,version} of windows.iterate(from,last) as Iterable<{account:string;hour:number;version:string}>){
+  const key=account+'/'+hour+'/'+version;
+  let block=cache.get(key);
+  if(block){
+    if(warm)continue;
+    cache.delete(key);
+    cache.set(key,block);
+  }else{
+    block=[];
+    for(const r of read.iterate(account,hour,350001) as Iterable<Omit<LedgerRecord,'tokens'|'event_key'> & {
+      metadata:string;request_key:Buffer|null;event_id:Buffer|string;expanded:number
+    } & Record<string,unknown>>){
+      const t=JSON.parse(r.metadata);
+      if(r.expanded){
+        for(const field of tokenColumns)t[field]=r[field];
+        if(r.request_key)t._request_key=r.request_key.toString('hex');
+      }
+      const event_key=Buffer.isBuffer(r.event_id)?r.event_id.toString('hex'):r.event_id;
+      block.push(unpackRow({...r,event_key,tokens:r.metadata},t));
+    }
+    if(block.length<=350000){
+      cache.set(key,block);
+      count+=block.length;
+      while(cache.size>4096||count>350000){
+        const first=cache.keys().next().value!;
+        count-=cache.get(first)!.length;
+        cache.delete(first);
+      }
+    }else throw Object.assign(Error('Too many hourly usage records'),{statusCode:503});
+  }
+  if(warm)continue;
+  const conflicts=rejected.get(account);
+  for(const row of block){
+    if(!Number.isFinite(row.at)||row.at<params.start||row.at>=params.end||conflicts?.has(row.event_key))continue;
+    yield row;
+    if(++seen>=params.limit)return;
+  }
+ }
+}
+
 // Completed account partitions are content-addressed. A correction replaces
 // the file; mutable rows and conflict decisions are always read in this transaction.
 function* externalRows(db:Database.Database,params:{start:number;end:number;limit:number},warm=false){
+  if(usesUsageDatabase(db)){yield* sqlRows(db,params,warm);return;}
   const archived=!!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='usage_partitions'").get();
   const conflict=!!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_conflicts'").get();
   const allowed="(account='native' OR account LIKE 'account:%') AND provider IS NOT 'native'";

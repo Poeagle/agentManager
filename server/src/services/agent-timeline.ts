@@ -12,8 +12,8 @@ import { statisticsSchemas } from '../db/statistics-database.js';
 import { tabUsageSourcesSql } from './session-usage-report.js';
 import type { Fact } from './request-insights.js';
 
-const maxPoints = 2000,
-  maxEvents = 500;
+const maxPoints = 50_000,
+  maxEvents = 50_000;
 function trace(context: AgentContext) {
   try {
     return agentForSession(context.session).statistics.callTrace?.(context);
@@ -152,6 +152,7 @@ export function agentTimeline(
       ...(f.settled ? { turn: true, requests: f.requests } : {}),
       input: f.tokens.input_tokens ?? null,
       read: f.tokens.cached_input_tokens ?? null,
+      output: f.tokens.output_tokens ?? null,
       cost: f.cost?.amount,
       unit: f.cost?.unit,
       duration: f.timing?.duration,

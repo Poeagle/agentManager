@@ -372,3 +372,23 @@ it('preserves aggregate denominators, request pages, duplicate timestamps and in
   expect(parseInsights({ breakdowns: '1', group: 'user' })).toBeNull();
   expect(parseInsights({ breakdowns: '1', scope: 'tab', agent: 'tab', timeline: '1' })).toBeNull();
 });
+
+it('returns flat provider/model pairs, with unselected siblings for non-adjacent row picks',()=>{
+  const facts=['a','b'].flatMap((account,i)=>['X','Y'].map((model,j)=>({
+    ...row(1000+i*100+j,10),account,model,project:'p'+j,engine:'codex',user:'u'
+  })));
+  const pair=(a:string,m:string)=>JSON.stringify([a,m]);
+  const params={scope:'platform',from:'0',until:'5000',breakdowns:'1',interactive:'1'};
+  const q=parseInsights({...params,multi:JSON.stringify({provider:[pair('a','X'),pair('b','Y')]})});
+  expect(q).not.toBeNull();
+  const report=summarizeInsights(q!,[],facts,false,{account:{a:'Alpha',b:'Beta'}});
+  expect(report.summary.requests).toBe(2);
+  expect(report.breakdowns?.provider?.groups.map(g=>g.name).sort()).toEqual(['Alpha · X','Beta · Y']);
+  expect(report.choices?.provider?.map(g=>g.id).sort()).toEqual(facts.map(f=>pair(f.account,f.model)).sort());
+  expect(report.breakdowns?.session).toBeUndefined();
+  const single=summarizeInsights(parseInsights({...params,user:'u',project:'p0',provider:pair('a','X')})!,[],facts);
+  expect(single.summary.requests).toBe(1);
+  expect(single.choices?.provider).toHaveLength(2);
+  expect(single.choices?.project).toHaveLength(1);
+  expect(parseInsights({...params,interactive:'2'})).toBeNull();
+});

@@ -1,8 +1,14 @@
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Search } from 'lucide-react';
 import { useState, useRef, useEffect } from 'react';
 import type { Group } from '../../../server/src/shared/request-insights';
-import { caption, labels, type FilterOptions } from './insight-metrics';
-export type Filters = Partial<Record<Group, string[]>>;
+import {
+  caption,
+  labels,
+  withinLimit,
+  withSelection,
+  type Filters,
+  type FilterOptions,
+} from './insight-metrics';
 export function InsightFilters({
   report,
   filters,
@@ -12,47 +18,46 @@ export function InsightFilters({
   dimensions: Group[];
   report: FilterOptions;
   filters: Filters;
-  apply: (f: Filters) => void;
+  apply: (next: Filters) => void;
 }) {
-  const [alignRight, setAlignRight] = useState(false);
-  const [field, show] = useState<Group>();
+  const [open, show] = useState<Group>();
+  const [left, position] = useState(0);
+  const [draft, set] = useState<string[]>([]);
   const [search, find] = useState('');
-  const [error, warn] = useState('');
   const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
-    if (!field) return;
-    const close = (e: Event) => {
+    if (!open) return;
+    const outside = (e: Event) => {
       if (!root.current?.contains(e.target as Node)) show(undefined);
     };
-    document.addEventListener('pointerdown', close, true);
-    document.addEventListener('focusin', close);
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('focusin', outside, true);
     return () => {
-      document.removeEventListener('pointerdown', close, true);
-      document.removeEventListener('focusin', close);
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('focusin', outside, true);
     };
-  }, [field]);
-  function options(k: Group) {
+  }, [open]);
+  function close() {
+    show(undefined);
+    trigger.current?.focus();
+  }
+  function choices(k: Group) {
     if (k === 'key')
       return report.keys
-        .filter((item) => !filters.upstream || filters.upstream.includes(item.upstream))
+        .filter((x) => !filters.upstream || filters.upstream.includes(x.upstream))
         .map((x) => x.id);
     if (k === 'upstream') return [...new Set(report.keys.map((x) => x.upstream))];
     return report.options[k] ?? [];
   }
-  function change(k: Group, ids: string[]) {
-    const next = { ...filters };
-    if (k === 'upstream') delete next.key;
-    if (ids.length) next[k] = ids;
-    else delete next[k];
-    if (ids.length > 100 || encodeURIComponent(JSON.stringify(next)).length > 6000) {
-      warn('已达筛选上限，请缩小搜索范围');
-      return;
-    }
-    warn('');
-    apply(next);
-  }
-  const visible = dimensions.filter((k) => filters[k]?.length || options(k).length);
-  if (!visible.length) return null;
+  const term = search.trim().toLowerCase();
+  const ids = open
+    ? [...new Set([...choices(open), ...(filters[open] ?? [])])].filter(
+        (id) => !term || caption(report, open, id).toLowerCase().includes(term),
+      )
+    : [];
+  const next = open ? withSelection(filters, open, draft) : filters;
+  const valid = withinLimit(next);
   return (
     <div
       ref={root}
@@ -60,95 +65,107 @@ export function InsightFilters({
       role="group"
       aria-label="用量筛选"
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && field) {
+        if (open && e.key === 'Escape') {
+          e.preventDefault();
           e.stopPropagation();
-          root.current?.querySelector<HTMLButtonElement>('[aria-expanded=true]')?.focus();
-          show(undefined);
+          close();
         }
       }}
     >
-      {visible.map((k) => {
-        const selected = filters[k] ?? [],
-          active = field === k;
-        const choices = options(k);
-        if (choices.length === 1 && !selected.length) {
-          const value = caption(report, k, choices[0]);
-          return (
-            <span className="ri-single" key={k} title={labels[k] + ' · ' + value}>
-              {labels[k]}
-              <b>{value}</b>
-            </span>
-          );
-        }
-        const ids = active
-          ? [...new Set([...choices, ...selected])].filter((id) =>
-              (id + ' ' + caption(report, k, id)).toLowerCase().includes(search.trim().toLowerCase()),
-            )
-          : [];
+      {dimensions.map((k) => {
+        const values = filters[k] ?? [],
+          choicesForField = choices(k);
+        if (!choicesForField.length && !values.length) return null;
+        const single = !values.length && choicesForField.length === 1;
+        const text =
+          values.length > 1
+            ? '已选 ' + values.length + ' 项'
+            : values.length
+              ? caption(report, k, values[0])
+              : single
+                ? caption(report, k, choicesForField[0])
+                : '全部';
         return (
-          <div key={k} className="ri-picker">
-            <button
-              aria-label={labels[k] + '筛选'}
-              aria-expanded={active}
-              data-chosen={!!selected.length}
-              onClick={(e) => {
-                const box = e.currentTarget.getBoundingClientRect();
-                setAlignRight(box.left + box.width / 2 > window.innerWidth / 2);
-                show(active ? undefined : k);
-                find('');
-                warn('');
-              }}
-            >
-              <span>{labels[k]}</span>
-              <b>{selected.length ? caption(report, k, selected[0]) : '全部'}</b>
-              {selected.length > 1 && <em>+{selected.length - 1}</em>}
-              <ChevronDown size={13} />
-            </button>
-            {active && (
-              <div className="ri-menu" style={alignRight ? { right: 0 } : { left: 0 }}>
-                <input
-                  type="search"
-                  aria-label="搜索筛选项"
-                  placeholder={'搜索' + labels[k] + '名称或 ID'}
-                  value={search}
-                  onChange={(e) => find(e.target.value)}
-                />
-                <div className="ri-line">
-                  已选 {selected.length} 项<span className="ri-fill" />
-                  <button onClick={() => change(k, [...new Set([...selected, ...ids])])}>全选</button>
-                  <button onClick={() => change(k, [])}>清空</button>
-                </div>
-                {error && <small role="alert">{error}</small>}
-                <div>
-                  {ids.map((id) => (
-                    <label key={id}>
-                      <input
-                        type="checkbox"
-                        checked={selected.includes(id)}
-                        onChange={(e) =>
-                          change(k, e.target.checked ? [...selected, id] : selected.filter((v) => v !== id))
-                        }
-                      />
-                      {caption(report, k, id)}
-                    </label>
-                  ))}
-                  {!ids.length && <small>无匹配记录</small>}
-                </div>
-              </div>
-            )}
-          </div>
+          <button
+            key={k}
+            className="ri-filter-trigger"
+            aria-label={labels[k] + '筛选'}
+            title={labels[k] + ' · ' + text}
+            disabled={single}
+            aria-expanded={open === k}
+            data-chosen={!!values.length}
+            onClick={(e) => {
+              trigger.current = e.currentTarget;
+              position(
+                Math.min(
+                  e.currentTarget.offsetLeft,
+                  Math.max(0, (root.current?.offsetParent?.clientWidth ?? 0) - 335),
+                ),
+              );
+              find('');
+              set(values);
+              show(open === k ? undefined : k);
+            }}
+          >
+            <span>{labels[k]}</span>
+            <b>{text}</b>
+            {!single && <ChevronDown size={13} />}
+          </button>
         );
       })}
-      {visible.some((k) => options(k).length > 1 || filters[k]?.length) && (
-        <button
-          disabled={!Object.keys(filters).length}
-          onClick={() => {
-            show(undefined);
-            apply({});
+      {open && (
+        <form
+          className="ri-filter-panel"
+          style={{ left }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (valid) {
+              apply(next);
+              close();
+            }
           }}
         >
-          重置
-        </button>
+          <div className="ri-filter-search">
+            <Search size={14} />
+            <input
+              type="search"
+              autoFocus
+              aria-label="搜索筛选项"
+              placeholder={open === 'provider' ? '搜索账号、Provider 或模型' : '搜索' + labels[open]}
+              value={search}
+              onChange={(e) => find(e.target.value)}
+            />
+          </div>
+          <div className="ri-filter-list" key={open}>
+            {ids.map((id) => (
+              <label key={id}>
+                <input
+                  type="checkbox"
+                  checked={draft.includes(id)}
+                  onChange={(e) => set(e.target.checked ? [...draft, id] : draft.filter((v) => v !== id))}
+                />
+                {caption(report, open, id)}
+              </label>
+            ))}
+            {!ids.length && <small>无匹配记录</small>}
+          </div>
+          {!valid && <small role="alert">超出筛选上限，请减少选择</small>}
+          <div className="ri-filter-tools">
+            <button type="button" onClick={() => set([...new Set([...draft, ...ids])])}>
+              全选
+            </button>
+            <button type="button" onClick={() => set([])}>
+              清空
+            </button>
+            <span>{draft.length ? '已选 ' + draft.length + ' 项' : '不限'}</span>
+            <button type="button" onClick={close}>
+              取消
+            </button>
+            <button type="submit" className="ri-apply" disabled={!valid}>
+              应用
+            </button>
+          </div>
+        </form>
       )}
     </div>
   );

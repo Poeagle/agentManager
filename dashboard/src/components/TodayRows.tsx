@@ -8,24 +8,26 @@ import { recordedCachePercent, totalInputTokens, uncachedInputTokens } from '../
 import { codexProviderPlan, codexProviderStatus, useCodexProviderStatuses } from './codex-provider-status';
 import { compactUsageCosts } from './estimated-token-cost';
 import { metricText } from './metric-text';
-import { value, type Series } from './insight-metrics';
+import { value, tableAmount, type Series } from './insight-metrics';
 import { formatUsageTokens, numeric, usagePercent } from './usage-report-data';
 
 type Row = InsightReport['groups'][number];
 type Props = {
+  phone?: boolean;
   group: 'project' | 'account' | 'model';
   rows: Row[];
   columns: Series[];
   onModel: (id: string) => void;
   total: number;
 };
-function childValue({ usage, estimated_quota_percent }: DailyUsageGroup, k: Series) {
+function childValue({ usage, estimated_quota_percent }: DailyUsageGroup, k: Series, phone = false) {
   const t = usage.tokens;
   if (k === 'cost') {
     const [cost] = compactUsageCosts(usage.costs?.length ? usage.costs : usage.cost ? [usage.cost] : []);
-    return cost?.amount == null ? '—' : (cost.complete ? '' : '≈') + numeric(cost.amount);
+    return cost?.amount == null ? '—' : (cost.complete ? '' : '≈') + tableAmount(cost.amount, phone);
   }
-  if (k === 'weeklyQuota') return estimated_quota_percent == null ? '—' : usagePercent(estimated_quota_percent, 2);
+  if (k === 'weeklyQuota')
+    return estimated_quota_percent == null ? '—' : usagePercent(estimated_quota_percent, 2);
   if (k === 'hit') return usagePercent(recordedCachePercent(t), 2);
   const n = {
     input: totalInputTokens(t),
@@ -36,7 +38,6 @@ function childValue({ usage, estimated_quota_percent }: DailyUsageGroup, k: Seri
     requests: usage.requests,
     tools: usage.tool_calls,
     write: null,
-
   }[k];
   return n == null
     ? '—'
@@ -74,6 +75,7 @@ function Rows({
   columns,
   onModel,
   total,
+  phone,
   accounts,
 }: Props & { accounts?: ReturnType<typeof useCodexProviderStatuses> }) {
   const user = useQueryClient().getQueryData<AuthStatus>(['auth-status'])?.user;
@@ -86,7 +88,7 @@ function Rows({
   const groups = data?.breakdown?.rows ?? [];
   const byId = new Map(groups.map((g) => [g.key ?? '', g]));
   const roots = new Set(rows.map((r) => r.id));
-  const n = columns.length + 2 + Number(!!accounts);
+  const n = columns.length + (phone ? 1 : 2 + Number(!!accounts));
   function render(
     id: string,
     name: string,
@@ -131,11 +133,11 @@ function Rows({
               {plan && <small>{plan}</small>}
             </div>
           </td>
-          {accounts && <td>{!depth && <AccountBalance id={id} accounts={accounts} />}</td>}
+          {!phone && accounts && <td>{!depth && <AccountBalance id={id} accounts={accounts} />}</td>}
           {columns.map((k) => (
-            <td key={k}>{row ? value(row, k) : g ? childValue(g, k) : '—'}</td>
+            <td key={k}>{row ? value(row, k, phone) : g ? childValue(g, k, phone) : '—'}</td>
           ))}
-          <td>{total ? Number(((count * 100) / total).toFixed(2)) + '%' : '—'}</td>
+          {!phone && <td>{total ? Number(((count * 100) / total).toFixed(2)) + '%' : '—'}</td>}
         </tr>
         {g?.external_usage && (
           <tr>

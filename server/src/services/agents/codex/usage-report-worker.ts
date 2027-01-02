@@ -1,3 +1,4 @@
+import {usesUsageDatabase} from './usage-storage.js';
 import {appendApiUsage} from './api-usage-report.js';
 import {registerApiSource} from '../api-keys.js';
 import { reportPreview } from './usage-csv-export.js';
@@ -24,7 +25,7 @@ const warmLimit = 48 * 1024 * 1024;
 async function build(targets:ReportTarget[]) {
   const setupStarted=performance.now();
   let cache: ReturnType<typeof openUsageReportCache> | undefined;
-  try { cache = openUsageReportCache(path, targets); } catch { /* Reports can still be generated. */ }
+  try { if(!usesUsageDatabase(getDb()))cache = openUsageReportCache(path, targets); } catch { /* Reports can still be generated. */ }
   const retained = new Set(targets.map(target=>target.key));
   for (const key of warm.keys()) if (!retained.has(key)) warm.delete(key);
   const budget={remaining:8*1024*1024};
@@ -65,7 +66,7 @@ async function build(targets:ReportTarget[]) {
         const apiOnly=preview===null;
         if(apiOnly&&getCodexEnvironment(id).kind!=='provider')return undefined;
         if(preview)binding={token:preview.digest,rules:reportRules()};
-        const context=combined||preview!==undefined?undefined:restoreContext(target.ids[0],reportRules());
+        const context=combined||preview!==undefined||usesUsageDatabase(getDb())?undefined:restoreContext(target.ids[0],reportRules());
         if(!apiOnly&&previous?.packed)expandReport(previous);
         restored=performance.now();
         const shared=apiOnly||identity===undefined?undefined:subscriptionReport(id,identity,

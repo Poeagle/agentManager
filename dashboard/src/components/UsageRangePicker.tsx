@@ -3,28 +3,13 @@ import { createPortal } from 'react-dom';
 import { CalendarDays, ChevronDown } from 'lucide-react';
 import './usage-range.css';
 
-export function shiftDate(date: string, days: number) {
-  return new Date(Date.parse(date + 'T00:00:00Z') + days * 86400000).toISOString().slice(0, 10);
-}
-export function usagePresets(timezone: string, now = Date.now()) {
-  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: timezone }).format(now);
-  const yesterday = shiftDate(today, -1),
-    first = today.slice(0, 7) + '-01',
-    last = shiftDate(first, -1);
-  return [
-    { label: '今天', from: today, to: today },
-    { label: '昨天', from: yesterday, to: yesterday },
-    { label: '近 24 小时', from: '', to: '', rolling: true },
-    ...[7, 14, 30].map((n) => ({ label: `近 ${n} 天`, from: shiftDate(today, 1 - n), to: today })),
-    { label: '本月', from: first, to: today },
-    { label: '上月', from: last.slice(0, 7) + '-01', to: last },
-  ];
-}
+import { usagePresets } from './usage-presets';
 export function UsageRangePicker({
   from,
   to,
   timezone,
   onChange,
+  rangeLabel,
   rolling24 = false,
   allowRolling = false,
 }: {
@@ -32,17 +17,20 @@ export function UsageRangePicker({
   to: string;
   timezone: string;
   onChange: (from: string, to: string, rolling24: boolean) => void;
+  rangeLabel?: string;
   rolling24?: boolean;
   allowRolling?: boolean;
 }) {
   const button = useRef<HTMLButtonElement>(null),
     panel = useRef<HTMLDivElement>(null);
+  const [portal, setPortal] = useState<HTMLElement>();
   const [open, setOpen] = useState(false),
     [start, setStart] = useState(''),
     [end, setEnd] = useState('');
   const choices = usagePresets(timezone),
     today = choices[0].to;
   const current =
+    rangeLabel ??
     choices.find((p) => p.from === from && p.to === to && !!p.rolling === rolling24)?.label ??
     (from || to ? `${from || '起始'} 至 ${to || '至今'}` : '全部历史');
   const reversed = !!start && !!end && start > end;
@@ -63,7 +51,9 @@ export function UsageRangePicker({
       box.style.top =
         Math.max(
           8,
-          rect.bottom + box.offsetHeight + 6 <= innerHeight ? rect.bottom + 6 : rect.top - box.offsetHeight - 6,
+          rect.bottom + box.offsetHeight + 6 <= innerHeight
+            ? rect.bottom + 6
+            : rect.top - box.offsetHeight - 6,
         ) + 'px';
     };
     position();
@@ -78,7 +68,8 @@ export function UsageRangePicker({
   useEffect(() => {
     if (!open) return;
     const outside = (e: Event) => {
-      if (!panel.current?.contains(e.target as Node) && !button.current?.contains(e.target as Node)) setOpen(false);
+      if (!panel.current?.contains(e.target as Node) && !button.current?.contains(e.target as Node))
+        setOpen(false);
     };
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('focusin', outside, true);
@@ -93,10 +84,12 @@ export function UsageRangePicker({
         type="button"
         className="usage-range-button"
         ref={button}
+        title={current}
         aria-label={`时间范围 ${current}`}
         aria-haspopup="dialog"
         aria-expanded={open}
-        onClick={() => {
+        onClick={(event) => {
+          setPortal(event.currentTarget.closest('dialog') ?? document.body);
           setStart(from);
           setEnd(to);
           setOpen(!open);
@@ -155,7 +148,7 @@ export function UsageRangePicker({
               应用
             </button>
           </div>,
-          button.current?.closest('dialog') ?? document.body,
+          portal ?? document.body,
         )}
     </>
   );

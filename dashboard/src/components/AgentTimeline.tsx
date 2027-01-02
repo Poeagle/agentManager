@@ -1,10 +1,11 @@
 import { createPortal } from 'react-dom';
 import { useInsightBrush } from './use-insight-brush';
 import { TableFrame } from './table/DataTable';
-import { useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AgentTimeline as Timeline, TimelineEvent } from '../../../server/src/shared/request-insights';
 import { formatUsageTokens as tokens, usagePercent, numeric } from './usage-report-data';
-import { clock, type Bounds } from './insight-metrics';
+import { usePhoneTable } from './use-phone-table';
+import { clock, tableAmount, type Bounds } from './insight-metrics';
 
 type Point = Timeline['calls'][number];
 const events: Record<TimelineEvent['kind'], string> = {
@@ -26,23 +27,9 @@ const lines = [
   ['fresh', '非缓存输入', '#5084e0'],
 ] as const;
 const rate = (p: Point) => (p.input && p.read != null ? (p.read / p.input) * 100 : null);
-function changes(data: Point[]) {
-  const drop = { label: '输入最大下降', i: 0, n: 0, format: tokens },
-    miss = { label: '缓存率最大回落', i: 0, n: 0, format: (n: number) => numeric(n) + ' 个百分点' },
-    expense = { label: '费用最大增加', i: 0, n: 0, format: numeric };
-  for (let i = 1; i < data.length; i++) {
-    const a = data[i - 1],
-      b = data[i];
-    if (a.turn !== b.turn) continue;
-    const x = rate(a),
-      y = rate(b);
-    if (a.input != null && b.input != null && a.input - b.input > drop.n)
-      Object.assign(drop, { i, n: a.input - b.input });
-    if (x != null && y != null && x - y > miss.n) Object.assign(miss, { i, n: x - y });
-    if (a.cost != null && b.cost != null && b.cost - a.cost > expense.n)
-      Object.assign(expense, { i, n: b.cost - a.cost });
-  }
-  return [drop, miss, expense].filter((item) => item.n > 0);
+function ceiling(n: number) {
+  const unit = 10 ** Math.floor(Math.log10(n / 4));
+  return Math.ceil(n / 4 / unit) * 4 * unit;
 }
 function curve(data: Point[], get: (p: Point) => number | null | undefined, max: number, area = false) {
   let path = '',
@@ -76,45 +63,155 @@ export function AgentTimeline({
   toolbar?: HTMLElement | null;
   onZoom?: (range: Bounds) => void;
 }) {
+  const phone = usePhoneTable();
   const { calls } = timeline;
-  const turns = calls.some((p) => p.turn),
-    requests = calls.some((p) => !p.turn);
+  const [turns, requests] = useMemo(() => [calls.some((p) => p.turn), calls.some((p) => !p.turn)], [calls]);
   const [byTurn, switchUnit] = useState(!requests);
-  const data = calls.filter((p) => !!p.turn === byTurn);
-  const date = clock(timezone),
-    time = (at: number) => date(at).slice(5, 19);
+  const data = useMemo(() => calls.filter((p) => !!p.turn === byTurn), [calls, byTurn]);
+  const date = useMemo(() => clock(timezone), [timezone]);
+  const time = (at: number) => date(at).slice(5, 19);
   const [details, showDetails] = useState(false);
   const [focus, select] = useState<number>();
   const end = data.length - 1,
     index = Math.min(end, focus ?? end),
     point = data[index];
-  const unit = byTurn ? '轮' : '次请求';
+  const scroll = useRef<HTMLDivElement>(null);
+  const [offset, setOffset] = useState(0);
+  const fromPlot = useRef(true);
+  function locate(i: number) {
+    fromPlot.current = true;
+    select(i);
+  }
+  function link(i: number) {
+    if (i <= end) {
+      fromPlot.current = false;
+      select(i);
+    }
+  }
+
   const { drag, handlers } = useInsightBrush(
     (el, client) => {
       const r = el.getBoundingClientRect();
       return Math.max(0, Math.min(end, Math.round(((client - r.left) * end) / r.width)));
     },
-    select,
+    locate,
     (first, last) => onZoom?.({ from: data[first].at, until: data[last].at + 1 }),
   );
-  const max = Math.max(1, ...data.map((p) => p.input ?? 0));
-  const costMax = Math.max(0, ...data.map((p) => p.cost ?? 0));
-  const highlight = changes(data);
-  const marks = timeline.events.map((e) => {
-    let lo = 0,
-      hi = data.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (data[mid].at < e.at) lo = mid + 1;
-      else hi = mid;
+  const { max, costMax, paths, unit, hasInput } = useMemo(() => {
+    let top = 1,
+      cost = 0,
+      hasInput = false;
+    const units = new Set<string>();
+    for (const p of data) {
+      if (p.input != null) {
+        top = Math.max(top, p.input);
+        hasInput = true;
+      }
+      if (p.cost != null) {
+        cost = Math.max(cost, p.cost);
+        units.add(p.unit ?? '');
+      }
     }
-    return {
-      ...e,
-      index: lo,
-      label: events[e.kind] + (e.before && e.after ? ` · ${e.before} → ${e.after}` : ''),
-    };
-  });
-  const positioned = marks.filter((e) => e.kind !== 'edit' && e.index <= end && e.at >= data[0]?.at);
+    const max = ceiling(top),
+      costMax = cost && units.size === 1 ? ceiling(cost) : 0;
+    const unit = units.has('USD') ? '$' : [...units][0];
+    const paths =
+      data.length < 2 ? null : (
+        <svg width="100%" height="100%" viewBox="0 0 1000 150" preserveAspectRatio="none" aria-hidden="true">
+          <path fill="#5084e04a" d={curve(data, (p) => (p.read != null ? p.input : null), max, true)} />
+          <path fill="#169987a0" d={curve(data, (p) => p.read, max, true)} />
+          <path
+            fill="none"
+            vectorEffect="non-scaling-stroke"
+            stroke="#3979db"
+            d={curve(data, (p) => p.input, max)}
+          />
+          <path
+            fill="none"
+            vectorEffect="non-scaling-stroke"
+            stroke="#8047ca"
+            strokeWidth="1.6"
+            d={curve(data, rate, 100)}
+          />
+          {!!costMax && (
+            <path
+              fill="none"
+              vectorEffect="non-scaling-stroke"
+              stroke="#d96113"
+              strokeWidth="1.6"
+              d={curve(data, (p) => p.cost, costMax)}
+            />
+          )}
+        </svg>
+      );
+    return { max, costMax, unit, paths, hasInput };
+  }, [data]);
+  const marks = useMemo(
+    () =>
+      timeline.events.map((e) => {
+        let lo = 0,
+          hi = data.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (data[mid].at < e.at) lo = mid + 1;
+          else hi = mid;
+        }
+        return {
+          ...e,
+          index: lo,
+          label: events[e.kind] + (e.before && e.after ? ` · ${e.before} → ${e.after}` : ''),
+        };
+      }),
+    [timeline.events, data],
+  );
+  const guides = useMemo(() => {
+    const bins = new Map<number, (typeof marks)[number]>();
+    if (end > 0)
+      for (const e of marks)
+        if (e.kind !== 'edit' && e.index <= end && e.at >= data[0].at)
+          bins.set(Math.round((e.index * 1000) / end), e);
+    return [...bins.values()].map((e) => (
+      <span
+        key={e.index}
+        className="ri-guide ri-mark"
+        style={{ left: (100 * e.index) / end + '%' }}
+        title={e.label}
+      />
+    ));
+  }, [marks, data, end]);
+  const length = details ? data.length : marks.length;
+  const rowHeight = 36,
+    windowSize = 36;
+  const start = Math.min(offset, Math.max(0, length - windowSize));
+  const stop = Math.min(length, start + windowSize);
+  const space = (n: number) =>
+    n > 0 ? (
+      <tr aria-hidden="true">
+        <td colSpan={details && !phone ? 7 : 4} style={{ height: n * rowHeight, padding: 0, border: 0 }} />
+      </tr>
+    ) : null;
+  useLayoutEffect(() => {
+    const el = scroll.current;
+    if (!el || !length || !fromPlot.current) return;
+    let n = end - index;
+    if (!details) {
+      let a = 0,
+        b = marks.length;
+      while (a < b) {
+        const mid = (a + b) >> 1;
+        if (marks[mid].index < index) a = mid + 1;
+        else b = mid;
+      }
+      if (marks[a]?.index !== index) return;
+      n = marks.length - 1 - a;
+    }
+    const h = Math.max(rowHeight, el.clientHeight - 36);
+    const pos = n * rowHeight;
+    if (pos < el.scrollTop || pos + rowHeight > el.scrollTop + h) {
+      el.scrollTop = Math.max(0, pos - (h - rowHeight) / 2);
+      setOffset(Math.max(0, Math.floor(el.scrollTop / rowHeight) - 4));
+    }
+  }, [index, details, end, marks, length]);
   const before = data[index - 1];
   const prior = before;
   const controls = (
@@ -127,23 +224,14 @@ export function AgentTimeline({
             aria-pressed={byTurn === t}
             onClick={() => {
               switchUnit(t);
+              setOffset(0);
+              fromPlot.current = true;
               select(undefined);
             }}
           >
             {t ? '整轮结算' : '逐次请求'}
           </button>
         ))}
-      {point && (
-        <span>
-          {data.length} {unit}
-        </span>
-      )}
-      {timeline.limited && <small>部分记录</small>}
-      {highlight.map((h) => (
-        <button key={h.label} onClick={() => select(h.i)}>
-          {h.label} {h.format(h.n)}
-        </button>
-      ))}
     </div>
   );
   const crossDay = point && date(data[0].at).slice(0, 10) !== date(data[end].at).slice(0, 10);
@@ -181,7 +269,7 @@ export function AgentTimeline({
               </span>
             )}
           </div>
-          {end > 0 && data.some((p) => p.input != null) && (
+          {end > 0 && hasInput && (
             <div
               className="ri-plot ri-trace"
               role="slider"
@@ -200,58 +288,38 @@ export function AgentTimeline({
                 };
                 if (e.key in jump) {
                   e.preventDefault();
-                  select(Math.max(0, Math.min(end, jump[e.key])));
+                  locate(Math.max(0, Math.min(end, jump[e.key])));
                 }
               }}
               {...handlers}
             >
               <div className="ri-track">
-                <span className="ri-trace-left-title">输入 Token</span>
-                <small>{tokens(max)}</small>
-                <small>0</small>
-                <svg
-                  width="100%"
-                  height="100%"
-                  viewBox="0 0 1000 150"
-                  preserveAspectRatio="none"
-                  aria-hidden="true"
-                >
-                  <path
-                    fill="#5084e04a"
-                    d={curve(data, (p) => (p.read != null ? p.input : null), max, true)}
-                  />
-                  <path fill="#169987a0" d={curve(data, (p) => p.read, max, true)} />
-                  <path
-                    fill="none"
-                    vectorEffect="non-scaling-stroke"
-                    stroke="#3979db"
-                    d={curve(data, (p) => p.input, max)}
-                  />
-                  <path
-                    fill="none"
-                    vectorEffect="non-scaling-stroke"
-                    stroke="#8047ca"
-                    strokeWidth="1.6"
-                    d={curve(data, rate, 100)}
-                  />
-                  {costMax > 0 && (
-                    <path
-                      fill="none"
-                      vectorEffect="non-scaling-stroke"
-                      stroke="#d96113"
-                      strokeWidth="1.6"
-                      d={curve(data, (p) => p.cost, costMax)}
-                    />
-                  )}
-                </svg>
-                {positioned.map((e, i) => (
-                  <span
-                    key={i}
-                    className="ri-guide ri-mark"
-                    style={{ left: `${(100 * e.index) / end}%` }}
-                    title={e.label}
-                  />
-                ))}
+                <div className="ri-axis-col input">
+                  <b>输入 Token</b>
+                  {[4, 3, 2, 1, 0].map((n) => (
+                    <span key={n}>{tokens((max * n) / 4)}</span>
+                  ))}
+                </div>
+                <div className="ri-axis-col hit">
+                  <b>缓存率</b>
+                  {[100, 75, 50, 25, 0].map((n) => (
+                    <span key={n}>{n}%</span>
+                  ))}
+                </div>
+                {!!costMax && (
+                  <div className="ri-axis-col cost">
+                    <b>{byTurn ? '每轮' : '单次'}费用</b>
+                    {[4, 3, 2, 1, 0].map((n) => (
+                      <span key={n}>
+                        {unit === '$' ? '$' : ''}
+                        {Number(((costMax * n) / 4).toPrecision(3))}
+                        {unit === '$' ? '' : unit}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {paths}
+                {guides}
                 <span className="ri-guide" style={{ left: `${(100 * index) / end}%` }} />
                 {drag != null && drag !== index && (
                   <span
@@ -262,14 +330,9 @@ export function AgentTimeline({
                     }}
                   />
                 )}
-                <span className="ri-trace-values ri-trace-title">
-                  <span>缓存率</span>
-                  {costMax > 0 && <span> | 费用</span>}
-                </span>
-                <span className="ri-trace-values">
-                  <span>100%</span>
-                  {costMax > 0 && <span> | {numeric(costMax)}</span>}
-                </span>
+                <small className="ri-trace-zone">
+                  {timezone === 'Asia/Shanghai' ? '北京时间' : timezone}
+                </small>
               </div>
               <div className="ri-ticks">
                 {Array.from({ length: Math.min(5, data.length) }, (_, i) => (
@@ -283,100 +346,175 @@ export function AgentTimeline({
         </>
       )}
       {(point || !!marks.length) && (
-        <div className="ri-scroll">
+        <>
           <div className="ri-line ri-dim">
-            <button aria-pressed={!details} onClick={() => showDetails(false)}>
+            <button
+              aria-pressed={!details}
+              onClick={() => {
+                fromPlot.current = true;
+                setOffset(0);
+                showDetails(false);
+              }}
+            >
               事件 · {marks.length}
             </button>
             {!!data.length && (
-              <button aria-pressed={details} onClick={() => showDetails(true)}>
+              <button
+                aria-pressed={details}
+                onClick={() => {
+                  fromPlot.current = true;
+                  setOffset(0);
+                  showDetails(true);
+                }}
+              >
                 {byTurn ? '结算明细' : '请求明细'} · {data.length}
               </button>
             )}
           </div>
-          {details && data.length ? (
-            <TableFrame
-              label={byTurn ? '轨迹结算明细' : '轨迹请求明细'}
-              tableClassName=""
-              resetPageKey={unit}
-              header={
-                <>
-                  <th>时间</th>
-                  <th>模型</th>
-                  <th>总输入</th>
-                  <th>缓存输入</th>
-                  <th>缓存率</th>
-                  <th>费用</th>
-                </>
-              }
-            >
-              {data
-                .slice()
-                .reverse()
-                .map((item, i) => (
-                  <tr key={i} className={index === end - i ? 'ri-mark-selected' : ''}>
-                    <td>
-                      <button onClick={() => select(end - i)}>{date(item.at).slice(5, 23)}</button>
-                    </td>
-                    <td>{item.model ?? '—'}</td>
-                    <td>{item.input == null ? '—' : tokens(item.input)}</td>
-                    <td>{item.read == null ? '—' : tokens(item.read)}</td>
-                    <td>{rate(item) == null ? '—' : usagePercent(rate(item))}</td>
-                    <td>{item.cost == null ? '—' : numeric(item.cost)}</td>
-                  </tr>
-                ))}
-            </TableFrame>
-          ) : (
-            <TableFrame
-              pagination={false}
-              tableClassName=""
-              label="轨迹事件"
-              header={
-                <>
-                  <th>事件</th>
-                  <th>时间</th>
-                  <th>前后总输入</th>
-                  <th>前后缓存率</th>
-                </>
-              }
-            >
-              {!marks.length && (
-                <tr>
-                  <td colSpan={4}>
-                    {timeline.limited ? '已返回的轨迹中没有记录到事件' : '所选时间内没有记录到事件'}
-                  </td>
-                </tr>
-              )}
-              {marks.reverse().map((e, i) => {
-                const a = data[e.index - 1],
-                  b = data[e.index];
-                return (
-                  <tr key={i} className={focus === e.index ? 'ri-mark-selected' : ''}>
-                    <td>
-                      {b ? (
-                        <button onClick={() => select(e.index)} title={e.label}>
-                          {e.label}
+          <div
+            key={String(details) + String(byTurn)}
+            className={
+              'ri-scroll ri-trace-table' + (phone ? (details ? ' ri-phone-grid' : ' ri-phone-events') : '')
+            }
+            ref={scroll}
+            onScroll={(e) => setOffset(Math.max(0, Math.floor(e.currentTarget.scrollTop / rowHeight) - 4))}
+          >
+            {details && data.length ? (
+              <TableFrame
+                label={byTurn ? '轨迹结算明细' : '轨迹请求明细'}
+                tableClassName=""
+                pagination={false}
+                header={
+                  <>
+                    <th>时间</th>
+                    {phone ? (
+                      <>
+                        <th>金额</th>
+                        <th>总 Token</th>
+                        <th>缓存率</th>
+                      </>
+                    ) : (
+                      <>
+                        <th>模型</th>
+                        <th>总输入</th>
+                        <th>缓存输入</th>
+                        <th>非缓存输入</th>
+                        <th>缓存率</th>
+                        <th>费用</th>
+                      </>
+                    )}
+                  </>
+                }
+              >
+                {space(start)}
+                {data
+                  .slice(length - stop, length - start)
+                  .reverse()
+                  .map((item, i) => (
+                    <tr
+                      key={start + i}
+                      onMouseEnter={() => link(end - start - i)}
+                      onClick={() => link(end - start - i)}
+                      className={index === end - start - i ? 'ri-mark-selected' : ''}
+                    >
+                      <td>
+                        <button onClick={() => link(end - start - i)}>
+                          {phone ? date(item.at).slice(11, 19) : date(item.at).slice(5, 23)}
                         </button>
+                      </td>
+                      {phone ? (
+                        <>
+                          <td title={item.unit}>{item.cost == null ? '—' : tableAmount(item.cost, true)}</td>
+                          <td>
+                            {item.input == null || item.output == null
+                              ? '—'
+                              : tokens(item.input + item.output)}
+                          </td>
+                          <td>{rate(item) == null ? '—' : usagePercent(rate(item))}</td>
+                        </>
                       ) : (
-                        e.label
+                        <>
+                          <td>{item.model ?? '—'}</td>
+                          <td>{item.input == null ? '—' : tokens(item.input)}</td>
+                          <td>{item.read == null ? '—' : tokens(item.read)}</td>
+                          <td>{item.fresh == null ? '—' : tokens(item.fresh)}</td>
+                          <td>{rate(item) == null ? '—' : usagePercent(rate(item))}</td>
+                          <td>
+                            {item.cost == null
+                              ? '—'
+                              : numeric(item.cost) + (item.unit ? ' ' + item.unit : '')}
+                          </td>
+                        </>
                       )}
-                    </td>
-                    <td>{time(e.at)}</td>
-                    <td>
-                      {a?.input != null && b?.input != null ? `${tokens(a.input)} → ${tokens(b.input)}` : '—'}
-                    </td>
-                    <td>
-                      {a && b && rate(a) != null && rate(b) != null
-                        ? `${usagePercent(rate(a))} → ${usagePercent(rate(b))}`
-                        : '—'}
+                    </tr>
+                  ))}
+                {space(length - stop)}
+              </TableFrame>
+            ) : (
+              <TableFrame
+                pagination={false}
+                tableClassName=""
+                label="轨迹事件"
+                header={
+                  <>
+                    <th>事件</th>
+                    <th>时间</th>
+                    <th>{phone ? '输入变化' : '前后总输入'}</th>
+                    <th>{phone ? '缓存率变化' : '前后缓存率'}</th>
+                  </>
+                }
+              >
+                {!marks.length && (
+                  <tr>
+                    <td colSpan={4}>
+                      {timeline.limited ? '已返回的轨迹中没有记录到事件' : '所选时间内没有记录到事件'}
                     </td>
                   </tr>
-                );
-              })}
-            </TableFrame>
-          )}
-        </div>
+                )}
+                {space(start)}
+                {marks
+                  .slice(length - stop, length - start)
+                  .reverse()
+                  .map((e, i) => {
+                    const a = data[e.index - 1],
+                      b = data[e.index];
+                    return (
+                      <tr
+                        key={start + i}
+                        onMouseEnter={() => link(e.index)}
+                        onClick={() => link(e.index)}
+                        className={focus === e.index ? 'ri-mark-selected' : ''}
+                      >
+                        <td>
+                          {b ? (
+                            <button onClick={() => link(e.index)} title={e.label}>
+                              {e.label}
+                            </button>
+                          ) : (
+                            e.label
+                          )}
+                        </td>
+                        <td>{phone ? date(e.at).slice(11, 19) : time(e.at)}</td>
+                        <td>
+                          {a?.input != null && b?.input != null
+                            ? `${tokens(a.input)}${phone ? '\n' : ' → '}${tokens(b.input)}`
+                            : '—'}
+                        </td>
+                        <td>
+                          {a && b && rate(a) != null && rate(b) != null
+                            ? `${usagePercent(rate(a))}${phone ? '\n' : ' → '}${usagePercent(rate(b))}`
+                            : '—'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                {space(length - stop)}
+              </TableFrame>
+            )}
+          </div>
+        </>
       )}
+      {timeline.limited && <small role="status">较早记录可能缺失，可缩小时间范围查看</small>}
     </section>
   );
 }

@@ -32,8 +32,12 @@ function dailyEvidence():DailyEvidence{
 }
 // Read only the pricing parts without expanding the full request template.
 export function receiptDimensions(details:unknown) {
-  const [turn,write]=Buffer.isBuffer(details)?unpack(details):JSON.parse(String(details));
-  return {turn:typeof turn==='string'?turn:undefined,write:Array.isArray(write)?write.reduce((s,x)=>s+x,0):null};
+  const {turn,write}=receiptDetails(details);
+  return {turn,write};
+}
+export function receiptDetails(details:unknown) {
+  const [turn,write,breakdown]=Buffer.isBuffer(details)?unpack(details):JSON.parse(String(details));
+  return {breakdown:breakdown??undefined,turn:typeof turn==='string'?turn:undefined,write:Array.isArray(write)?write.reduce((s,x)=>s+x,0):null};
 }
 export function receiptCostBreakdown(details:unknown) {
   return (Buffer.isBuffer(details)?unpack(details):JSON.parse(String(details)))[2] ?? undefined;

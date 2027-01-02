@@ -2,6 +2,7 @@
 export const intervals = ['auto', 'request', 'turn', 'minute', 'hour', 'day', 'week', 'month'] as const;
 export type Interval = (typeof intervals)[number];
 export const facets = [
+  'provider',
   'origin',
   'model',
   'engine',
@@ -21,6 +22,7 @@ export const scopes = ['upstream', 'platform', 'mine', 'tab'] as const;
 export type Scope = (typeof scopes)[number];
 export type Group = Facet | 'key' | 'upstream';
 export const reportDimensions = [
+  'provider',
   'model',
   'project',
   'agent',
@@ -36,6 +38,7 @@ export type InsightQuery = Partial<Record<Facet, string>> & {
   scope: Scope;
   timeline?: true;
   breakdowns?: true;
+  interactive?: true;
   multi?: Partial<Record<Group, string[]>>;
   group?: Group;
   key?: string;
@@ -124,6 +127,7 @@ export interface InsightReport {
   > & {
     ids: Partial<Record<Group, string[]>>;
   };
+  choices?: Partial<Record<Group, InsightReport['groups']>>;
   breakdowns?: Partial<
     Record<
       Group,

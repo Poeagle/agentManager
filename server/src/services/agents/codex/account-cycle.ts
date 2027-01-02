@@ -1,6 +1,7 @@
 import {statisticsSchemas} from '../../../db/statistics-database.js';
 import {accountIndex} from '../../../db/account-index.js';
 import {usageDay,usageTimezone} from './usage-time.js';
+import {usesUsageDatabase} from './usage-storage.js';
 import {liveMinuteRows} from './usage-csv-export.js';
 import {recordActivity,type UsageActivity,usageProjectKey,quotaShare,rankingDimensions,rankingOrder,type RankingDimension} from '../../../shared/account-metrics.js';
 import {randomUUID,createHash} from 'node:crypto';
@@ -456,7 +457,7 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
   }
   const within=(f:Fact)=>f.metrics.last_active_ms!>=start&&f.metrics.last_active_ms!<=end;
   let csv:ReturnType<typeof dailyManifest>=null;
-  try{csv=preview??dailyManifest(account);}catch{/* Ledger repair is pending. */}
+  try{if(!usesUsageDatabase(db))csv=preview??dailyManifest(account);}catch{/* Ledger repair is pending. */}
   if(csv&&(csv.source!==usageIdentity(getCodexEnvironment(account))||csv.checkpoint!==days[0]?.checked_at))csv=null;
   // The statistics index also receives delayed platform evidence. Invalidate
   // neighbouring local dates when a UTC receipt bucket changes.

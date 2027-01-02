@@ -100,7 +100,7 @@ parentPort!.on('message',(request:UsageRequest)=>{
     const reply=read(request);
     // Release the SQLite snapshot before serializing. A large nested report
     // crosses the worker boundary once, without cloning thousands of JS objects.
-    if(request.query.kind==='insights' && request.query.params.breakdowns && reply.result?.kind==='insights')
+    if(request.query.kind==='insights' && (request.query.params.breakdowns || request.query.params.timeline) && reply.result?.kind==='insights')
       reply.result.data=JSON.stringify(reply.result.data);
     parentPort!.postMessage(reply);
   }

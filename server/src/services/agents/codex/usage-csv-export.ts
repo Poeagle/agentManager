@@ -1,3 +1,4 @@
+import {usesUsageDatabase} from './usage-storage.js';
 import {freezePublishedDays} from './usage-partitions.js';
 import {archiveParts,pendingSamples} from './usage-archive-data.js';
 import {accountIndex} from '../../../db/account-index.js';
@@ -182,11 +183,16 @@ export function exportUsageCsv(account:string,options:{rebuild?:boolean;schedule
  let pending=usageCsvPending(account);
  const active=!!accountIndex(db.name);
  const staged=active?pendingSamples(db,account):undefined;
- const timezone=pending||active?usageStoredTimezone(account):usageTimezone();
+ const sql=usesUsageDatabase(db);
+ const timezone=pending||active||sql?usageStoredTimezone(account):usageTimezone();
  publishQuotaIntervals(account,timezone,options.rebuild?'0001-01-01':pending?.from_day,firstDay=>{
   markUsageCsvPending(account,firstDay);
   pending=usageCsvPending(account);
  });
+ if(sql){
+  if(pending)db.prepare('DELETE FROM codex_usage_csv_pending WHERE account=? AND revision=?').run(account,pending.revision);
+  return;
+ }
  const status=db.prepare(`SELECT checked_at,identity,started_at FROM codex_usage_status
    LEFT JOIN codex_usage_sources USING(account) LEFT JOIN codex_usage_scan_boundary USING(account)
    WHERE account=?`).get(account) as {checked_at:string;identity:string;started_at:string}|undefined;

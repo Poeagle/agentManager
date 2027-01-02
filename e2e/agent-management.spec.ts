@@ -261,7 +261,7 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     const plotArea=analysis.getByRole('slider');
     await expect(plotArea).toBeVisible();
     const dims=analysis.getByRole('group',{name:'分组维度'});
-    await expect(analysis.getByRole('button',{name:/^(上游|Key|Engine 账号)(筛选)?$/})).toHaveCount(0);
+    await expect(analysis.getByRole('button',{name:/^(上游|Key|Provider)(筛选)?$/})).toHaveCount(0);
     await dims.getByRole('button',{name:'项目',exact:true}).click();
     const grid=analysis.getByRole('table',{name:'用量分布'});
     await expect(grid).toContainText('项目1');
@@ -272,10 +272,10 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     await analysis.locator('header strong').first().hover();
     await expect(grid).toContainText('项目0');
     await dims.getByRole('button',{name:'时间',exact:true}).click();
-    const filter = analysis.getByRole('button',{name:'原生会话筛选'});
+    const filter=analysis.getByRole('button',{name:'项目筛选'});
     await filter.click();
     await analysis.getByRole('button',{name:'全选'}).click();
-    await filter.click();
+    await analysis.getByRole('button',{name:'应用'}).click();
     await expect(filter).toHaveAttribute('data-chosen','true');
     const chart=(await plotArea.locator('.ri-field').boundingBox())!;
     await page.mouse.move(chart.x+chart.width*.15,chart.y+10);
@@ -286,6 +286,11 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     await expect(analysis.getByText(/还原缩放/)).toHaveCount(0);
     expect((await plotArea.locator('.ri-field').boundingBox())!.y).toBeCloseTo(chart.y,0);
     await analysis.locator('header strong').first().click();
+    await expect(plotArea).toHaveAttribute('aria-valuemax','1');
+    await dims.getByRole('button',{name:'项目'}).click();
+    await expect(plotArea).toHaveAttribute('aria-valuemax','1');
+    await dims.getByRole('button',{name:'时间'}).click();
+    await analysis.getByRole('button',{name:'清除框选时间'}).click();
     await expect(plotArea).toHaveAttribute('aria-valuemax','2');
     await expect(filter).toHaveAttribute('data-chosen','true');
     const firstTime=new Date(at+8*3600000).toISOString().slice(11,19);
@@ -331,7 +336,7 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
       const chart = await plotArea.locator('.ri-field').boundingBox();
       const area = await plotArea.boundingBox();
       expect(chart!.width).toBeGreaterThan(area!.width - 170);
-      const header = await analysis.getByRole('group',{name:'用量筛选'}).boundingBox();
+      const header = await analysis.locator('header').boundingBox();
       const legends = await plotArea.locator('.ri-legends').boundingBox();
       expect(legends!.y-header!.y-header!.height).toBeLessThan(12);
       await plotArea.press('End');

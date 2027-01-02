@@ -111,10 +111,10 @@ test('last month, user ranking, sampled requests and adjacent detail pages share
    const summary={...metric,requests:320612,priced:320612};
    const points=Array.from({length:5000},(_,i)=>({...metric,at:start+i*1000,until:start+i*1000+1,events:[]}));
    const rows=points.slice(-90).reverse().map((p,i)=>({...p,id:String(i),model:'test-'+i,key:''}));
-   return route.fulfill({json:{summary,groups:[],keys:[],options:{user:['viewer'],model:['m'],project:['p'],agent:['a']},names:{user:{viewer:'测试用户'}},
+   return route.fulfill({json:{summary,groups:[],keys:[],options:{user:['viewer'],model:['m','n'],project:['p','q'],agent:['a','b'],provider:['api','sub'],engine:['codex','claude']},names:{user:{viewer:'测试用户'},provider:{api:'团队 API · example',sub:'订阅 · example'}},
      points:[{...summary,at:start,until:start+86400000}],interval:'day',timezone:'Asia/Shanghai',
      breakdowns:{
-       ...Object.fromEntries(['model','project','agent'].map((key,n)=>[key,{groups:Array.from({length:[5,5,80][n]},(_,i)=>({...metric,id:key+i,name:key+i})),points:points.map(()=>key+'0')}])),
+       ...Object.fromEntries(['provider','project','engine'].map((key,n)=>[key,{groups:Array.from({length:[5,5,80][n]},(_,i)=>({...metric,id:key+i,name:key==="project"?"一个很长的项目名称-"+i:key+i,cost:1234567.89,total:157314300,hit:99.98})),points:points.map(()=>key+'0')}])),
        user:{groups:[{...summary,id:'viewer',name:'测试用户'}],points:['viewer']}},
      requestSeries:{ids:{user:points.map(()=>'viewer')},points,rows,count:320612,page:1,limited:true},
      rows,count:320612,page:1}});
@@ -123,6 +123,36 @@ test('last month, user ranking, sampled requests and adjacent detail pages share
  await page.getByRole('button',{name:'上月',exact:true}).click();
  const dims=dialog.getByRole('group',{name:'分组维度'});
  await expect(dims).toBeVisible();
+ const trigger=dialog.getByRole('button',{name:'Provider筛选',exact:true});
+ const before=page.viewportSize()!;
+ for(const width of [1366,390,320]){
+   await page.setViewportSize({width,height:780});
+   const header=dialog.locator('header').first();
+   if(width>=960){
+     const refresh=dialog.getByRole('button',{name:'刷新',exact:true});
+     expect(Math.abs((await trigger.boundingBox())!.y-(await refresh.boundingBox())!.y)).toBeLessThan(4);
+   }
+   if(width<700){
+     await dims.getByRole('button',{name:'项目'}).click();
+     const mobile=dialog.getByRole('table',{name:'用量分布'});
+     await expect(mobile.getByRole('columnheader')).toHaveCount(4);
+     await expect(mobile.getByRole('columnheader')).toHaveText(['项目',/金额/,/总 Token/,/缓存率/]);
+     await dialog.screenshot({path:test.info().outputPath('compact-'+width+'.png')});
+     expect(await mobile.evaluate(table=>{
+       const grid=table.closest('.ri-grid')!;
+       return Math.max(grid.scrollWidth-grid.clientWidth,
+         ...Array.from(table.querySelectorAll('th, td:not(:first-child)'),cell=>cell.scrollWidth-cell.clientWidth));
+     })).toBeLessThanOrEqual(1);
+     await dims.getByRole('button',{name:'时间'}).click();
+   }
+   await trigger.click();
+   await expect(dialog.getByLabel('团队 API')).toBeInViewport({ratio:1});
+   await expect(dialog.getByLabel('订阅 · example')).toBeInViewport({ratio:1});
+   expect(await header.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+   await page.keyboard.press('Escape');
+   await expect(trigger).toBeFocused();
+ }
+ await page.setViewportSize(before);
  expect(reads).toHaveLength(1);
  expect(reads[0].get('breakdowns')).toBe('1');
  expect(Number(reads[0].get('until'))-Number(reads[0].get('from'))).toBeGreaterThanOrEqual(28*86400000);
@@ -136,7 +166,7 @@ test('last month, user ranking, sampled requests and adjacent detail pages share
    const slider=root.querySelector('.ri-dual');
    const path=slider?.querySelector('path');
    const times:number[]=[];
-   for (const label of ['模型','项目','agent','用户','时间','模型','项目','agent','用户','时间']) {
+   for (const label of ['Provider','项目','Agent','用户','时间','Provider','项目','Agent','用户','时间']) {
      const button=[...root.querySelectorAll<HTMLButtonElement>('.ri-dim button')].find(b=>b.textContent===label)!;
      await new Promise(resolve=>requestAnimationFrame(resolve));
      const t=performance.now();
@@ -158,4 +188,21 @@ test('last month, user ranking, sampled requests and adjacent detail pages share
  await dialog.getByRole('button',{name:'下一页'}).click();
  await expect(table).toContainText('test-30');
  expect(reads).toHaveLength(1);
+ await dialog.getByRole('button',{name:/请求明细/}).click();
+ await dims.getByRole('button',{name:'项目'}).click();
+ const row=grid.locator('tr[data-rank]');
+ const first=(await row.nth(0).boundingBox())!,third=(await row.nth(2).boundingBox())!;
+ await page.mouse.move(first.x+first.width/2,first.y+12);
+ await page.mouse.down();
+ await page.mouse.move(third.x+third.width/2,third.y+12,{steps:5});
+ await page.mouse.up();
+ await expect.poll(()=>reads.at(-1)?.get('multi')).toBe(JSON.stringify({project:['project0','project1','project2']}));
+ await grid.getByRole('checkbox',{name:'选择 一个很长的项目名称-1',exact:true}).uncheck();
+ await expect.poll(()=>reads.at(-1)?.get('multi')).toBe(JSON.stringify({project:['project0','project2']}));
+ await expect(grid.getByRole('checkbox',{name:'选择 一个很长的项目名称-2',exact:true})).toBeChecked();
+ await dims.getByRole('button',{name:'用户'}).click();
+ await grid.getByRole('checkbox',{name:'选择 测试用户'}).check();
+ await expect.poll(()=>reads.at(-1)?.get('user')).toBe('viewer');
+ expect(reads.at(-1)?.get('multi')).toBe(JSON.stringify({project:['project0','project2']}));
+
 });

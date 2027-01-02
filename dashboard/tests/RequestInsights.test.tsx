@@ -65,9 +65,9 @@ it.each([
     props: { scope: 'platform' as const, account: 'a' },
     field: 'account',
     id: 'a',
-    hidden: ['Engine 账号', 'Key', '上游'],
+    hidden: ['Provider', 'Key', '上游'],
   },
-  { props: { initialKey: 'k' }, field: 'key', id: 'k', hidden: ['Engine 账号', 'Key', '上游'] },
+  { props: { initialKey: 'k' }, field: 'key', id: 'k', hidden: ['Provider', 'Key', '上游'] },
   {
     props: { scope: 'tab' as const, agent: 't', lifetime: true },
     field: 'agent',
@@ -85,6 +85,7 @@ it.each([
     const tab = field === 'agent';
     fireEvent.click(screen.getByRole('button', { name: tab ? '模型筛选' : '项目筛选' }));
     fireEvent.click(screen.getByLabelText(tab ? 'A' : 'x'));
+    fireEvent.click(screen.getByRole('button',{name:'应用'}));
     await waitFor(() => expect(requests.at(-1)?.get(tab ? 'model' : 'project')).toBe(tab ? 'A' : 'x'));
     fireEvent.click(screen.getByRole('button', { name: '重置' }));
     fireEvent.click(await screen.findByRole('button', { name: '模型', exact: true }));
@@ -101,31 +102,30 @@ it('locks the daily entry to Beijing today without a date picker', async () => {
     midnight(clock('Asia/Shanghai')(Number(q.get('until')) - 1).slice(0, 10), 'Asia/Shanghai'),
   );
 });
-it('keeps global filters selectable, drops a single selected grouping and restores it on multiselect', async () => {
+it('keeps global filters selectable, retains the active grouping on single and multi selection', async () => {
   const dims = await open({ scope: 'platform' });
-  expect(dims.getByRole('button', { name: 'Key' })).toBeVisible();
+  expect(dims.getByRole('button', { name: 'Provider' })).toBeVisible();
   fireEvent.click(dims.getByRole('button', { name: '模型' }));
   fireEvent.click(screen.getByRole('button', { name: '模型筛选' }));
   fireEvent.click(screen.getByLabelText('A'));
+    fireEvent.click(screen.getByRole('button',{name:'应用'}));
   await waitFor(() => expect(requests.at(-1)?.get('model')).toBe('A'));
   expect(requests.at(-1)?.has('group')).toBe(false);
-  expect(
-    within(await screen.findByRole('group', { name: '分组维度' })).queryByRole('button', { name: '模型' }),
-  ).toBeNull();
+  expect(screen.getByRole('button',{name:'模型',exact:true})).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'模型筛选'}));
   fireEvent.click(screen.getByLabelText('B'));
+  fireEvent.click(screen.getByRole('button',{name:'应用'}));
   await waitFor(() => expect(requests.at(-1)?.get('multi')).toContain('B'));
   expect(await screen.findByRole('button', { name: '模型', exact: true })).toBeVisible();
 });
 
-it('drills into an agent within the current account rather than opening its full history', async () => {
-  const dims = await open({ scope: 'platform', account: 'locked' });
-  fireEvent.click(dims.getByRole('button', { name: 'agent' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'A' }));
-  await waitFor(() => expect(requests.at(-1)?.get('agent')).toBe('t'));
-  expect(
-    requests.every((q) => q.get('account') === 'locked' && q.get('from') === requests[0].get('from')),
-  ).toBe(true);
-  expect(requests.at(-1)?.has('group')).toBe(false);
+it('keeps the account locked while selecting an engine category',async()=>{
+ const dims=await open({scope:'platform',account:'locked'});
+ expect(dims.queryByRole('button',{name:'agent',exact:true})).toBeNull();
+ fireEvent.click(dims.getByRole('button',{name:'Agent',exact:true}));
+ fireEvent.click(screen.getByRole('checkbox',{name:'选择 A'}));
+ await waitFor(()=>expect(requests.at(-1)?.get('engine')).toBe('A'));
+ expect(requests.every(q=>q.get('account')==='locked'&&q.get('from')===requests[0].get('from'))).toBe(true);
 });
 
 it.each([
@@ -147,7 +147,7 @@ it.each([
     expect(dimensions.queryByRole('button', { name: '项目' })).toBeNull();
   }
   expect(filters.queryByRole('button', { name: '引擎筛选' })).toBeNull();
-  expect(filters.getByText('e')).toBeVisible();
+  expect(filters.queryByRole('button',{name:'Agent筛选'})).toBeNull();
   expect(filters.getByRole('button', { name: '模型筛选' })).toBeVisible();
   client.setQueryData(['tab-usage', 't'], { requests: 10 });
   await new Promise((resolve) => setTimeout(resolve, 40));
@@ -185,6 +185,7 @@ it('reuses visited filters only inside the current dialog and drops them on refr
   async function choose() {
     fireEvent.click(await screen.findByRole('button', { name: '模型筛选' }));
     fireEvent.click(screen.getByLabelText('A'));
+    fireEvent.click(screen.getByRole('button',{name:'应用'}));
     await waitFor(() => expect(client.isFetching()).toBe(0));
     fireEvent.click(screen.getByRole('button', { name: '重置' }));
     await screen.findByRole('button', { name: '模型筛选' });
@@ -203,7 +204,7 @@ it('reuses visited filters only inside the current dialog and drops them on refr
 
 it('does not refill the query cache when switching past its historical capacity', async () => {
   await open({ scope: 'platform' });
-  for (const label of ['模型', '项目', 'agent', '引擎', '时间']) {
+  for (const label of ['模型', '项目', 'Agent', 'Provider', '时间']) {
     const dims = within(screen.getByRole('group', { name: '分组维度' }));
     fireEvent.click(dims.getByRole('button', { name: label }));
     await waitFor(() => {
@@ -274,4 +275,98 @@ it('switches every available dimension from the same period without another repo
   fireEvent.click(screen.getByRole('button', { name: '用户' }));
   expect(screen.getByRole('table', { name: '用量分布' })).toHaveTextContent('group-user');
   expect(requests).toHaveLength(1);
+});
+
+it('keeps the filters in the header, hiding unused configured keys and non-selected defaults', async () => {
+  vi.mocked(fetchJSON).mockResolvedValueOnce({
+    summary: metric, interval: 'day', timezone: 'Asia/Shanghai', options: {model:['A','B'], engine:['codex']},
+    keys:[{id:'one',name:'Example · A',upstream:'example.test'},{id:'two',name:'Example · B',upstream:'example.test'}],
+    comparison:[], names:{},groups:[],points:[],rows:[],page:1,count:2,
+  });
+  const dims = await open({scope:'platform'});
+  const header = document.querySelector('.ri-dialog header')!;
+  const trigger = screen.getByRole('button',{name:'模型筛选'});
+  expect(header).toContainElement(trigger);
+  expect(trigger).toHaveTextContent('全部');
+  expect(screen.queryByText('example.test')).toBeNull();
+  expect(dims.queryByRole('button',{name:'Key'})).toBeNull();
+  fireEvent.click(trigger);
+  expect(screen.queryByRole('button',{name:'Key筛选'})).toBeNull();
+  expect(screen.getByRole('button',{name:'模型筛选'})).toBeVisible();
+  fireEvent.keyDown(screen.getByRole('searchbox'),{key:'Escape'});
+  expect(trigger).toHaveAttribute('aria-expanded','false');
+  expect(trigger).toHaveFocus();
+  expect(screen.getByRole('dialog')).toBeVisible();
+});
+
+it('offers one Provider dimension for API and subscription usage without internal session or origin selectors', async () => {
+  vi.mocked(fetchJSON).mockImplementation(async path => {
+    requests.push(new URL(path, 'http://test').searchParams);
+    return {
+      summary: metric, interval:'hour', timezone:'Asia/Shanghai',
+      options: {provider:['route','plan'],session:['s1','s2'], origin:['inside','outside'],model:['A','B'],user:['u','v'],agent:['x','y'],engine:['a','b'],project:['p','q']},
+      keys:[{id:'one',name:'Example · A',upstream:'example.test'},{id:'two',name:'Example · B',upstream:'example.test'}],
+      comparison:[{key:'one',requests:1}], names:{provider:{route:'测试 API',plan:'Codex 订阅'}},
+      groups:[],points:[],rows:[],page:1,count:2,
+    };
+  });
+  const dims=await open({scope:'platform'});
+  expect(dims.getAllByRole('button').map(b=>b.textContent).sort()).toEqual(['时间','项目','Provider','Agent','用户'].sort());
+  expect(screen.getByRole('group',{name:'用量筛选'}).querySelectorAll('button')).toHaveLength(3);
+  expect(screen.queryByRole('button',{name:/^(上游|Key|原生会话|来源)筛选$/})).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'Provider筛选'}));
+  fireEvent.change(screen.getByRole('searchbox'),{target:{value:'api'}});
+  expect(screen.queryByLabelText('Codex 订阅')).toBeNull();
+  fireEvent.click(screen.getByLabelText('测试 API'));
+  expect(requests).toHaveLength(1);
+  fireEvent.change(screen.getByRole('searchbox'),{target:{value:''}});
+  fireEvent.click(screen.getByLabelText('Codex 订阅'));
+  fireEvent.click(screen.getByRole('button',{name:'应用'}));
+  await waitFor(()=>expect(requests.at(-1)?.get('multi')).toBe(JSON.stringify({provider:['route','plan']})));
+  fireEvent.click(screen.getByRole('button',{name:'Provider筛选'}));
+  fireEvent.click(screen.getByRole('button',{name:'清空'}));
+  fireEvent.click(screen.getByRole('button',{name:'应用'}));
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Provider筛选'})).toHaveAttribute('data-chosen','false'));
+  expect(requests).toHaveLength(2);
+});
+it('keeps independent projects available while checking non-adjacent rows and switching to users',async()=>{
+  const ids=['p1','p2','p3'];
+  vi.mocked(fetchJSON).mockImplementation(async path=>{
+    const q=new URL(path,'http://test').searchParams;
+    requests.push(q);
+    const groups=ids.map(id=>({...metric,id,name:id}));
+    const users=['u1','u2'].map(id=>({...metric,id,name:id}));
+    return {summary:metric, interval:'hour', timezone:'Asia/Shanghai',
+      options:{project:ids,user:['u1','u2'],provider:['a','b'],engine:['codex','claude'],origin:['1','2']},
+      names:{provider:{a:'Account · A',b:'Account · B'}},keys:[],points:[{...metric,at:1000,until:2000}],
+      breakdowns:{project:{groups,points:[]},user:{groups:users,points:[]}},choices:{project:groups,user:users},
+      rows:[],count:6,page:1,groups:[]};
+  });
+  const dims=await open({scope:'platform'});
+  expect(dims.getAllByRole('button').map(b=>b.textContent)).toEqual(['时间','用户','项目','Provider','Agent']);
+  fireEvent.click(dims.getByRole('button',{name:'项目'}));
+  fireEvent.click(screen.getByLabelText('选择 p1'));
+  fireEvent.click(screen.getByLabelText('选择 p3'));
+  await waitFor(()=>expect(requests.at(-1)?.get('multi')).toBe(JSON.stringify({project:['p1','p3']})));
+  expect(screen.getByLabelText('选择 p2')).not.toBeChecked();
+  fireEvent.click(screen.getByRole('button',{name:'用户',exact:true}));
+  fireEvent.click(screen.getByLabelText('选择 u2'));
+  await waitFor(()=>expect(requests.at(-1)?.get('user')).toBe('u2'));
+  expect(requests.at(-1)?.get('multi')).toBe(JSON.stringify({project:['p1','p3']}));
+  fireEvent.click(screen.getByRole('button',{name:'撤销'}));
+  await waitFor(()=>expect(screen.getByLabelText('选择 u2')).not.toBeChecked());
+});
+
+it('keeps only amount, total tokens and cache rate after the phone row label', async () => {
+  vi.stubGlobal('matchMedia', () => ({matches:true,addEventListener(){},removeEventListener(){}}));
+  try {
+    await open({scope:'platform'});
+    for(const label of ['时间','项目']){
+      fireEvent.click(screen.getByRole('button',{name:label,exact:true}));
+      const table=within(screen.getByRole('table',{name:'用量分布'}));
+      expect(table.getAllByRole('columnheader').map(h=>h.textContent?.replace(/[↓↑↕]/g,''))).toEqual([label,'金额','总 Token','缓存率']);
+      expect(table.getAllByRole('row').at(-1)?.children).toHaveLength(4);
+    }
+    expect(requests).toHaveLength(1);
+  }finally{vi.unstubAllGlobals();}
 });

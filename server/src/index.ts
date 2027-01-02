@@ -4,7 +4,7 @@ import { registerStartupRoutes } from './startup-routes.js';
 import { initializeArchiveEncryption } from './services/archive-encryption-migration.js';
 import {registerApiRoutes,registerApiWebsocket} from './routes/index.js';
 import {startAccountUsage,stopAccountUsage} from './services/agents/codex/usage-collector.js';
-import {refreshUsageReports,restoreUsageReports,stopUsageReports} from './services/agents/codex/usage-reports.js';
+import {refreshUsageReports,stopUsageReports} from './services/agents/codex/usage-reports.js';
 import {collectSessionStatisticsInventory,repairSessionPrices,startSessionStatistics,stopSessionStatistics} from './services/session-statistics.js';
 import {startEngineBalance,stopEngineBalance} from './services/agents/codex/engine-balance.js';
 import {startModelPricing,stopModelPricing} from './services/agents/model-pricing.js';
@@ -114,8 +114,8 @@ async function start() {
     // initDb will independently validate the last committed manifest.
     console.error('Offline statistics migration failed', (error as Error).message);
   }
-  const {startUsageArchive}=await import('./services/agents/codex/usage-archive.js');
-  await initDb(startUsageArchive);
+  const {startUsageDatabase}=await import('./services/agents/codex/usage-database.js');
+  await initDb(startUsageDatabase);
   await import('./services/agents/codex/management.js').then(module => module.migrateApiWindows());
   await import('./services/agents/api-upstreams.js').then(module => module.migrateEngineKeys());
   process.env.AGENTMANAGER_ARCHIVE_KEY_FILE ??= 'auto';
@@ -252,7 +252,6 @@ async function start() {
     const changed = await repairSessionPrices(signal);
     if (!signal.aborted) app.log.info({changed, elapsedMs:Math.round(performance.now()-started)}, 'Price repair worker finished');
   });
-  void restoreUsageReports().catch(() => app.log.warn('Unable to restore account usage reports'));
   void backfillTabConversationMemory(() => !shuttingDown).then(result => {
     if (result) app.log.info(result,'Agent conversation archive backfill');
   }, err => app.log.warn({err},'Agent conversation archive backfill failed'));

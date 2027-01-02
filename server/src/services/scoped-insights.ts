@@ -11,7 +11,7 @@ import { statisticsSchemas } from '../db/statistics-database.js';
 import { sessionPresenter } from './session-labels.js';
 import { readableSessionLevels, userProjectIds } from '../auth.js';
 import { sidebarAgents, visibleEngines } from './user-daily-usage.js';
-import { nativeBlocks, nativeFact } from './insight-cache.js';
+import { nativeBlocks, nativeFact,insightColumns,type InsightReceipt } from './insight-cache.js';
 import { reportSource } from './session-statistics.js';
 import { lifetimeSourcesSql } from './session-tab-usage.js';
 import { tabUsageSourcesSql } from './session-usage-report.js';
@@ -23,19 +23,6 @@ import type { InsightQuota } from './usage-queries.js';
 
 // Access is constructed from the authenticated request, never from a query field.
 export type InsightAccess = { viewer: string; quota?: InsightQuota; context?: AgentContext };
-type Native = {
-  source: string;
-  id: string;
-  at: number;
-  tools: number;
-  fact: string;
-  engine: string;
-  environment: string;
-  session: string;
-  agent: string | null;
-  project: string | null;
-  user: string | null;
-};
 type Gateway = {
   seq: number;
   at: number;
@@ -123,7 +110,7 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
   const channels = new Map(sidebarAgents(viewer).map((a) => [a.id, a.name]));
   const params = { owner: viewer, start: q.from, end: q.until, limit: cap + 1 };
   const schemas = statisticsSchemas(db);
-  let native: Iterable<Native> = [];
+  let native: Iterable<InsightReceipt> = [];
   const indexed: [string, Fact, string?][] = [];
   let incomplete = false;
   if (tab) {
@@ -144,13 +131,13 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
           .map(
             (
               s,
-            ) => `SELECT r.source,r.request_id id,r.at_ms at,r.tool_calls tools,r.fact,n.agent engine,n.environment,n.native_id session,@tab agent,@project project,NULL user
-    FROM tab_sources t CROSS JOIN ${s}.statistics_request_details r USING(source) JOIN ${s}.session_statistics_sources n USING(source)
+            ) => `SELECT r.source,r.request_id id,r.at_ms at,r.tool_calls tools,${insightColumns('price.shape')},n.agent engine,n.environment,n.native_id session,@tab agent,@project project,NULL user
+    FROM tab_sources t CROSS JOIN ${s}.statistics_receipts r USING(source) JOIN ${s}.statistics_templates price ON price.id=r.template JOIN ${s}.session_statistics_sources n USING(source)
     WHERE r.at_ms>=@start AND r.at_ms<@end AND r.inherited IS NOT 1`,
           )
           .join(' UNION ALL ')} ORDER BY at DESC LIMIT @limit`,
       )
-      .iterate(scope) as Iterable<Native>;
+      .iterate(scope) as Iterable<InsightReceipt>;
     const adapter = agentForSession(context.session);
     const turns = adapter.statistics.settledTurns?.(context);
     if (turns === null) throw Object.assign(new Error('Settlements unavailable'), { statusCode: 503 });
@@ -312,7 +299,9 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
             facets.some(
               (k) =>
                 (q[k] || q.multi?.[k]) &&
-                (['context', 'status', 'cacheState'].includes(k) || detail.some((c) => c[k] !== row[k])),
+                (['context', 'status', 'cacheState'].includes(k) || detail.some((c) =>
+                    k === 'provider' ? c.model !== row.model || c.account !== row.account || c.key !== row.key : c[k] !== row[k],
+                  )),
             )) ||
           !inside(row.at) ||
           visible.length !== detail.length

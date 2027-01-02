@@ -1092,7 +1092,11 @@ it('detects conflicting receipts during ordinary incremental scans',async()=>{
  expect(cachedAccountUsage('native')).toMatchObject({partial:true,rows:[{tokens:{total_tokens:10}}]});
 });
 
-it('reuses unchanged dates and refreshes only the dirty date with full rebuild parity',async()=>{
+it.each(['legacy','sqlite'])('reuses unchanged dates and refreshes only the dirty date with full rebuild parity (%s)',async(storage)=>{
+ if(storage==='sqlite'){
+   const {startUsageDatabase}=await import('../src/services/agents/codex/usage-database.js');
+   startUsageDatabase();
+ }
  const {buildAccountUsageReports}=await import('../src/services/agents/codex/account-usage.js');
  const home=join(fixture.dir,'incremental');vi.stubEnv('CODEX_HOME',home);
  await mkdir(join(home,'sessions'),{recursive:true});

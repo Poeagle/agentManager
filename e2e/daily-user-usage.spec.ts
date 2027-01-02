@@ -189,9 +189,9 @@ test('daily use groups in a centered dialog and updates from another project', a
     await expect(analysis.locator('.ri-path')).toHaveCount(0);
     await expect(analysis.locator('.ri-sum')).toContainText('97.88%');
   }
-  await expect(analysis.getByRole('checkbox',{name:'预估费用'})).toBeChecked();
+  await expect(analysis.getByRole('button',{name:'预估费用',exact:true})).toHaveAttribute('aria-pressed','true');
   await expect(analysis.getByRole('button',{name:'对比上期'})).toHaveCount(0);
-  const byEngine=analysis.getByRole('button',{name:'Engine 账号',exact:true});
+  const byEngine=analysis.getByRole('button',{name:'Provider',exact:true});
   await byEngine.click();
   await expect(engines.getByRole('columnheader',{name:'余额'})).toBeVisible();
   const nativeEngine = engines.getByRole('row',{name:nativeName});
@@ -380,7 +380,7 @@ async function openAccountAnalysis(button:Locator, account:string) {
   expect(params.get('scope')).toBe('platform');
   expect(params.getAll('account')).toEqual([account]);
   await expect(dialog.getByRole('button',{name:/时间范围/})).toBeVisible();
-  await expect(dialog.getByRole('button',{name:/^(Key|上游|Engine 账号)(筛选)?$/})).toHaveCount(0);
+  await expect(dialog.getByRole('button',{name:/^(Key|上游|Provider)(筛选)?$/})).toHaveCount(0);
   return dialog;
 }
 
@@ -620,7 +620,7 @@ test('daily usage fits a short account list and keeps platform reconciliation se
   await page.goto('/');
   await page.getByRole('button',{name:'查看今日 Token 用量'}).filter({visible:true}).click();
   const dialog=page.getByRole('dialog',{name:'我的用量分析'});
-  await dialog.getByRole('button',{name:'Engine 账号',exact:true}).click();
+  await dialog.getByRole('button',{name:'Provider',exact:true}).click();
   const table=dialog.getByRole('table',{name:'用量分布'});
   await expect(table).toContainText('xd · 63a');
   await expect(table).toContainText('ym');

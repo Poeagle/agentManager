@@ -19,7 +19,7 @@ import {
   type RequestTiming,
   type ReceiptCost,
 } from './agents/gateway-receipts.js';
-import { dailyLedger, usageTimezone, usageReceipts } from './agents/index.js';
+import { agentDescriptors, dailyLedger, usageTimezone, usageReceipts } from './agents/index.js';
 
 import { insightAgents, scopedReceipts, type InsightAccess } from './scoped-insights.js';
 import { agentTimeline } from './agent-timeline.js';
@@ -33,6 +33,7 @@ export function parseInsights(input: Record<string, unknown>, now = Date.now()):
     group,
     timeline,
     breakdowns,
+    interactive,
     interval = 'auto',
     from = now - day,
     until = now + 1,
@@ -42,6 +43,7 @@ export function parseInsights(input: Record<string, unknown>, now = Date.now()):
     ...filters
   } = input;
   if (
+    (interactive !== undefined && (interactive !== '1' || breakdowns !== '1')) ||
     (breakdowns !== undefined && (breakdowns !== '1' || timeline !== undefined || group !== undefined)) ||
     (timeline !== undefined &&
       (timeline !== '1' ||
@@ -61,6 +63,7 @@ export function parseInsights(input: Record<string, unknown>, now = Date.now()):
   )
     return null;
   const query: InsightQuery = {
+    ...(interactive === '1' ? { interactive: true as const } : {}),
     ...(breakdowns === '1' ? { breakdowns: true as const } : {}),
     ...(timeline === '1' ? { timeline: true as const } : {}),
     scope: scope as InsightQuery['scope'],
@@ -557,6 +560,33 @@ export function summarizeInsights(
   const sets = new Map(facets.map((k) => [k, new Set<string>()]));
   const available: Fact[] = [];
   const candidateKeys = new Set<string>();
+  const pair = query.interactive || query.group === 'provider' || query.provider || query.multi?.provider;
+  const providerNames: Record<string, string> = {};
+  const providerIds = new Map<string, Map<string, string>>();
+  function provider(f: Fact) {
+    const id = f.account ?? (f.key && keyInfo.has(f.key) ? f.key : '');
+    const model = f.model ?? '';
+    let models = providerIds.get(id);
+    if (!models) providerIds.set(id, (models = new Map()));
+    let value = models.get(model);
+    if (!value) {
+      value = JSON.stringify([id, model]);
+      models.set(model, value);
+      const name =
+        (id &&
+          (Object.hasOwn(names.account ?? {}, id) ? names.account![id] : (keyInfo.get(id)?.name ?? id))) ||
+        '未归属';
+      providerNames[value] = name + ' · ' + (model || '未记录模型');
+    }
+    return value;
+  }
+  // A row with one failed predicate can still be selected in that dimension.
+  const alternatives = new Map<Group, Fact[]>();
+  const interactiveGroups: Group[] = ['project', 'user', 'provider', 'engine'];
+  if (query.scope === 'mine' || query.account || query.key || query.multi?.account)
+    interactiveGroups.push('model');
+  if (query.scope === 'mine') interactiveGroups.push('account');
+  if (query.scope === 'upstream') interactiveGroups.push('key', 'upstream');
   // Upstream key windows have already been restricted (including historical aliases).
   const dimensions: readonly Group[] = query.scope === 'upstream' ? facets : [...facets, 'upstream', 'key'];
   const filters = dimensions.flatMap((field) => {
@@ -581,6 +611,7 @@ export function summarizeInsights(
   const all = facts
     .filter((f) => {
       if (f.at < query.from || f.at >= query.until) return false;
+      if (pair) f.provider = provider(f);
       const input = f.tokens.input_tokens;
       if (input != null) f.context = input < 32000 ? '<32K' : input < 128000 ? '32K–128K' : '≥128K';
       if (f.tokens.cached_input_tokens != null)
@@ -597,9 +628,15 @@ export function summarizeInsights(
       if (!mismatch || mismatch === 'key' || mismatch === 'upstream') candidateKeys.add(f.key);
       if (mismatch === 'session' || mismatch === 'turn') available.push(f);
       if (mismatch) {
+        if (query.interactive && !f.detailOnly && interactiveGroups.includes(mismatch)) {
+          let rows = alternatives.get(mismatch);
+          if (!rows) alternatives.set(mismatch, (rows = []));
+          rows.push(f);
+        }
         if (mismatch !== 'key' && mismatch !== 'upstream' && f[mismatch])
           sets.get(mismatch)!.add(f[mismatch]!);
       } else {
+        if (pair && f.provider) sets.get('provider')!.add(f.provider);
         if (f.origin) origin.add(f.origin);
         if (f.model) model.add(f.model);
         if (f.engine) engine.add(f.engine);
@@ -621,6 +658,25 @@ export function summarizeInsights(
   const options = Object.fromEntries(
     [...sets].map(([k, s]) => [k, [...s].sort().slice(0, 1000)]),
   ) as InsightReport['options'];
+  if (options.engine.length && (query.interactive || query.group === 'engine')) {
+    const labels = agentDescriptors()
+      .filter((d) => engine.has(d.id))
+      .map((d) => [d.id, d.label]);
+    names = { ...names, engine: Object.fromEntries(labels) };
+  }
+  if (pair) {
+    const visible = new Set([
+      ...options.provider,
+      ...(query.multi?.provider ?? []),
+      ...(query.provider ? [query.provider] : []),
+    ]);
+    names = {
+      ...names,
+      provider: Object.fromEntries(
+        [...visible].filter((id) => providerNames[id]).map((id) => [id, providerNames[id]]),
+      ),
+    };
+  }
   const span = query.until - (query.from || matching[0]?.at || 0);
   const interval =
     query.interval !== 'auto'
@@ -773,7 +829,7 @@ export function summarizeInsights(
   }
   const breakdowns: InsightReport['breakdowns'] = query.breakdowns ? {} : undefined;
   const requested = query.breakdowns
-    ? reportDimensions.filter((k) => {
+    ? (query.interactive ? interactiveGroups : reportDimensions).filter((k) => {
         if (k === 'key' || k === 'upstream')
           return keys.length && query.scope !== 'mine' && query.scope !== 'tab';
         if (k === 'user' && (query.scope === 'mine' || query.scope === 'tab')) return false;
@@ -795,12 +851,18 @@ export function summarizeInsights(
         matching === all
       ? rankBuckets.flat()
       : compactRanks(matching);
+  const choices: InsightReport['choices'] = query.interactive ? {} : undefined;
   for (dimension of requested) {
     const entries = distribution(rankRows);
+    if (choices && filters.some((f) => f.field === dimension)) {
+      const others = alternatives.get(dimension);
+      const extra = others ? rank(distribution(compactRanks(others)), span, 1000) : [];
+      choices[dimension] = [...rank(entries, span, 1000), ...extra].slice(0, 1000);
+    }
     rankings.set(dimension, { groups: rank(entries, span, 500), moreGroups: entries.size > 500 });
   }
   names = { ...names };
-  const activity = query.breakdowns ? 'session' : query.group;
+  const activity = query.breakdowns && !query.interactive ? 'session' : query.group;
   activityNames(
     { ...query, group: activity },
     matching,
@@ -882,6 +944,7 @@ export function summarizeInsights(
     truncated: partial,
     settled: selected.some((f) => f.settled),
     breakdowns,
+    choices,
     requestSeries,
     moreGroups: ranking?.moreGroups ?? false,
     groups: ranking?.groups ?? [],

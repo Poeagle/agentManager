@@ -6,7 +6,7 @@ import {recordActivity,type UsageActivity,usageProjectName,assignPeriodQuota,typ
 import {superAgentChannelNames,superAgentChannelSql} from '../../super-agent-usage.js';
 import {accountSources} from './usage-sources.js';
 import {deflateSync} from 'node:zlib';
-import {needsUsageHourBackfill} from './usage-storage.js';
+import {usesUsageDatabase,needsUsageHourBackfill} from './usage-storage.js';
 import {UsageIndex} from './usage-index.js';
 import {config} from '../../../config.js';
 import {usageAggregates} from './usage-aggregates.js';
@@ -102,7 +102,7 @@ export function accountUsageSources(account:string|ReturnType<typeof getCodexEnv
  const environment=typeof account==='string'?getCodexEnvironment(account):account;
  const id=environment.id;
  const home=environment.kind==='account'?(environment.connection?.codexHome||'~/.codex'):usageHome(environment);
- return {environment:environment.name,history:home?[`${home.replace(/\/$/,'')}/sessions`,`${home.replace(/\/$/,'')}/archived_sessions`]:[],cache:usageCsvDirectory(id)};
+ return {environment:environment.name,history:home?[`${home.replace(/\/$/,'')}/sessions`,`${home.replace(/\/$/,'')}/archived_sessions`]:[],cache:usesUsageDatabase(getDb())?config.dbPath:usageCsvDirectory(id)};
 }
 const balanceGroup=(id:string)=>{try{return cachedEngineBalance(id,'upstream').groupKey??null;}catch{return null;}};
 export function usageIdentity(e:ReturnType<typeof getCodexEnvironment>){
@@ -180,7 +180,7 @@ function matchesLegacyProviderSource(id:string,stored:string,identity:string):bo
   if(Array.isArray(old[2])){
    const entry=old[2].find((row:unknown)=>Array.isArray(row)&&row[0]===id&&row[1]===current[1]);
    // A verified publication can disambiguate the old multi-engine signature.
-   return !!entry&&(entry[2]===current[2]||entry[2]===null&&dailyManifest(id)?.source===identity);
+   return !!entry&&(entry[2]===current[2]||entry[2]===null&&!usesUsageDatabase(getDb())&&dailyManifest(id)?.source===identity);
   }
   if(old[2]!==null||!current[2])return false;
   // Before wallet discovery a provider could publish an empty ledger with
@@ -845,6 +845,7 @@ const inUsageDateRange = (day: string, { from, to }: UsageDateRange) =>
 
 export const usageResponseRowLimit = 5000;
 function readUsageInput(id: string,days?:ReadonlySet<string>,preview?:Manifest) {
+ if(usesUsageDatabase(getDb()))return {csv:null,published:true,sqlDays:days};
  const projected=preview?undefined:pendingUsageProjection(id);
  const csv=preview?readDaily(preview,days,liveMinuteRows,days!==undefined):
    projected===undefined?safeUsageCsv(id,days):projected;
@@ -874,7 +875,12 @@ export function cachedAccountUsage(id:string,input?:UsageInput,range:UsageDateRa
  const fileBreakdown=status?.checked_at?csvUsageBreakdown(id,status.checked_at,timezone,csv):null;
  const directoryFor=usageDirectoryPresenter();
  const subscription=id==='native'&&cachedEngineBalance(id).auth_mode!=='api';
- const breakdown=(fileBreakdown??usageAggregates(id,null,null,subscription).map(row=>{const tokens=JSON.parse(row.tokens);return {...row,...tokens,requests:tokens.requests??1};}))
+ // Only the collector can advance a day revision. Bound both the aggregate
+ // lookup and receipt reconstruction to the dates replaced in this snapshot.
+ const aggregates=()=>input?.sqlDays?[...input.sqlDays].flatMap(date=>
+   usageAggregates(id,date,new Date(Date.parse(date+'T00:00:00Z')+86400000).toISOString().slice(0,10),subscription)
+ ):usageAggregates(id,null,null,subscription);
+ const breakdown=(fileBreakdown??aggregates().map(row=>{const tokens=JSON.parse(row.tokens);return {...row,...tokens,requests:tokens.requests??1};}))
   .filter(row=>inUsageDateRange(row.day,range)).map(row=>({...row,cwd:directoryFor(row.cwd).cwd}));
  const officialApi=officialApiEstimates(id,timezone,breakdown,directoryFor,fileBreakdown&&csv?csv:undefined);
  const groups=new Map<string,Record<string,any>>();for(const row of breakdown){const key=JSON.stringify([row.day,row.cwd]);let group=groups.get(key);if(!group){group={day:row.day,cwd:row.cwd,...Object.fromEntries(tokenFields.map(k=>[k,row[k]??null]))};groups.set(key,group);}else for(const k of tokenFields)group[k]=group[k]==null||row[k]==null?null:group[k]+row[k];}
@@ -905,7 +911,8 @@ export function cachedAccountUsage(id:string,input?:UsageInput,range:UsageDateRa
  }
  const boundary=db.prepare('SELECT started_at FROM codex_usage_scan_boundary WHERE account=?').pluck().get(id) as string|undefined;
  const meter=fileBreakdown&&published&&csv?.source===usageIdentity(environment)?csv.meter:undefined;
- const summary=meter??quotaSummary(id,timezone,usageIdentity(environment),()=>quotaSamples(id),boundary??null,csv?.observed,status?.checked_at);
+ const observed=usesUsageDatabase(db)?db.prepare('SELECT hour,value FROM usage_legacy_hours WHERE account=? AND source IS ? AND timezone=? ORDER BY hour').raw().all(id,source?.identity??null,timezone) as unknown[][]:csv?.observed;
+ const summary=meter??quotaSummary(id,timezone,usageIdentity(environment),()=>quotaSamples(id),boundary??null,observed,status?.checked_at);
  const {range:quota_range}=summary;
  const quota_hours=summary.hours.filter(sample=>inUsageDateRange(sample.hour.slice(0,10),range));
  const progress=db.prepare('SELECT data FROM codex_usage_progress WHERE account=?').get(id) as {data:string}|undefined;
@@ -1032,7 +1039,9 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sam
   // reports need the same individual receipts as accountRequestEventEstimates.
   const fileRows=input&&snapshot.checked_at&&!currency?csvHourlyEvents(id,snapshot.checked_at,timezone,input.csv):null;
   if(fileRows!==null&&input?.published)storage=csvStorage(id);
-  const rows=fileRows??db.prepare('SELECT event_key,day,hour,at,cwd,model,tier,provider,tokens FROM codex_usage_dedup_events WHERE account=?').iterate(id) as Iterable<GroupEvent&{event_key:string}>;
+  const dates=input?.sqlDays;
+  const rows=fileRows??db.prepare('SELECT event_key,day,hour,at,cwd,model,tier,provider,tokens FROM codex_usage_dedup_events WHERE account=?'+
+   (dates?' AND day IN (SELECT value FROM json_each(?))':'')).iterate(id,...(dates?[JSON.stringify([...dates])]:[])) as Iterable<GroupEvent&{event_key:string}>;
   const route=environment.provider??id;
   for(const {event_key,...raw} of rows){
    if(single&&id==='native'&&!apiProviders.get('native')&&raw.provider==='native')continue;
@@ -1154,15 +1163,17 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
    &&getCodexEnvironment(id).kind!=='provider'&&cachedEngineBalance(id).auth_mode!=='api';
  const changed=new Set(Object.keys(revisions).filter(key=>prior?.[key]!==revisions[key]));
  if(shared)revisions.subscription=shared.checkpoint;
- // A request may move from the open minute to CSV without changing the
- // underlying ledger revision. Refresh the current date on each scan.
+ // Always refresh the open date, including the current minute.
  if(state?.checked_at)changed.add(usageDay(Date.parse(state.checked_at),timezone));
- let input=readUsageInput(id,reuse?changed:undefined,preview);
- const published=!!(stable&&input.published&&input.csv&&input.csv.timezone===timezone&&
-   input.csv.checkpoint===state.checked_at&&input.csv.source===usageIdentity(getCodexEnvironment(id)));
+ const dates=[...changed].filter(d=>/^\d{4}-\d{2}-\d{2}$/.test(d));
+ const partialRead=reuse&&dates.length<=32;
+ let input=readUsageInput(id,partialRead?new Set(dates):undefined,preview);
+ const sql=usesUsageDatabase(db);
+ const published=!!(stable&&input.published&&(sql||input.csv&&input.csv.timezone===timezone&&
+   input.csv.checkpoint===state.checked_at&&input.csv.source===usageIdentity(getCodexEnvironment(id))));
  // A failed validation after selecting days must fall back to unfiltered input.
- if(reuse&&!published)input=readUsageInput(id,undefined,preview);
- const incremental=reuse&&published;
+ if(partialRead&&!published)input=readUsageInput(id,undefined,preview);
+ const incremental=partialRead&&published;
  if(incremental&&input.csv){
    const dirty=(row:unknown[])=>changed.has(String(row[0]));
    input.csv.history=input.csv.history.filter(dirty);
@@ -1230,7 +1241,8 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
  const total=day.rows.reduce((n,r)=>n+(r.tokens.total_tokens??NaN),0);
  // Check the final merged rows, including reused dates. Never redistribute
  // a mismatch across the visible projects to force the totals to agree.
- const reusable=published&&day.initialized&&hour.initialized&&day.storage.kind==='csv'&&hour.storage.kind==='csv'&&
+ const storage=sql?'database':'csv';
+ const reusable=published&&day.initialized&&hour.initialized&&day.storage.kind===storage&&hour.storage.kind===storage&&
    day.rows.length<rowLimit&&hour.rows.length<rowLimit&&!('unassigned' in day&&day.unassigned)&&
    'quota_range' in day&&!day.quota_range.identity_changes&&Number.isSafeInteger(total)&&
    total===hour.rows.reduce((n,row)=>n+(row.tokens.total_tokens??NaN),0);

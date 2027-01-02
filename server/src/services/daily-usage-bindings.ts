@@ -80,15 +80,15 @@ export const dailyBindings = (db:Database.Database,scoped=false)=>`${inputEviden
 // A directory identifies a project, never a sender. A missing client receipt
 // can use the original session owner only when the ledger and scope agree.
 // Keep this separate from proven, which is evidence of platform submission.
-export function dailyReceipts(db:Database.Database,priceFilter?:string,narrow=false,scoped=false) {
+export function dailyReceipts(db:Database.Database,priceFilter?:string,narrow=false,scoped=false,details=false) {
   // Bound receipt joins before combining shards. The global union can
   // otherwise expand all historical rows when even one day is dirty.
   const schemas=statisticsSchemas(db);
   const bindings=`${dailyBindings(db,scoped)}, day_receipts AS MATERIALIZED (
     ${schemas.map((schema,i)=>`SELECT r.source,r.request_id,r.input_id,r.at,r.at_ms,r.amount,r.tool_calls,
-      r.inherited,${statisticsLocalId('r.template',i,schemas.length)} AS template,${tokenColumns.map(k=>'r.'+k)}
+      r.inherited,${details?'r.details,price.shape,':''}${statisticsLocalId('r.template',i,schemas.length)} AS template,${tokenColumns.map(k=>'r.'+k)}
       FROM today t CROSS JOIN ${schema}.statistics_receipts r USING(source)
-      ${priceFilter?`CROSS JOIN ${schema}.statistics_templates price ON price.id=r.template AND ${priceFilter}`:''}
+      ${details||priceFilter?`CROSS JOIN ${schema}.statistics_templates price ON price.id=r.template AND ${priceFilter||'1'}`:''}
       WHERE r.inherited IS NOT 1 AND r.at_ms>=${narrow?'@receiptStart':'@start'} AND r.at_ms<${narrow?'@receiptEnd':'@end'}`).join(' UNION ALL ')}
   )`;
   return bindings;

@@ -9,9 +9,10 @@ const labels = {
   origin: '来源',
   key: 'Key',
   upstream: '上游',
-  account: 'Engine 账号',
+  account: 'Provider',
   model: '模型',
-  engine: '引擎',
+  engine: 'Agent',
+  provider: 'Provider',
   session: '原生会话',
   agent: 'agent',
   project: '项目',
@@ -83,9 +84,14 @@ export const series = {
   tools: '#a46c32',
 };
 export type Series = keyof typeof series;
-export const defaultLines: Series[] = ['read', 'fresh', 'hit', 'requests', 'cost'];
+export const defaultLines: Series[] = ['read', 'fresh', 'output', 'hit', 'requests', 'cost'];
 const rate = (k: Metric) => k.endsWith('Rate') || k === 'hit';
-function value(row: InsightMetrics, k: Metric) {
+export function tableAmount(amount: number, phone = false) {
+  if (!phone) return numeric(amount);
+  if (amount >= 10000) return formatUsageTokens(amount);
+  return numeric(amount).replace(/(\d),(?=\d{3}\b)/g, '$1');
+}
+function value(row: InsightMetrics, k: Metric, phone = false) {
   if (k === 'weeklyQuota' && row.weeklyQuotaMixed) return '分账号查看';
   const v = row[k];
   if (
@@ -100,7 +106,7 @@ function value(row: InsightMetrics, k: Metric) {
     return usagePercent(v, 2)
       .replace(/\.00%$/, '%')
       .replace(/(\.\d)0%$/, '$1%');
-  if (/cost|million/i.test(k)) return (row.priced < row.requests ? '≈' : '') + numeric(v);
+  if (/cost|million/i.test(k)) return (row.priced < row.requests ? '≈' : '') + tableAmount(v, phone);
   if (['p50', 'p95', 'ttft', 'duration', 'tps', 'rpm'].includes(k))
     return v > 0 && v < 0.01 ? '<0.01' : String(+v.toFixed(2));
   return formatUsageTokens(v);
@@ -150,18 +156,6 @@ export function caption(report: FilterOptions | undefined, k: Group, id: string)
   if (k === 'turn' || k === 'session') return report ? '无匹配记录' : '…';
   return id;
 }
-export const fields: Group[] = [
-  'upstream',
-  'key',
-  'model',
-  'project',
-  'agent',
-  'account',
-  'engine',
-  'session',
-  'user',
-  'origin',
-];
 export function pointLabel(
   report: InsightReport,
   stamp: (n: number) => string,
@@ -183,4 +177,19 @@ export function pointLabel(
     default:
       return from.slice(sameDay ? 11 : 5, 16) + (full ? ' – ' + until.slice(11, 16) : '');
   }
+}
+
+export type Filters = Partial<Record<Group, string[]>>;
+export function withinLimit(f: Filters) {
+  return (
+    Object.values(f).every((ids) => ids.length <= 100 && ids.every((id) => id.length <= 512)) &&
+    encodeURIComponent(JSON.stringify(f)).length <= 6000
+  );
+}
+export function withSelection(filters: Filters, k: Group, values: string[]): Filters {
+  const next = { ...filters };
+  if (k === 'upstream') delete next.key;
+  if (values.length) next[k] = values;
+  else delete next[k];
+  return next;
 }

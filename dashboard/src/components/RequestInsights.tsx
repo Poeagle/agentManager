@@ -23,12 +23,14 @@ import {
   type Scope,
   type InsightPoint,
 } from '../../../server/src/shared/request-insights';
+import { usePhoneTable } from './use-phone-table';
 import { Dialog } from './Dialog';
-import { UsageRangePicker, shiftDate } from './UsageRangePicker';
+import { UsageRangePicker } from './UsageRangePicker';
+import { shiftDate } from './usage-presets';
 import { usagePercent } from './usage-report-data';
 import './request-insights.css';
 
-import { RefreshCw, LockKeyhole, ChevronRight, ChevronDown } from 'lucide-react';
+import { Users, GitCompareArrows, RefreshCw, LockKeyhole, ChevronRight, ChevronDown } from 'lucide-react';
 import {
   units,
   metrics,
@@ -42,21 +44,27 @@ import {
   type Bounds,
   type Metric,
   type FilterOptions,
-  fields,
   caption,
   pointLabel,
 } from './insight-metrics';
-import { InsightFilters, type Filters } from './InsightFilters';
+import { InsightFilters } from './InsightFilters';
+import { withSelection, withinLimit, type Filters } from './insight-metrics';
 import { TodayRows } from './TodayRows';
 import { AgentTimeline } from './AgentTimeline';
 import { Plot } from './InsightPlot';
 import { estimatedServerNow, displayTimeZone } from '../lib/display-clock';
 import { hasPermission } from '../lib/permissions';
 import type { MyPermissions } from '../lib/api';
-function useReport(windowId: string, params: URLSearchParams, enabled = true, reuse = false) {
+function useReport(
+  windowId: string,
+  params: URLSearchParams,
+  enabled = true,
+  reuse = false,
+  keepGrid = false,
+) {
   const path = '/agent-management/upstreams/insights?' + params;
-  // Only a dimension switch may retain the last result, never a scope, filter,
-  // range, detail page or timeline change. Keep its original heading until ready.
+  // Keep a marked, same-window preview during a filter change. Never carry
+  // rows across principals, refreshes, time ranges or timelines.
   const base = new URLSearchParams(params);
   base.delete('group');
   const identity = base.toString();
@@ -66,8 +74,14 @@ function useReport(windowId: string, params: URLSearchParams, enabled = true, re
       ...(await fetchJSON<InsightReport>(path, { signal })),
       dimension: params.get('group') as Group | null,
     }),
-    placeholderData: (data, previous) =>
-      previous?.queryKey[1] === windowId && previous.queryKey[2] === identity ? data : undefined,
+    placeholderData: (data, previous) => {
+      if (previous?.queryKey[1] !== windowId) return;
+      if (previous.queryKey[2] === identity) return data;
+      if (!keepGrid || !data?.breakdowns) return;
+      const last = new URLSearchParams(String(previous.queryKey[2]));
+      if (['scope', 'from', 'until', 'timeline', 'interval'].every((k) => last.get(k) === params.get(k)))
+        return data;
+    },
     enabled,
     retry: false,
     staleTime: reuse ? 30_000 : 0,
@@ -113,14 +127,15 @@ function Delta({ current, prior, k }: { current: InsightMetrics; prior: InsightM
     </small>
   );
 }
-const requestLines = defaultLines.filter((k) => k !== 'requests');
+
 type Dimension = Group | 'time';
 type AnalysisProps = {
   options: Dimension[];
+  filters: Filters;
+  apply: (f: Filters) => void;
   changeGroup: (k: Dimension) => void;
   report: InsightReport;
   group: Dimension;
-  openAgent: (id: string) => void;
   onModel: (id: string) => void;
   today: boolean;
   prior?: InsightReport;
@@ -131,10 +146,13 @@ type AnalysisProps = {
   summaryLabel: string;
 };
 
+const phoneColumns: Series[] = ['cost', 'total', 'hit'];
 function AnalysisGrid(props: AnalysisProps) {
-  const { report, group: initial, options, lines, onSelect, onZoom, changeGroup, today } = props;
+  const phone = usePhoneTable();
+  const { report, group: initial, options, lines, setLines, onSelect, onZoom, changeGroup, today } = props;
   const [local, choose] = useState(initial);
-  const group = report.breakdowns && options.includes(local) ? local : initial;
+  const group =
+    report.breakdowns && options.includes(local) ? local : options.includes(initial) ? initial : 'time';
   const [index, hover] = useState<number | null>(null);
   const locate = useRef<((i: number | null) => void) | null>(null);
   const columns = useMemo(
@@ -146,10 +164,13 @@ function AnalysisGrid(props: AnalysisProps) {
       ),
     [report],
   );
-  const active = useMemo(
-    () => columns.filter((k) => lines.includes(k) && report.summary[k] != null),
-    [columns, lines, report],
-  );
+  const [only, showOnly] = useState<Dimension>();
+  const picked = group === 'time' ? [] : (props.filters[group] ?? []);
+  const available = useMemo(() => defaultLines.filter((k) => report.summary[k] != null), [report]);
+  const active = useMemo(() => {
+    const visible = available.filter((k) => lines.includes(k));
+    return visible.length ? visible : available;
+  }, [available, lines]);
   // Only the first viewport of each ranking is mounted. Switching toggles
   // visibility without rebuilding the plot, query observers or table cells.
   const panels = report.breakdowns && !today ? options : [group];
@@ -158,6 +179,8 @@ function AnalysisGrid(props: AnalysisProps) {
       <Plot
         report={report}
         lines={active}
+        available={available}
+        toggle={(k) => setLines(active.includes(k) ? active.filter((key) => key !== k) : [...active, k])}
         index={index}
         hover={(i) => {
           hover(i);
@@ -167,7 +190,7 @@ function AnalysisGrid(props: AnalysisProps) {
         onZoom={onZoom}
       />
     ),
-    [report, active, index, onSelect, onZoom],
+    [report, active, available, index, onSelect, onZoom, setLines],
   );
   return (
     <>
@@ -179,6 +202,7 @@ function AnalysisGrid(props: AnalysisProps) {
             aria-pressed={group === k}
             onClick={() => {
               hover(null);
+              showOnly(undefined);
               choose(k);
               changeGroup(k);
             }}
@@ -186,14 +210,35 @@ function AnalysisGrid(props: AnalysisProps) {
             {k === 'time' ? '时间' : labels[k]}
           </button>
         ))}
+        {!!picked.length && group !== 'time' && (
+          <div className="ri-picked">
+            已选 {picked.length} 项
+            <button
+              aria-pressed={only === group}
+              onClick={() => showOnly(only === group ? undefined : group)}
+            >
+              只看已选
+            </button>
+            <button
+              onClick={() => {
+                showOnly(undefined);
+                props.apply(withSelection(props.filters, group, []));
+              }}
+            >
+              清空选择
+            </button>
+          </div>
+        )}
       </div>
       <div className="ri-stack">
         {panels.map((k) => (
           <div key={k} className="ri-panel" aria-hidden={k !== group} inert={k !== group}>
             <DistributionTable
               config={props}
+              phone={phone}
+              only={only === k}
               group={k}
-              columns={columns}
+              columns={phone ? phoneColumns : columns}
               index={k === group ? index : null}
               hover={hover}
               locateRef={locate}
@@ -207,6 +252,8 @@ function AnalysisGrid(props: AnalysisProps) {
 
 const DistributionTable = memo(function DistributionTable({
   config,
+  only,
+  phone,
   group,
   columns,
   index,
@@ -214,13 +261,15 @@ const DistributionTable = memo(function DistributionTable({
   locateRef,
 }: {
   config: AnalysisProps;
+  only: boolean;
+  phone: boolean;
   group: Dimension;
   columns: Series[];
   index: number | null;
   hover: (i: number | null) => void;
   locateRef: { current: ((i: number | null) => void) | null };
 }) {
-  const { report, openAgent, onModel, today, prior, lines, setLines, summaryLabel } = config;
+  const { report, onModel, today, prior, summaryLabel, filters, apply } = config;
   const [sort, order] = useState<{ k: Series | 'time'; asc: boolean }>();
   const grid = useRef<HTMLDivElement>(null);
   const byTime = group === 'time';
@@ -235,25 +284,40 @@ const DistributionTable = memo(function DistributionTable({
     return { ...sample, groups: [{ ...sample, id: slice, name }] };
   }, [sample, group, slice, report]);
   const stamp = useMemo(() => clock(report.timezone), [report.timezone]);
-  const k = sort?.k ?? (byTime ? 'time' : 'requests');
+  const k =
+    sort && (!phone || sort.k === 'time' || columns.includes(sort.k))
+      ? sort.k
+      : byTime
+        ? 'time'
+        : phone
+          ? 'cost'
+          : 'requests';
   const asc = sort?.asc ?? byTime;
   const timeRows = useMemo(
     () => (byTime ? report.points.map((p, i) => ({ ...p, id: String(i), name: '', i })) : []),
     [byTime, report.points],
   );
+  const selected = group === 'time' ? undefined : filters[group];
+  const candidates = group === 'time' || !selected?.length ? undefined : report.choices?.[group];
   const rows = useMemo(() => {
     if (byTime && k === 'time' && asc) return timeRows;
     const data =
       group === 'time'
         ? timeRows.slice()
-        : (focused?.groups ?? breakdown?.groups ?? report.groups ?? []).map((g) => ({ ...g, i: null }));
+        : (
+            focused?.groups ??
+            (!only ? candidates : undefined) ??
+            breakdown?.groups ??
+            report.groups ??
+            []
+          ).map((g) => ({ ...g, i: null }));
     return data.sort((a, b) => {
       const v = k === 'time' ? a.i : a[k],
         w = k === 'time' ? b.i : b[k];
       if (v == null || w == null) return Number(w != null) - Number(v != null);
       return (v - w) * (asc ? 1 : -1);
     });
-  }, [report, focused, breakdown, group, k, asc, byTime, timeRows]);
+  }, [report, focused, breakdown, group, k, asc, byTime, timeRows, candidates, only]);
   // Time rows are single line. Keep a small overscan around the viewport, including
   // when the plot jumps straight to a row not mounted in the current window.
   const daily = !focused && today && (group === 'account' || group === 'project' || group === 'model');
@@ -274,7 +338,7 @@ const DistributionTable = memo(function DistributionTable({
       n > 0 && (
         <tr aria-hidden="true">
           <td
-            colSpan={columns.length + (byTime ? 1 : 2)}
+            colSpan={columns.length + (byTime || phone ? 1 : 2)}
             style={{ height: n * rowHeight, padding: 0, border: 0 }}
           />
         </tr>
@@ -309,21 +373,93 @@ const DistributionTable = memo(function DistributionTable({
       locateRef.current = null;
     };
   });
-  const sortButton = (key: Series | 'time') => (
+  const sortButton = (key: Series | 'time', label?: string) => (
     <button
       className="ri-sort"
       aria-label={(key === 'time' ? '时间' : metrics[key]) + '排序'}
       onClick={() => order({ k: key, asc: key === k ? !asc : false })}
     >
-      {k === key ? (asc ? '↑' : '↓') : '↕'}
+      {label}
+      {k === key ? (asc ? '↑' : '↓') : label ? '' : '↕'}
     </button>
   );
   const total = focused ?? report.summary;
+  const shareTotal =
+    !only && !focused && candidates ? candidates.reduce((n, r) => n + r.requests, 0) : total.requests;
+  const share = (requests: number) =>
+    shareTotal
+      ? usagePercent((100 * requests) / shareTotal, 2)
+          .replace(/\.00%$/, '%')
+          .replace(/(\.\d)0%$/, '$1%')
+      : '—';
+  const selectable = group !== 'time' && !daily && !focused;
+  const ids = selectable ? rows.map((r) => r.id).filter(Boolean) : [];
+  const all = ids.length > 0 && ids.every((id) => selected?.includes(id));
+  const [drag, brush] = useState<{ first: number; last: number }>();
+  function choose(ids: string[]) {
+    if (group !== 'time') apply(withSelection(filters, group, ids));
+  }
+  function toggleRow(id: string) {
+    choose(selected?.includes(id) ? selected.filter((v) => v !== id) : [...(selected ?? []), id]);
+  }
+  function begin(e: React.PointerEvent, position: number) {
+    if (
+      !selectable ||
+      e.button !== 0 ||
+      e.pointerType === 'touch' ||
+      (e.target as Element).closest('input,button')
+    )
+      return;
+    e.preventDefault();
+    grid.current?.setPointerCapture(e.pointerId);
+    brush({ first: position, last: position });
+  }
+  function finish() {
+    if (!drag) return;
+    brush(undefined);
+    const { first, last } = drag;
+    if (first !== last)
+      choose(
+        rows
+          .slice(Math.min(first, last), Math.max(first, last) + 1)
+          .map((r) => r.id)
+          .filter(Boolean),
+      );
+  }
+  const box = (id: string, name: string) => (
+    <input
+      className="ri-row-check"
+      type="checkbox"
+      aria-label={'选择 ' + name}
+      disabled={!id}
+      checked={!!selected?.includes(id)}
+      onChange={() => toggleRow(id)}
+    />
+  );
+
   return (
     <>
       <div
-        className="ri-scroll ri-grid"
+        className={'ri-scroll ri-grid' + (phone ? ' ri-phone-grid' : '')}
         ref={grid}
+        onPointerMove={(e) => {
+          if (!drag) return;
+          const row = document.elementFromPoint(e.clientX, e.clientY)?.closest('tr[data-rank]');
+          if (row && grid.current?.contains(row)) {
+            const last = Number(row.getAttribute('data-rank'));
+            if (last !== drag.last) brush({ ...drag, last });
+          }
+        }}
+        onPointerUp={finish}
+        onLostPointerCapture={() => brush(undefined)}
+        onPointerCancel={() => brush(undefined)}
+        onKeyDown={(e) => {
+          if (drag && e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            brush(undefined);
+          }
+        }}
         onScroll={windowed ? (e) => windowAt(e.currentTarget.scrollTop) : undefined}
         onPointerLeave={() => hover(null)}
       >
@@ -334,6 +470,18 @@ const DistributionTable = memo(function DistributionTable({
           header={
             <>
               <th aria-sort={k === 'time' ? (asc ? 'ascending' : 'descending') : undefined}>
+                {selectable && (
+                  <input
+                    className="ri-row-check"
+                    type="checkbox"
+                    aria-label={'全选' + labels[group]}
+                    checked={all}
+                    ref={(el) => {
+                      if (el) el.indeterminate = !!selected?.length && !all;
+                    }}
+                    onChange={() => choose(all ? [] : ids)}
+                  />
+                )}
                 {group === 'time' ? (
                   <>
                     {report.interval === 'turn' ? '轮次 · 时间' : '时间'}
@@ -343,43 +491,47 @@ const DistributionTable = memo(function DistributionTable({
                   labels[group]
                 )}
               </th>
-              {daily && group === 'account' && <th>余额</th>}
+              {daily && !phone && group === 'account' && <th>余额</th>}
               {columns.map((m) => (
                 <th key={m} aria-sort={m === k ? (asc ? 'ascending' : 'descending') : undefined}>
-                  <label
-                    title={
-                      m === 'weeklyQuota'
-                        ? '按账号所选时段覆盖的整小时总费用占比分摊周额度，多个账号分别查看。≈ 仅含可估部分，— 代表无有效样本或不适用'
-                        : metrics[m]
-                    }
-                  >
-                    <input
-                      type="checkbox"
-                      checked={lines.includes(m)}
-                      style={{ accentColor: series[m] }}
-                      onChange={(e) =>
-                        setLines(e.target.checked ? [...lines, m] : lines.filter((key) => key !== m))
-                      }
-                    />
-                    {metrics[m]}
-                  </label>
-                  {sortButton(m)}
+                  {phone ? (
+                    sortButton(m, m === 'cost' ? '金额' : metrics[m])
+                  ) : (
+                    <>
+                      <span
+                        title={
+                          m === 'weeklyQuota'
+                            ? '按账号所选时段覆盖的整小时总费用占比分摊周额度，多个账号分别查看。≈ 仅含可估部分，— 代表无有效样本或不适用'
+                            : metrics[m]
+                        }
+                      >
+                        {metrics[m]}
+                      </span>
+                      {sortButton(m)}
+                    </>
+                  )}
                 </th>
               ))}
-              {!byTime && <th>请求占比</th>}
+              {!byTime && !phone && <th>请求占比</th>}
             </>
           }
           summary={
             <tr className="ri-sum">
-              <td>{focused ? pointLabel(report, stamp, focused, true) : summaryLabel}</td>
-              {daily && group === 'account' && <td />}
+              <td>
+                {focused
+                  ? pointLabel(report, stamp, focused, true)
+                  : selected?.length
+                    ? '已选合计'
+                    : summaryLabel}
+              </td>
+              {daily && !phone && group === 'account' && <td />}
               {columns.map((m) => (
                 <td key={m}>
-                  {value(total, m)}
+                  {value(total, m, phone)}
                   {prior && !focused && <Delta current={total} prior={prior.summary} k={m} />}
                 </td>
               ))}
-              {!byTime && <td>100%</td>}
+              {!byTime && !phone && <td>{share(total.requests)}</td>}
             </tr>
           }
         >
@@ -387,25 +539,48 @@ const DistributionTable = memo(function DistributionTable({
             <tr className="ri-unplaced">
               <td>{report.interval === 'turn' ? '未归属轮次' : '仅整轮结算'}</td>
               {columns.map((m) => (
-                <td key={m}>{value(report.unplaced!, m)}</td>
+                <td key={m}>{value(report.unplaced!, m, phone)}</td>
               ))}
             </tr>
           )}
           {windowed && spacer(start)}
           {daily ? (
-            <TodayRows group={group} rows={rows} columns={columns} onModel={onModel} total={total.requests} />
+            <TodayRows
+              phone={phone}
+              group={group}
+              rows={rows}
+              columns={columns}
+              onModel={onModel}
+              total={total.requests}
+            />
           ) : (
-            rows.slice(windowed ? start : 0, end).map((g) => (
+            rows.slice(windowed ? start : 0, end).map((g, n) => (
               <tr
                 key={g.id}
                 style={windowed ? { height: rowHeight } : undefined}
                 data-index={g.i ?? undefined}
+                data-rank={selectable ? start + n : undefined}
+                data-picked={
+                  selectable &&
+                  (drag
+                    ? start + n >= Math.min(drag.first, drag.last) &&
+                      start + n <= Math.max(drag.first, drag.last)
+                    : selected?.includes(g.id))
+                }
+                onPointerDown={(e) => begin(e, start + n)}
                 className={index !== null && g.i === index ? 'ri-linked' : undefined}
                 onPointerEnter={() => hover(g.i)}
               >
                 <td>
+                  {selectable && box(g.id, g.name)}
                   {group === 'time' ? (
-                    pointLabel(report, stamp, report.points[g.i!], true)
+                    phone ? (
+                      <span title={stamp(report.points[g.i!].at)}>
+                        {pointLabel(report, stamp, report.points[g.i!]).replace(' ', '\n')}
+                      </span>
+                    ) : (
+                      pointLabel(report, stamp, report.points[g.i!], true)
+                    )
                   ) : !g.id ? (
                     ['turn', 'session', 'model'].includes(group) ? (
                       '未记录' + labels[group]
@@ -414,12 +589,8 @@ const DistributionTable = memo(function DistributionTable({
                     )
                   ) : (
                     <div className="ri-label">
-                      {group === 'model' || group === 'agent' ? (
-                        <button
-                          className="ri-name"
-                          title={g.id}
-                          onClick={() => (group === 'model' ? onModel(g.id) : openAgent(g.id))}
-                        >
+                      {group === 'model' ? (
+                        <button className="ri-name" title={g.id} onClick={() => onModel(g.id)}>
                           {g.name}
                         </button>
                       ) : (
@@ -440,15 +611,11 @@ const DistributionTable = memo(function DistributionTable({
                   )}
                 </td>
                 {columns.map((m) => (
-                  <td key={m}>{value(g, m)}</td>
-                ))}
-                {!byTime && (
-                  <td>
-                    {usagePercent((100 * g.requests) / total.requests, 2)
-                      .replace(/\.00%$/, '%')
-                      .replace(/(\.\d)0%$/, '$1%')}
+                  <td key={m} title={phone ? value(g, m) : undefined}>
+                    {value(g, m, phone)}
                   </td>
-                )}
+                ))}
+                {!byTime && !phone && <td>{share(g.requests)}</td>}
               </tr>
             ))
           )}
@@ -463,11 +630,15 @@ const DistributionTable = memo(function DistributionTable({
 });
 function RequestRows({ table }: { table: InsightReport }) {
   const [expanded, open] = useState('');
-  const columns: Metric[] = ['requests', 'input', 'read', 'fresh', 'output', 'hit', 'total', 'cost', 'tools'];
-  if (table.summary.weeklyQuota !== undefined) columns.splice(columns.indexOf('cost') + 1, 0, 'weeklyQuota');
+  const phone = usePhoneTable();
+  const columns: Metric[] = phone
+    ? phoneColumns
+    : ['requests', 'input', 'read', 'fresh', 'output', 'hit', 'total', 'cost', 'tools'];
+  if (!phone && table.summary.weeklyQuota !== undefined)
+    columns.splice(columns.indexOf('cost') + 1, 0, 'weeklyQuota');
   const stamp = clock(table.timezone);
   return (
-    <div className="ri-scroll">
+    <div className={phone ? 'ri-scroll ri-phone-grid' : 'ri-scroll'}>
       <TableFrame
         pagination={false}
         tableClassName=""
@@ -475,10 +646,14 @@ function RequestRows({ table }: { table: InsightReport }) {
         header={
           <>
             <th>时间</th>
-            <th>模型</th>
-            <th>状态</th>
+            {!phone && (
+              <>
+                <th>模型</th>
+                <th>状态</th>
+              </>
+            )}
             {columns.map((k) => (
-              <th key={k}>{metrics[k]}</th>
+              <th key={k}>{phone && k === 'cost' ? '金额' : metrics[k]}</th>
             ))}
           </>
         }
@@ -488,24 +663,34 @@ function RequestRows({ table }: { table: InsightReport }) {
             <tr className="ri-clickable" onClick={() => open(expanded === r.id ? '' : r.id)}>
               <td>
                 <button aria-expanded={r.id === expanded} title={stamp(r.at)}>
-                  {expanded === r.id ? '⌄' : '›'} {r.settled ? '整轮结算 ' : ''} {stamp(r.at).slice(5)}
+                  {expanded === r.id ? '⌄' : '›'} {r.settled ? '整轮结算 ' : ''}{' '}
+                  {phone ? stamp(r.at).slice(11, 19) : stamp(r.at).slice(5)}
                 </button>
               </td>
-              <td>{r.model ?? '—'}</td>
-              <td>
-                {r.status && r.status !== 'unknown' ? caption(table, 'status', r.status) : '—'} {r.http}
-              </td>
+              {!phone && (
+                <>
+                  <td>{r.model ?? '—'}</td>
+                  <td>
+                    {r.status && r.status !== 'unknown' ? caption(table, 'status', r.status) : '—'} {r.http}
+                  </td>
+                </>
+              )}
               {columns.map((k) => (
                 <td key={k} title={String(r[k] ?? '—')}>
-                  {value(r, k)}
+                  {value(r, k, phone)}
                 </td>
               ))}
             </tr>
             {expanded === r.id && (
               <tr>
-                <TableSpanningCell columnCount={3 + columns.length}>
+                <TableSpanningCell columnCount={(phone ? 1 : 3) + columns.length}>
                   <div className="ri-line ri-record">
-                    {(['key', ...facets] as const).map((k) => {
+                    {phone && (
+                      <span>
+                        {stamp(r.at)} {r.http}
+                      </span>
+                    )}
+                    {(['key', ...facets.filter((k) => k !== 'provider')] as const).map((k) => {
                       const id = r[k];
                       return id ? (
                         <span key={k}>
@@ -573,12 +758,8 @@ export function RequestInsights({
   if (accountIds) locked.account = accountIds;
   if (initialKey) locked.key = [initialKey];
   if (model) locked.model = [model];
-  const dimensions = fields.filter((k) => {
-    if (locked[k] || (scope === 'tab' && (k === 'project' || k === 'origin'))) return false;
-    if ((scope === 'mine' || scope === 'tab') && ['key', 'upstream', 'user'].includes(k)) return false;
-    if ((accountIds || initialKey) && ['key', 'upstream', 'account'].includes(k)) return false;
-    return true;
-  });
+  // Scoped receipts already share an account identity for API and subscription providers.
+  // Upstream and Key identify routes in the dedicated API report only.
   const [filters, setFilters] = useState<Filters>(fixed?.filters ?? {});
   const [chosen, setLines] = useState<Series[]>();
   const [traceTools, setTraceTools] = useState<HTMLDivElement | null>(null);
@@ -602,6 +783,33 @@ export function RequestInsights({
       ? { from: today, to: today, rolling: false }
       : { from: '', to: '', rolling: true };
   });
+  const [initialPeriod] = useState(period);
+  const [undo, setUndo] = useState<
+    Array<{ filters: Filters; zoom?: Bounds; period: typeof period; now: number }>
+  >([]);
+  const [notice, setNotice] = useState('');
+  function remember() {
+    setNotice('');
+    setUndo((old) => [...old.slice(-19), { filters, zoom, period, now }]);
+  }
+  function restore() {
+    const last = undo.at(-1);
+    if (!last) return;
+    reset();
+    setNotice('');
+    setFilters(last.filters);
+    setPeriod(last.period);
+    setZoom(last.zoom);
+    tick(last.now);
+    setUndo((old) => old.slice(0, -1));
+  }
+  function clear() {
+    remember();
+    reset();
+    setFilters(fixed?.filters ?? {});
+    setZoom(undefined);
+    setPeriod(initialPeriod);
+  }
   const [zone, setZone] = useState<string>(displayTimeZone);
   const today = clock(displayTimeZone)(now).slice(0, 10);
   const bounds = (from: string, to: string, rolling = false) => ({
@@ -637,6 +845,7 @@ export function RequestInsights({
   const bundled = new URLSearchParams(params);
   if (!trajectory) {
     bundled.set('breakdowns', '1');
+    bundled.set('interactive', '1');
     bundled.set('limit', '90');
   }
   const requestParams = new URLSearchParams(bundled);
@@ -645,7 +854,7 @@ export function RequestInsights({
   const projecting = unit === 'request' && projection?.key === requestKey;
   if (projecting) bundled.set('interval', projection.base);
 
-  const baseReport = useReport(windowId, bundled, true, !trajectory);
+  const baseReport = useReport(windowId, bundled, true, !trajectory, !trajectory);
   // A running dashboard may briefly talk to a backend from before the reload.
   const oldFormat = !!baseReport.data?.summary.requests && !baseReport.data.breakdowns;
   const legacy =
@@ -723,60 +932,77 @@ export function RequestInsights({
     select(undefined);
   }
   function magnify(b: Bounds) {
-    // The plot remounts for the new range. Keep Escape inside this dialog.
     focus.current?.focus({ preventScroll: true });
+    remember();
     reset();
     setZoom(b);
   }
   useEffect(() => {
     if (!zoom) return;
-    const restore = (e: Event) => {
-      if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
-      const frame = focus.current?.closest('[role=dialog]');
-      if (!frame || !(e.target instanceof Element) || e.target.closest('[role=dialog]') !== frame) return;
-      if (e instanceof KeyboardEvent) {
-        e.preventDefault();
-        e.stopPropagation();
-      } else if (e.target.closest('.ri-dual,.ri-trace')) return;
-      reset();
+    const escape = (e: KeyboardEvent) => {
+      if (
+        e.key !== 'Escape' ||
+        !(e.target instanceof Element) ||
+        e.target.closest('[role=dialog]') !== focus.current?.closest('[role=dialog]') ||
+        e.target.closest('.ri-filter-panel,.usage-range-panel')
+      )
+        return;
+      e.preventDefault();
+      e.stopPropagation();
       setZoom(undefined);
+      paginate(1);
+      select(undefined);
     };
-    window.addEventListener('pointerdown', restore, true);
-    window.addEventListener('keydown', restore, true);
-    return () => {
-      window.removeEventListener('pointerdown', restore, true);
-      window.removeEventListener('keydown', restore, true);
-    };
+    window.addEventListener('keydown', escape, true);
+    return () => window.removeEventListener('keydown', escape, true);
   }, [zoom]);
-  function canGroup(k: Group, f: Filters) {
-    if (!dimensions.includes(k) || f[k]?.length === 1) return false;
-    return !(f.key?.length === 1 && k === 'upstream');
-  }
   function apply(f: Filters) {
-    if (report) keepOptions({ keys: report.keys, options: report.options, names: report.names });
-    if (selectedGroup.current !== 'time' && !canGroup(selectedGroup.current, f)) {
-      selectedGroup.current = 'time';
-      setGroup('time');
+    if (!withinLimit(f)) {
+      setNotice('单项最多选 100 个，筛选内容过长时请减少选择');
+      return;
     }
+    if (JSON.stringify(filters) === JSON.stringify(f)) return;
+    if (filterOptions)
+      keepOptions({ keys: filterOptions.keys, options: filterOptions.options, names: filterOptions.names });
+    remember();
     reset();
-    setZoom(undefined);
-
     setFilters(f);
   }
   function dates(from: string, to: string, rolling: boolean) {
+    remember();
     reset();
     setZone(timezone);
     tick(Math.floor(estimatedServerNow()));
     setZoom(undefined);
     setPeriod({ from, to, rolling });
   }
-  const options = reportDimensions.filter(
-    (k) =>
-      canGroup(k, filters) &&
-      (k === group ||
-        (personal && ['model', 'project', 'account'].includes(k)) ||
-        (k === 'key' || k === 'upstream' ? !!report?.keys.length : !!report?.options[k]?.length)),
-  );
+  const paired = !!filterOptions?.options.provider?.length || !!filters.provider?.length;
+  const dimensions: Group[] = [];
+  if (scope !== 'mine' && scope !== 'tab') dimensions.push('user');
+  if (scope !== 'tab') dimensions.push('project');
+  if (accountIds || initialKey) {
+    if (!model) dimensions.push('model');
+  } else if (scope === 'upstream') dimensions.push('upstream', 'key', 'model');
+  else if (paired) dimensions.push('provider');
+  else dimensions.push('account', 'model');
+
+  const selectable = dimensions.filter((k) => !locked[k]);
+  const rankings =
+    personal && paired ? [...selectable.filter((k) => k !== 'provider'), 'account', 'model'] : selectable;
+  const options: Group[] = [...rankings, 'engine'].filter((k): k is Group => {
+    const key = k as Group;
+    return (
+      key === group ||
+      !!filters[key]?.length ||
+      (personal && ['model', 'project', 'account'].includes(key)) ||
+      (key === 'key' || key === 'upstream'
+        ? !!filterOptions?.keys.length
+        : !!filterOptions?.options[key]?.length)
+    );
+  });
+  const rangeLabel = zoom
+    ? stamp(zoom.from).slice(5, 19) + ' – ' + stamp(zoom.until - 1).slice(5, 19)
+    : undefined;
   const title = titles[scope];
   const tabName = agent ? (report?.names?.agent?.[agent] ?? name) : undefined;
   const scopeLabel =
@@ -827,21 +1053,27 @@ export function RequestInsights({
                 {label}
               </button>
             ))}
-          {!trajectory && report && (
-            <small>
-              {report.truncated
-                ? '仅统计部分记录'
-                : report.limited
-                  ? '全时段抽样 · 拖选查看细节'
-                  : report.interval === 'request'
-                    ? '每行 1 次模型请求'
-                    : report.interval === 'turn'
-                      ? '每行 1 轮 · 请求次数为轮内合计'
-                      : report.settled
-                        ? '含整轮结算 · 按结算时间'
-                        : ''}
-            </small>
-          )}
+          {!trajectory &&
+            report &&
+            (report.truncated ||
+              report.limited ||
+              report.interval === 'request' ||
+              report.interval === 'turn' ||
+              report.settled) && (
+              <small>
+                {report.truncated
+                  ? '仅统计部分记录'
+                  : report.limited
+                    ? '全时段抽样 · 拖选查看细节'
+                    : report.interval === 'request'
+                      ? '每行 1 次模型请求'
+                      : report.interval === 'turn'
+                        ? '每行 1 轮 · 请求次数为轮内合计'
+                        : report.settled
+                          ? '含整轮结算 · 按结算时间'
+                          : ''}
+              </small>
+            )}
           {agent && !model && (
             <div className="ri-tabs" role="group" aria-label="分析主题">
               <button aria-pressed={!trajectory} onClick={() => showTrace(false)}>
@@ -860,20 +1092,59 @@ export function RequestInsights({
             </div>
           )}
           {trajectory && <div className="ri-trace-tools" ref={setTraceTools} />}
+          {!trajectory && filterOptions && (
+            <InsightFilters dimensions={selectable} report={filterOptions} filters={filters} apply={apply} />
+          )}
+          {!trajectory && filters.engine?.length ? (
+            <button
+              className="ri-engine-clear"
+              title="清空 Agent 筛选"
+              onClick={() => apply(withSelection(filters, 'engine', []))}
+            >
+              Agent · {filters.engine.length} ×
+            </button>
+          ) : null}
           <span className="ri-fill" />
           <div className="ri-controls">
-            {onManage && <button onClick={onManage}>账号管理</button>}
+            {onManage && (
+              <button className="ri-compact" aria-label="账号管理" title="账号管理" onClick={onManage}>
+                <Users size={15} />
+                <span>账号管理</span>
+              </button>
+            )}
             {!fixed && !daily && (
               <UsageRangePicker
                 {...period}
+                rangeLabel={rangeLabel}
                 allowRolling
                 rolling24={period.rolling}
                 timezone={timezone}
                 onChange={dates}
               />
             )}
+            {zoom && (
+              <button
+                aria-label="清除框选时间"
+                title={rangeLabel}
+                onClick={() => {
+                  remember();
+                  reset();
+                  setZoom(undefined);
+                }}
+              >
+                {daily || fixed ? rangeLabel : ''} ×
+              </button>
+            )}
             {!trajectory && (
               <>
+                {undo.length > 0 && (
+                  <button aria-label="撤销" title="撤销" onClick={restore}>
+                    ↶
+                  </button>
+                )}
+                {(Object.keys(filters).length > 0 || zoom || period !== initialPeriod) && (
+                  <button onClick={clear}>重置</button>
+                )}
                 <select
                   aria-label="统计粒度"
                   value={unit}
@@ -895,8 +1166,15 @@ export function RequestInsights({
                   ))}
                 </select>
                 {free && (
-                  <button aria-pressed={compare} onClick={() => toggle(!compare)}>
-                    对比上期
+                  <button
+                    className="ri-compact"
+                    aria-label="对比上期"
+                    title="对比上期"
+                    aria-pressed={compare}
+                    onClick={() => toggle(!compare)}
+                  >
+                    <GitCompareArrows size={15} />
+                    <span>对比上期</span>
                   </button>
                 )}
               </>
@@ -906,10 +1184,7 @@ export function RequestInsights({
               title="刷新"
               disabled={main.isFetching}
               onClick={() => {
-                if (zoom) {
-                  reset();
-                  setZoom(undefined);
-                }
+                reset();
                 tick(Math.floor(estimatedServerNow()));
                 setGroup(selectedGroup.current);
                 refresh((value) => value + 1);
@@ -922,8 +1197,11 @@ export function RequestInsights({
       }
     >
       <div className="ri-body" aria-busy={main.isFetching}>
-        {!trajectory && filterOptions && (
-          <InsightFilters dimensions={dimensions} report={filterOptions} filters={filters} apply={apply} />
+        {notice && <span role="alert">{notice}</span>}
+        {main.isPlaceholderData && (
+          <span className="ri-updating" role="status">
+            更新中 · 当前显示上次结果
+          </span>
         )}
         {!trajectory && compare && (
           <div className="ri-line">
@@ -985,7 +1263,7 @@ export function RequestInsights({
           ) : (
             <p role="status">暂无轨迹</p>
           )
-        ) : !report.summary.requests ? (
+        ) : !report.summary.requests && !Object.keys(report.choices ?? {}).length ? (
           <p className="ri-empty" role="status">
             {report.omittedRequests ? '所选粒度没有可核实的数据' : '所选范围内没有请求'}
           </p>
@@ -995,15 +1273,16 @@ export function RequestInsights({
               key={range.from + '/' + range.until + '/' + unit}
               report={report}
               group={displayed}
+              filters={filters}
+              apply={apply}
               options={['time', ...options]}
               changeGroup={(k) => {
                 selectedGroup.current = k;
                 if (legacy || oldFormat) setGroup(k);
               }}
-              lines={chosen ?? (report.interval === 'request' ? requestLines : defaultLines)}
+              lines={chosen ?? defaultLines}
               setLines={setLines}
               today={personal && !zoom && !Object.values(filters).some((ids) => ids?.length)}
-              openAgent={(id) => apply({ ...filters, agent: [id] })}
               onModel={setModel}
               summaryLabel={
                 !zoom &&
@@ -1023,7 +1302,7 @@ export function RequestInsights({
           </>
         )}
       </div>
-      {!trajectory && !!report?.summary.requests && (
+      {!trajectory && !main.isPlaceholderData && !!report?.summary.requests && (
         <>
           <div className="ri-line ri-pages">
             <button aria-expanded={details} onClick={() => expand(!details)}>

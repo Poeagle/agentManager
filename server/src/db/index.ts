@@ -646,8 +646,9 @@ function migrateWorkspacePermissions(): void {
 type MigrationPlan={accountCutover?:boolean;full:boolean;disableActions:boolean;schema:number;data?:number};
 
 function planMigration(conn:Database.Database,report:MigrationReport,accounts=false):MigrationPlan {
-  const accountCutover=accounts&&!conn.prepare("SELECT 1 FROM main.sqlite_schema WHERE name='codex_csv_accounts'").get()
-    &&!!conn.prepare("SELECT 1 FROM main.sqlite_schema WHERE name='codex_usage_records'").get();
+  const accountCutover=accounts&&
+    !conn.prepare("SELECT 1 FROM main.sqlite_schema WHERE name='usage_sqlite_generation'").get()&&
+    !!conn.prepare("SELECT 1 FROM main.sqlite_schema WHERE name IN ('codex_usage_records','codex_csv_accounts')").get();
   const schema=conn.pragma('schema_version',{simple:true}) as number;
   const channels=conn.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name='platform_ai_channels'").pluck().get() as string|undefined;
   const rebuildChannels=!!channels && !channels.includes("'wecom_bot'");
@@ -958,8 +959,7 @@ export async function initDb(initializeAccounts?:()=>void):Promise<MigrationRepo
     }
     finishInitialization(conn,report,start,plan);
     initializeAccounts?.();
-    // Only the account cutover uses a temporary page backup. Its independently
-    // round-tripped CSV already contains every row of the retired tables.
+    // The account cutover verifies imported rows before retiring the temporary backup.
     if(cutoverBackup)unlinkSync(cutoverBackup);
     return report;
   }catch(error){

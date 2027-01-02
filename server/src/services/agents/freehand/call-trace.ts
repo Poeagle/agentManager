@@ -59,9 +59,9 @@ export function readCallTrace(home: string, remote: string): CallTrace | undefin
       } else if (x.kind === 'transcript_edit' || x.kind === 'compaction')
         result.events.push({ at, kind: x.kind === 'transcript_edit' ? 'edit' : 'compact' });
     }
-    if (result.calls.length > 2000 || result.events.length > 500) {
-      result.calls = result.calls.slice(-2000);
-      result.events = result.events.slice(-500);
+    if (result.calls.length > 50_000 || result.events.length > 50_000) {
+      result.calls = result.calls.slice(-50_000);
+      result.events = result.events.slice(-50_000);
       result.limited = true;
     }
     return result;

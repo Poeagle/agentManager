@@ -11,7 +11,7 @@ const scales: { keys: Series[]; label: string; right?: boolean }[] = [
   { keys: tokenKeys, label: 'Token' },
   { keys: ['hit'], label: '缓存率', right: true },
   { keys: ['cost'], label: '费用', right: true },
-  { keys: ['weeklyQuota'], label: '预估周额度', right:true },
+  { keys: ['weeklyQuota'], label: '预估周额度', right: true },
 ];
 function ceiling(n: number) {
   if (!n) return 1;
@@ -34,7 +34,7 @@ function scale(points: InsightPoint[], axis: Series[]) {
   return ceiling(peak);
 }
 function tick(k: Series, n: number) {
-  if (k === 'hit' || k==='weeklyQuota') return numeric(n) + '%';
+  if (k === 'hit' || k === 'weeklyQuota') return numeric(n) + '%';
   return tokenKeys.includes(k) || k === 'requests' || k === 'tools'
     ? formatUsageTokens(n)
     : n > 0 && n < 0.01
@@ -72,7 +72,7 @@ const Traces = memo(function Traces({
       const to = `${x[i]} ${100 - height}`;
       if (!previous || previous[k] == null) return `M${to}`;
       // Empty buckets are zero volume, not a zero hit rate. Never manufacture missing prices.
-      if (idle && previous.until < p.at && k !== 'hit' && k!=='weeklyQuota') {
+      if (idle && previous.until < p.at && k !== 'hit' && k !== 'weeklyQuota') {
         const step =
           ((x[i] - x[i - 1]) * Math.max(p.until - p.at, previous.until - previous.at)) / (p.at - previous.at);
         const dx = Math.min(step, (x[i] - x[i - 1]) / 2);
@@ -103,6 +103,8 @@ const Traces = memo(function Traces({
 export function Plot({
   report,
   lines,
+  available = lines,
+  toggle,
   index,
   hover,
   onSelect,
@@ -110,6 +112,8 @@ export function Plot({
 }: {
   report: InsightReport;
   lines: Series[];
+  available?: Series[];
+  toggle?: (key: Series) => void;
   index: number | null;
   hover: (i: number | null) => void;
   onSelect: (p: InsightPoint) => void;
@@ -164,9 +168,16 @@ export function Plot({
     }
     return l > 0 && target - x[l - 1] < x[l] - target ? l - 1 : l;
   }
-  const {drag, handlers} = useInsightBrush((_, client) => nearest(client), hover,
-    (first, last) => onZoom({from:points[first].at, until:Math.max(...points.slice(first,last+1).map(p=>p.until))}),
-    i => onSelect(points[i]));
+  const { drag, handlers } = useInsightBrush(
+    (_, client) => nearest(client),
+    hover,
+    (first, last) =>
+      onZoom({
+        from: points[first].at,
+        until: Math.max(...points.slice(first, last + 1).map((p) => p.until)),
+      }),
+    (i) => onSelect(points[i]),
+  );
   if (!visible) return null;
   const current = index == null ? undefined : points[index];
   const pos = current ? x[index!] / 10 : 0;
@@ -176,7 +187,8 @@ export function Plot({
   const tickX = (i: number) => Math.max(tickGap / 2, Math.min(1000 - tickGap / 2, x[i]));
   const ticks = [0];
   for (let i = 1; i <= last; i++) {
-    if (tickX(i) - tickX(ticks.at(-1)!) >= tickGap && (i === last || tickX(last) - tickX(i) >= tickGap)) ticks.push(i);
+    if (tickX(i) - tickX(ticks.at(-1)!) >= tickGap && (i === last || tickX(last) - tickX(i) >= tickGap))
+      ticks.push(i);
   }
   function axisLabels(right: boolean) {
     const side = axes.filter((a) => !!a.right === right);
@@ -184,9 +196,14 @@ export function Plot({
       !!side.length && (
         <div className={'ri-scale' + (right ? ' ri-right' : '')}>
           {side.map(({ keys, label, max }) => (
-            <div key={label} style={{ color:series[keys[0]], opacity:highlight && !keys.includes(highlight) ? 0.4 : 1 }}>
+            <div
+              key={label}
+              style={{ color: series[keys[0]], opacity: highlight && !keys.includes(highlight) ? 0.4 : 1 }}
+            >
               <b>{label}</b>
-              {[4,3,2,1,0].map(t=><span key={t}>{tick(keys[0],max*t/4)}</span>)}
+              {[4, 3, 2, 1, 0].map((t) => (
+                <span key={t}>{tick(keys[0], (max * t) / 4)}</span>
+              ))}
             </div>
           ))}
         </div>
@@ -231,11 +248,25 @@ export function Plot({
           onPointerDown={(e) => e.stopPropagation()}
           onPointerMove={(e) => e.stopPropagation()}
         >
-          {lines.map((k) => (
-            <span key={k} onPointerEnter={() => emphasize(k)} onPointerLeave={() => emphasize(undefined)}>
-              <i className={bars.has(k) ? '' : 'ri-line-key'} style={{ background: series[k], color: series[k] }} />
+          {available.map((k) => (
+            <button
+              type="button"
+              key={k}
+              className="ri-legend"
+              aria-label={metrics[k]}
+              aria-pressed={lines.includes(k)}
+              disabled={lines.length === 1 && lines.includes(k)}
+              onClick={() => toggle?.(k)}
+              onKeyDown={(e) => e.stopPropagation()}
+              onPointerEnter={() => emphasize(k)}
+              onPointerLeave={() => emphasize(undefined)}
+            >
+              <i
+                className={bars.has(k) ? '' : 'ri-line-key'}
+                style={{ background: series[k], color: series[k] }}
+              />
               {metrics[k]} <b style={{ color: series[k] }}>{value(current ?? report.summary, k)}</b>
-            </span>
+            </button>
           ))}
           <small>{current ? pointLabel(report, stamp, current, true) : '合计'}</small>
         </div>
