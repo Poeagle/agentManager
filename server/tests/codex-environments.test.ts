@@ -827,11 +827,11 @@ describe('Codex account environments and platform ACLs',()=>{
   }
   db.prepare(`INSERT INTO codex_usage_dedup_events(account,event_key,day,at,cwd,model,provider,tokens)
     VALUES(?,?,?,?,?,'m',?,?)`).run(account,usageRequestKey('original'),day,at,cwd,old,JSON.stringify({...tokens,_session:'thread'}));
-  recordApiReceipt(account,now,cwd,owner.id,'m',tokens,'original',cost,'claude');
-  recordApiReceipt(account,now,cwd,owner.id,'m',tokens,'auxiliary',cost,'claude');
-  recordApiReceipt(account,now,cwd,owner.id,'m',tokens,'gateway',cost);
+  recordApiReceipt(account,now,cwd,owner.id,'m',tokens,'original',cost,'claude',{engine:'claude'});
+  recordApiReceipt(account,now,cwd,owner.id,'m',tokens,'auxiliary',cost,'claude',{engine:'claude'});
+  recordApiReceipt(account,now,cwd,owner.id,'m',tokens,'gateway',cost,undefined,{engine:'freehand'});
   await changeUpstreams({action:'delete_key',id:old},admin.id);
-  recordApiReceipt(account,Date.now()+1000,cwd,owner.id,'m',tokens,'after',cost);
+  recordApiReceipt(account,Date.now()+1000,cwd,owner.id,'m',tokens,'after',cost,undefined,{engine:'freehand'});
   const edit={...save,baseUrl:undefined,upstreamId:upstreams[0].id};
   const {keyId:id}=await changeUpstreams({...edit,name:'renamed'},admin.id);
   const {keyId:other}=await changeUpstreams({...edit,apiKey:'fixture-other'},admin.id);
@@ -859,7 +859,7 @@ describe('Codex account environments and platform ACLs',()=>{
     const gaps=appendApiUsage(['provider:'+id],daily,hourly,100);
     expect(gaps).toEqual([hourly.rows[0].hour]);
     expect(daily.rows[0].usd_coverage.total).toBe(4);
-    recordApiReceipt('provider:'+id,now,cwd,owner.id,'m',tokens,'before-rotation',cost);
+    recordApiReceipt('provider:'+id,now,cwd,owner.id,'m',tokens,'before-rotation',cost,undefined,{engine:'freehand'});
     await changeUpstreams({...edit,id,name:'renamed',apiKey:'fixture-rotated'},admin.id);
     await usageReports.refreshUsageReports();
     expect((await request(id)).json().usage.rows).toEqual([]);
@@ -911,12 +911,12 @@ describe('Codex account environments and platform ACLs',()=>{
     db.prepare('INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES(?,?,?)').run(account,day,time.usageTimezone());
   }
   const {recordApiReceipt}=await import('../src/services/agents/gateway-receipts.js');
-  for(let i=0;i<2;i++)recordApiReceipt(env,now,'/tmp/fixture-project',owner.id,'m',tokens,'same-response',{unit:'USD',amount:0});
+  for(let i=0;i<2;i++)recordApiReceipt(env,now,'/tmp/fixture-project',owner.id,'m',tokens,'same-response',{unit:'USD',amount:0},undefined,{engine:'freehand'});
   db.prepare("INSERT INTO session_statistics_sources VALUES('claude-api','claude','thread',?,100,'file',0,0,'','','',0,1,1,'null','{}','{}')").run('claude-provider:_codex_shared');
   db.prepare("INSERT INTO session_tab_usage_sources(tab_id,source,project_id,owner_id) VALUES('tab','claude-api','p',?)").run(owner.id);
   // One receipt later appears in native history. An auxiliary request never does.
   for(const message of ['false','auxiliary','auxiliary']){
-    recordApiReceipt(env,now,'/tmp/fixture-project',owner.id,'m',tokens,message,{unit:'USD',amount:0.01},'claude-api');
+    recordApiReceipt(env,now,'/tmp/fixture-project',owner.id,'m',tokens,message,{unit:'USD',amount:0.01},'claude-api',{engine:'claude'});
   }
   for(const inherited of [true,false]){
     db.prepare("INSERT INTO session_statistics_requests VALUES('claude-api',?,'generation',0,NULL,0,?)")

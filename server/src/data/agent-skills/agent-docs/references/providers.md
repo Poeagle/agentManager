@@ -243,7 +243,7 @@ JSON
 {"action":"call","resource":"upstream","operation":"insights","query":{"scope":"platform","interval":"day","breakdowns":"1"},"select":["summary","breakdowns.user.groups","breakdowns.model.groups"]}
 ```
 
-分析页的 Provider 对应 `account`，模型对应 `model`，Agent 对应 `engine`。三者分别筛选、分组；同一维度多选取并集，跨维度取交集。例如 `multi` 传 JSON 字符串 `{"account":["<账号1>","<账号2>"],"model":["X","Y"]}`。工具调用 `tools=null` 为未记录，周额度缺省不适用、`null` 需先看是否混合账号或缺少样本。
+分析页的 Provider 对应 `account`，模型对应 `model`，Agent 对应 `engine`，来源对应 `origin`。四者分别筛选、分组；同一维度多选取并集，跨维度取交集。例如 `multi` 传 JSON 字符串 `{"account":["<账号1>","<账号2>"],"model":["X","Y"]}`。工具调用 `tools=null` 为未记录，周额度缺省不适用、`null` 需先看是否混合账号或缺少样本。
 
 仅在需要精确的「Provider · 模型」配对时，先用 `group=provider` 获取 `groups`，或用下例读取常用维度。将 `options.provider` 中的原始 ID 传给 `provider`，多选时传 `multi` 的 JSON 字符串（如 `{"provider":["<ID1>","<ID2>"]}`），不要拆分显示名。`interactive=1` 必须同时设置 `breakdowns=1`，否则返回 400。已筛选维度的 `choices` 最多包含 1000 组可继续勾选的选项，合计仍以 `summary` 为准。`engine` 是客户端类别，`agent` 是平台标签。
 
@@ -259,7 +259,8 @@ JSON
 - 按平台标签名查全周期：用 `{"scope":"mine","group":"agent"}` 或已授权的 agent 列表确认 ID，`names.agent` 优先使用平台标签名，`accessibleAgents` 为本报表中有读取权限的标签 ID，最终以 tab 接口授权为准。用 `{"scope":"tab","agent":"<ID>","from":0,"group":"model"}` 查该标签至今的所有已保留用量，含新开前的记录。`group=session` 是细分原生会话，不是平台标签；不得按同名合并。检查 `truncated`。
 - 按逐请求、逐轮或分钟查：`interval=request` 每行一笔，`interval=turn` 每行一轮（`count` 是轮数，`requests` 是轮内请求数），`minute` 按原始时间分桶。逐笔/分钟不拆整轮结算，逐轮不猜无轮次的请求。`summary` 和 `groups` 包含范围内全部匹配记录；`omittedRequests` 只表示未落到图上的请求数。`unplaced` 是完全无法定位的记录小计，已在合计内，不要重复相加。部分日志只有整轮费用，逐笔未知不按零元或均分处理。`settled=true` 含整轮结算，不能当作逐笔回执。
 - 查看某小时各项目：`{"scope":"mine","interval":"hour","group":"project"}`，按 `points[].at` 定位，读同快照的 `points[].groups`。同毫秒的请求不能只用时间戳关联。每点最多 500 组，整张图预算 5,000 组，`points[].moreGroups` 为真时缩小时间范围或筛选。按相同 `from`、`until` 和筛选切换粒度核对合计。
-- 管理员查平台外 Codex 账号用量：`{"scope":"platform","origin":"平台外","interval":"turn","group":"project"}`。用户、项目可按目录推断，不用于授权。来源可用值见 `options.origin`。多选 `multi` 为 JSON 字符串，例如 `{"scope":"platform","multi":"{\"model\":[\"m1\",\"m2\"],\"origin\":[\"平台内\",\"平台外\"]}"}`。同维度取并集、跨维度取交集，不和同名单选混用；每维 1–100 项，整体不超过 6000 字符。不得用多选替代 tab 的 agent 或绕开权限范围。
+- 管理员按来源核对 Codex：`{"scope":"platform","engine":"codex","group":"origin"}`。平台外原生回执保留引擎，不能从引擎反推用户。来源包括平台内、平台外、外部 API、系统探测、未确认。排查内部缺失用 `{"scope":"platform","origin":"平台内","engine":"归因异常","interval":"request"}`。无引擎的网关回执用 `rows[].engineReason` 区分历史未记录、归因异常、外部 API 和系统探测，这些分组不是引擎 ID。个人范围仍只含本人已授权用量。
+- 管理员查平台外 Codex 账号用量：`{"scope":"platform","origin":"平台外","engine":"codex","interval":"turn","group":"project"}`。用户、项目可按目录推断，不用于授权。来源可用值见 `options.origin`。多选 `multi` 为 JSON 字符串，例如 `{"scope":"platform","multi":"{\"model\":[\"m1\",\"m2\"],\"origin\":[\"平台内\",\"平台外\"]}"}`。同维度取并集、跨维度取交集，不和同名单选混用；每维 1–100 项，整体不超过 6000 字符。不得用多选替代 tab 的 agent 或绕开权限范围。
 - `summary/points/groups/comparison` 的 `cost` 直接合计已知金额，不换汇；`priced` 为计价覆盖，缺值不是零。混合单位 `mixed=true`，`costByUnit` 保留原始分项供对账，不要再与 cost 相加。
 - 追踪同一个 agent 跨会话的输入与缓存变化：`freehand mcp call agent_manager platform_api '{"action":"call","resource":"upstream","operation":"insights","query":{"scope":"tab","agent":"<agent ID>","timeline":"1","from":0,"limit":1}}'`。需要访问该 agent，不加模型等筛选。`from` / `until` 为毫秒，默认近 24 小时。`timeline.calls` 按时间排列，`segment` 标记原生会话段；`input/read/fresh` 为总输入、缓存命中、未命中（含写入），缺值为 null，`turn:true` 是整轮结算，不能拆成逐请求。`timeline.events` 仅使用观测事件，`edit` 表示原生上下文编辑，`brief/compact/new` 表示简要压缩、压缩、新开；模型变化只能证明前后不同。对比相邻请求定位缓存回落、输入骤降和单次费用变化（包括会话切换），结合 segment 判断是否跨段，不以降幅断言裁剪，不将轨迹叠加计费。观测点与事件各最多返回最近 5 万条，`limited` 时缩短时段；历史未采集的事件可能缺失。
 

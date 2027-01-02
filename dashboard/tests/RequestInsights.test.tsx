@@ -323,7 +323,7 @@ it('keeps the filters in the header, hiding unused configured keys and non-selec
   expect(screen.getByRole('dialog')).toBeVisible();
 });
 
-it('offers one Provider dimension for API and subscription usage without internal session or origin selectors', async () => {
+it('offers one Provider dimension for API and subscription usage with independent origin but no internal session selector', async () => {
   vi.mocked(fetchJSON).mockImplementation(async path => {
     requests.push(new URL(path, 'http://test').searchParams);
     return {
@@ -335,9 +335,9 @@ it('offers one Provider dimension for API and subscription usage without interna
     };
   });
   const dims=await open({scope:'platform'});
-  expect(dims.getAllByRole('button').map(b=>b.textContent).sort()).toEqual(['时间','项目','Provider','模型','Agent','用户'].sort());
-  expect(screen.getByRole('group',{name:'用量筛选'}).querySelectorAll('button')).toHaveLength(5);
-  expect(screen.queryByRole('button',{name:/^(上游|Key|原生会话|来源)筛选$/})).toBeNull();
+  expect(dims.getAllByRole('button').map(b=>b.textContent).sort()).toEqual(['时间','项目','Provider','模型','Agent','用户','来源'].sort());
+  expect(screen.getByRole('group',{name:'用量筛选'}).querySelectorAll('button')).toHaveLength(6);
+  expect(screen.queryByRole('button',{name:/^(上游|Key|原生会话)筛选$/})).toBeNull();
   fireEvent.click(screen.getByRole('button',{name:'Provider筛选'}));
   fireEvent.change(screen.getByRole('searchbox'),{target:{value:'api'}});
   expect(screen.queryByLabelText('Codex 订阅')).toBeNull();
@@ -367,7 +367,7 @@ it('keeps independent projects available while checking non-adjacent rows and sw
       rows:[],count:6,page:1,groups:[]};
   });
   const dims=await open({scope:'platform'});
-  expect(dims.getAllByRole('button').map(b=>b.textContent)).toEqual(['用户','项目','Provider','Agent']);
+  expect(dims.getAllByRole('button').map(b=>b.textContent)).toEqual(['用户','项目','Provider','Agent','来源']);
   fireEvent.click(dims.getByRole('button',{name:'项目'}));
   fireEvent.click(screen.getByLabelText('选择 p1'));
   fireEvent.click(screen.getByLabelText('选择 p3'));

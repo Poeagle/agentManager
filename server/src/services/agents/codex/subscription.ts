@@ -220,7 +220,7 @@ export async function sendSubscription(
   conversation: string,
   payload: Json,
   signal: AbortSignal,
-  usage?: {cwd: string; actor?: string; customerKeyId?: string},
+  usage: import('../gateway-receipts.js').ForwardUsage,
   options?: ModelRequestOptions,
 ) {
   const { account, email } = check(alias, user, payload.model);

@@ -434,3 +434,18 @@ it('never puts a whole-turn tool count in a request or partial time slice',()=>{
  expect(report.points[0].tools).toBeNull();
  expect(report.points[0].groups?.[0].tools).toBeNull();
 });
+
+it('keeps missing-engine groups selectable without fabricating an engine or changing costs',async()=>{
+  const {gatewayIdentity}=await import('../src/services/agents/gateway-receipts.js');
+  const base={telemetry:null,actor:'owner',cwd:'/project',customer:0,bridge:0};
+  const facts=[base,{...base,telemetry:JSON.stringify({origin:'平台内',tab:'t'})},
+    {...base,actor:null,customer:1},{...base,actor:null,cwd:'上游探测'},{...base,bridge:1}]
+    .map((receipt,i)=>({...row(1300+i,20),...gatewayIdentity(receipt)}));
+  const report=summarizeInsights({...query,group:'engine'},[],facts);
+  expect(report.groups.map(g=>g.id).sort()).toEqual(['历史未记录','归因异常','外部 API','系统探测','claude'].sort());
+  expect(report.summary).toMatchObject({requests:5,cost:0.60});
+  const bad=summarizeInsights({...query,engine:'归因异常',origin:'平台内'},[],facts);
+  expect(bad.rows).toMatchObject([{engineReason:'归因异常',origin:'平台内',cost:0.12}]);
+  expect(bad.rows[0].engine).toBeUndefined();
+  expect(bad.options.engine.sort()).toEqual(['归因异常','历史未记录','claude'].sort());
+});

@@ -535,3 +535,5 @@ agent 负责理解自然语言。服务端只对结构化标识做精确匹配�
 ## 引擎切换预热
 
 仅网页登录的项目 agent 管理员所有者可用 `POST /api/sessions/:id/engine/prepare`。请求体与 `POST /api/sessions/:id/engine` 相同，过期来源 409，无权 403；`ready:false`（包括不支持）不阻止正常提交。不会切换绑定、导入历史或发送输入，Agent 无须且不可代调。
+
+`upstream.insights` 的来源和引擎是独立分组维度，见 [请求身份与来源](agent-abstraction.md#请求身份与来源)。管理员可用 `scope=platform&engine=codex&group=origin` 核对平台内外原生用量；`scope=mine` 不扩大可见范围。来源值从 `options.origin` 选择，交互式 `breakdowns.origin` 和 `choices.origin` 与其他筛选使用同一时间范围。

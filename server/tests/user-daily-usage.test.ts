@@ -1969,7 +1969,7 @@ it('never allocates a later subscription to historical native API or gateway rec
   tab('api','old-api',owner);
   const cost={unit:'USD',amount:0.01,basis:'api',complete:true};
   receipt(key,new Date(start).toISOString(),'first',{cost});
-  recordApiReceipt('provider:native',start+1,'',owner,'test',{total_tokens:30},'gateway',cost);
+  recordApiReceipt('provider:native',start+1,'',owner,'test',{total_tokens:30},'gateway',cost,undefined,{engine:'freehand'});
   const basis={through:start+2*86400000,amount:0.06,points:8,timezone:'UTC',kind:'subscription',
     days:new Map([['2027-01-01',{amount:0.06,points:8}]])} as const;
   const quota={revision:1,priceVersion:'test',accounts:new Map([['native',basis]])};
@@ -2023,6 +2023,30 @@ it('includes shared subscription receipts once, keeping private and customer tra
   const quota={revision:1,priceVersion:'test',accounts:new Map([['native',{through:start+5,timezone:'UTC',kind:'subscription' as const,days}]])};
   const read=(scope:string,viewer:string)=>readInsights(parseInsights({scope,from:start,until:start+10,interval:'request'})!,{viewer,quota});
   expect(read('platform',other).summary).toMatchObject({requests:2,cost:2,weeklyQuota:4});
+  expect(read('platform',other).rows.map(r=>r.origin).sort()).toEqual(['平台内','外部 API'].sort());
+  expect(read('mine',owner).rows[0].origin).toBe('平台内');
   expect(read('mine',owner).summary).toMatchObject({requests:1,cost:1,weeklyQuota:2});
   expect(read('mine',other).summary.requests).toBe(0);
+});
+
+
+it.each(['codex','claude'])('keeps %s native engine independent of platform binding, origin and viewer',async engine=>{
+  initAccountUsage();
+  const {parseInsights,readInsights}=await import('../src/services/request-insights.js');
+  const at=Date.now();
+  const read=(filters={})=>readInsights({...parseInsights({scope:'platform',from:at-1,until:at+2,
+    breakdowns:'1',interactive:'1',interval:'request'})!,...filters},{viewer:other});
+  receipt(source(engine,'external'),new Date(at).toISOString(),'a');
+  tab('tab','internal',owner,engine);
+  receipt(source(engine,'internal'),new Date(at+1).toISOString(),'b');
+  const report=read();
+  expect(report.breakdowns?.engine?.groups).toMatchObject([{id:engine,requests:2}]);
+  expect(report.breakdowns?.origin?.groups.map(g=>g.id).sort()).toEqual(['平台内','平台外'].sort());
+  const outside=read({origin:'平台外',engine});
+  expect(outside.rows).toMatchObject([{engine,origin:'平台外',session:'external'}]);
+  expect(outside.rows[0].user).toBeUndefined();
+  expect(outside.choices?.origin?.length).toBe(2);
+  expect(read({scope:'mine',origin:'平台外'}).summary.requests).toBe(0);
+  tab('later','external',owner,engine);
+  expect(read({origin:'平台内'}).summary.requests).toBe(2);
 });

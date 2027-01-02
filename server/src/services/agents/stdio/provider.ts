@@ -105,6 +105,8 @@ export async function openGateway(
     directClient?: () => boolean; active?: () => boolean; proxyReason?: string; nativeGemini?: boolean;
   } = {},
 ) {
+  const engine = context.session.agent_id || context.session.cli_type;
+  if (!engine) throw Error('缺少 Agent 身份');
   const choice = provider(source, context);
   if (!choice.models.includes(model)) throw Error('模型不可用');
   const binding = choice.id;
@@ -121,7 +123,7 @@ export async function openGateway(
   const owner = context.session.created_by_user_id!;
   const {id:tab,project_id:project} = context.session;
   const native = context.nativeId;
-  const sameSession = () => context.session.id === tab && context.session.project_id === project &&
+  const sameSession = () => (context.session.agent_id || context.session.cli_type) === engine && context.session.id === tab && context.session.project_id === project &&
     context.session.created_by_user_id === owner && context.session.agent_environment_id === binding &&
     context.nativeId === native;
   const account = source.account(owner, binding);
@@ -158,7 +160,7 @@ export async function openGateway(
   if (direct) {
     const receiptAccount = choice.api_key_id ? source.bindingFor(choice.api_key_id) : undefined;
     const channel = directChannel({
-      url:endpoint.href,protocol:input,agent:context.session.agent_id ?? 'managed',binding,
+      url:endpoint.href,protocol:input,agent:engine,binding,
       model,session:context.session.id,native:()=>context.nativeId,project:context.session.project_id??undefined,affinity:sessionKey,cwd:context.projectPath ?? '',
       key:initial.key,
       collaboration:context.platformToolEnvironment?.AGENT_MANAGER_COLLABORATION_SESSION,
@@ -285,17 +287,18 @@ export async function openGateway(
       const trace = traceRoute(res, {
         reason: account.kind !== 'API' ? 'subscription-custody' : gemini && !isGeminiHost(route.baseUrl) ? 'gemini-relay-auth' : proxyReason ?? 'runtime-authorization',
         input, output:route.delegated ? route.billing?.protocol : input,
-        provider:binding,agent:context.session.agent_id ?? 'managed',session:context.session.id,
+        provider:binding,agent:engine,session:context.session.id,
         affinity,model,payload,
       });
       const stateHeader = route.turnStateHeader;
       const receiptAccount = !route.send && selected.api_key_id ? source.bindingFor(selected.api_key_id) : undefined;
+      const attribution={engine,tab,native,project:project??undefined,requestId:trace?.modelRequestId,
+        turn:accounting?.turnId,effort:effort??undefined};
       timer=requestTimer(receiptAccount,Date.parse(requestedAt),context.projectPath??'',sender,model,
-        {engine:context.session.agent_id??'managed',tab:context.session.id,native:context.nativeId,
-          turn:accounting?.turnId,effort:effort??undefined,project:context.session.project_id??undefined},gemini||!!payload.stream);
+        attribution,gemini||!!payload.stream);
       phase = 'request';
       const result = route.send ? await route.send(context.session.created_by_user_id!,
-        JSON.stringify([context.session.agent_id,context.session.id,context.nativeId]),payload,signal,{cwd:context.projectPath ?? '',actor:sender},
+        JSON.stringify([context.session.agent_id,context.session.id,context.nativeId]),payload,signal,{cwd:context.projectPath ?? '',actor:sender,attribution},
         { sdk, turnState: stateHeader ? req.headers[stateHeader] : undefined, clientPreferences: route.clientPreferences?.(req.headers) }) : await fetch(url, {
         method: 'POST',
         headers: {

@@ -6,7 +6,7 @@ import type {
   InsightQuery,
   TimelineEvent,
 } from '../shared/request-insights.js';
-import { agentContext, agentForSession, type AgentContext, type AgentSession } from './agents/index.js';
+import { agentDescriptors, agentContext, agentForSession, type AgentContext, type AgentSession } from './agents/index.js';
 import { reportSource } from './session-statistics.js';
 import { statisticsSchemas } from '../db/statistics-database.js';
 import { tabUsageSourcesSql } from './session-usage-report.js';
@@ -21,18 +21,8 @@ function trace(context: AgentContext) {
     return { calls: [], events: [], limited: true };
   }
 }
-// Reconcile only unique observations in the verified binding. Never assign a turn
-// total to a request, or use time proximity alone as evidence of identity.
-export function recoverTraceTools(ctx: AgentContext, series = trace(ctx)) {
-  if (!ctx.session.id || !ctx.nativeId || !series?.calls.length) return 0;
-  const db = getDb();
-  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='subscription_receipts'").get()) return 0;
-  const rows = db.prepare(`SELECT seq,at,model,tokens,telemetry FROM subscription_receipts
-    WHERE telemetry IS NOT NULL AND identity IN ('api','attempt') AND json_extract(telemetry,'$.tab')=?
-      AND telemetry->>'$.engine'=? AND telemetry->>'$.native'=? AND telemetry->>'$.project' IS ?
-      AND requests=1 ORDER BY at DESC LIMIT 10001`).all(ctx.session.id,agentForSession(ctx.session).descriptor.id,
-        ctx.nativeId,ctx.session.project_id??null) as {seq:number;at:number;model:string;tokens:string;telemetry:string}[];
-  if (!rows.length || rows.length>10000) return 0;
+type TraceReceipt={seq:number;at:number;model:string;tokens:string};
+function uniqueCalls<R extends TraceReceipt,I>(rows:R[],traces:Iterable<{series:CallTrace;identity:I}>){
   const key=(model:string,input:number,read:number,output:number,second:number)=>JSON.stringify([model,input,read,output,second]);
   const byUsage=new Map<string,typeof rows>();
   for (const row of rows) {
@@ -41,8 +31,8 @@ export function recoverTraceTools(ctx: AgentContext, series = trace(ctx)) {
     if (!byUsage.has(k)) byUsage.set(k,[]);
     byUsage.get(k)!.push(row);
   }
-  const matches=new Map<number,{row:typeof rows[number];tools?:number}>();
-  for (const c of series.calls) {
+  const matches=new Map<number,{row:R;tools?:number;identity?:I}>();
+  for (const {series,identity} of traces) for (const c of series.calls) {
     if (c.turn || c.duration==null || !c.model || c.input==null || c.read==null || c.output==null) continue;
     const {input,read,output}=c;
     const model=c.requestModel ?? c.model;
@@ -55,9 +45,66 @@ export function recoverTraceTools(ctx: AgentContext, series = trace(ctx)) {
       continue;
     }
     const row=candidates[0];
-    const tools=matches.has(row.seq)||c.status!=='success'?undefined:c.tools;
-    matches.set(row.seq,{row,tools});
+    matches.set(row.seq,matches.has(row.seq)||c.status!=='success'?{row}:{row,identity,tools:c.tools});
   }
+  return matches;
+}
+
+// Pre-attribution API receipts only. Include already attributed neighbours in the
+// candidate set, so a second pass cannot claim an ambiguous or reused observation.
+export function repairTraceIdentity() {
+  const db=getDb();
+  const candidates=db.prepare(`SELECT DISTINCT j.account,j.actor,j.cwd FROM subscription_receipts j
+    WHERE j.identity='api' AND j.telemetry IS NULL AND j.actor IS NOT NULL AND j.event NOT GLOB 'claude:*'
+      AND j.requests=1 AND j.cwd<>'' LIMIT 128`).all() as {account:string;actor:string;cwd:string}[];
+  const sessions=db.prepare(`SELECT s.id,s.agent_id,s.native_session_id,s.agent_environment_id,s.created_by_user_id,s.project_id
+    FROM sessions s JOIN projects p ON s.project_id=p.id WHERE p.path=@cwd AND s.created_by_user_id=@actor
+    AND s.agent_environment_id=@account AND s.native_session_id IS NOT NULL LIMIT 33`);
+  const read=db.prepare(`SELECT seq,at,model,tokens,telemetry FROM subscription_receipts
+    WHERE identity='api' AND account=@account AND actor=@actor AND cwd=@cwd AND requests=1
+    ORDER BY at LIMIT 10001`);
+  const save=db.prepare(`UPDATE subscription_receipts SET telemetry=? WHERE seq=? AND telemetry IS NULL
+    AND identity='api' AND account=? AND actor=? AND cwd=? AND tokens=? AND model=? AND at=? AND event NOT GLOB 'claude:*'`);
+  let changed=0;
+  const known=new Set(agentDescriptors().map(a=>a.id));
+  for(const scope of candidates){
+    const bound=sessions.all(scope) as AgentSession[];
+    if(!bound.length || bound.length>32) continue;
+    const traces=[];
+    for(const session of bound){
+      if(!session.agent_id || !known.has(session.agent_id) || !session.id || !session.native_session_id) {traces.length=0;break;}
+      if(!agentForSession(session).statistics.callTrace)continue;
+      const ctx=agentContext(session);
+      const series=trace(ctx);
+      if(!series || series.limited) {traces.length=0;break;}
+      traces.push({series,identity:{engine:session.agent_id,native:ctx.nativeId,project:session.project_id,tab:session.id}});
+    }
+    if(!traces.length)continue;
+    const rows=read.all(scope) as (TraceReceipt & {telemetry:string|null})[];
+    if(rows.length>10000)continue;
+    const matches=uniqueCalls(rows,traces);
+    db.transaction(()=>{
+      for(const {row,identity,tools} of matches.values())if(identity && !row.telemetry)
+        changed+=save.run(JSON.stringify({...identity,tools,origin:'平台内',evidence:'native-trace'}),row.seq,
+          scope.account,scope.actor,scope.cwd,row.tokens,row.model,row.at).changes;
+    })();
+  }
+  return changed;
+}
+
+// Reconcile only unique observations in the verified binding. Never assign a turn
+// total to a request, or use time proximity alone as evidence of identity.
+export function recoverTraceTools(ctx: AgentContext, series = trace(ctx)) {
+  if (!ctx.session.id || !ctx.nativeId || !series?.calls.length) return 0;
+  const db = getDb();
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='subscription_receipts'").get()) return 0;
+  const rows = db.prepare(`SELECT seq,at,model,tokens,telemetry FROM subscription_receipts
+    WHERE telemetry IS NOT NULL AND identity IN ('api','attempt') AND json_extract(telemetry,'$.tab')=?
+      AND telemetry->>'$.engine'=? AND telemetry->>'$.native'=? AND telemetry->>'$.project' IS ?
+      AND requests=1 ORDER BY at DESC LIMIT 10001`).all(ctx.session.id,agentForSession(ctx.session).descriptor.id,
+        ctx.nativeId,ctx.session.project_id??null) as {seq:number;at:number;model:string;tokens:string;telemetry:string}[];
+  if (!rows.length || rows.length>10000) return 0;
+  const matches=uniqueCalls(rows,[{series,identity:ctx}]);
   const save=db.prepare(`UPDATE subscription_receipts SET telemetry=json_set(telemetry,'$.tools',?)
     WHERE seq=? AND telemetry=? AND json_extract(telemetry,'$.tools') IS NULL AND identity='api'`);
   return db.transaction(()=>{
@@ -72,6 +119,8 @@ export function recoverTraceTools(ctx: AgentContext, series = trace(ctx)) {
 export async function repairTraceTools(signal: AbortSignal) {
   const db=getDb();
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='subscription_receipts'").get()) return;
+  if(signal.aborted)return;
+  repairTraceIdentity();
   const sessions=db.prepare(`SELECT id,agent_id,native_session_id,agent_environment_id,created_by_user_id,project_id
     FROM sessions s WHERE native_session_id IS NOT NULL AND EXISTS (
       SELECT 1 FROM subscription_receipts WHERE telemetry IS NOT NULL AND identity IN ('api','attempt')

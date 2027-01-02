@@ -120,7 +120,7 @@ export interface ModelSource {
       conversation: string,
       payload: Record<string, unknown>,
       signal: AbortSignal,
-      usage?: { cwd: string; actor?: string; customerKeyId?: string },
+      usage: import('./gateway-receipts.js').ForwardUsage,
       options?: ModelRequestOptions,
     ) => Promise<Response>;
     baseUrl: string;

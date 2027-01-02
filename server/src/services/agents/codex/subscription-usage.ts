@@ -2,7 +2,7 @@ import {loginFor} from './api-login.js';
 import {readAgentManagement} from '../management-store.js';
 import {apiSourceAgents,apiSources} from '../api-keys.js';
 import Database from 'better-sqlite3';
-import {insertReceipt as insert,receiptDigest as digest} from '../gateway-receipts.js';
+import {type ForwardUsage,receiptDigest as digest} from '../gateway-receipts.js';
 import { randomUUID } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { lstatSync } from 'node:fs';
@@ -144,14 +144,19 @@ export async function repairSettlementModels(signal:AbortSignal) {
 }
 
 export function observeSubscription(response:Response, account:string, model:string, at:number,
-                                    context:{cwd:string;actor?:string;customerKeyId?:string}) {
+                                    context:ForwardUsage) {
   if (!response.body) return response;
   const identity = getDb().prepare('SELECT identity FROM codex_account_status WHERE account=?').pluck().get(account);
   if (typeof identity !== 'string') return response;
+  const requestId=context.attribution?.requestId??randomUUID();
+  const telemetry=JSON.stringify(context.customerKeyId!=null ? {origin:'外部 API',requestId} :
+    {origin:'平台内',...context.attribution,requestId});
   const observer = responseUsage(true, (tokens,id) => {
     try {
-      getDb().prepare(insert).run(account,identity,digest('response',id || randomUUID()),at,context.cwd,
-        context.actor ?? null,model,1,JSON.stringify(tokens),null,context.customerKeyId??null);
+      getDb().prepare(`INSERT INTO subscription_receipts(account,identity,event,at,cwd,actor,model,requests,tokens,estimate,customer_key_id,telemetry)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(account,identity,event) DO NOTHING`).run(
+        account,identity,digest('response',id || requestId),at,context.cwd,
+        context.actor ?? null,model,1,JSON.stringify(tokens),null,context.customerKeyId??null,telemetry);
     } catch {
       console.warn('Unable to persist shared subscription receipt');
     }
@@ -208,7 +213,7 @@ export function importSubscriptionUsage(account:string) {
           const estimate=stats.cost?.complete&&(api||stats.cost.unit==='USD')?JSON.stringify(stats.cost):null;
           save.run(account,identity,digest(job.agent,job.native,row.seq),at,job.cwd,job.shared?null:job.owner,
             settledModel(stats),stats.requests,JSON.stringify(stats.tokens),estimate,
-            JSON.stringify({engine:job.agent,settled:true,tools:Number.isSafeInteger(stats.tool_calls)&&stats.tool_calls>=0?stats.tool_calls:undefined}));
+            JSON.stringify({engine:job.agent,native:job.native,origin:'平台内',settled:true,tools:Number.isSafeInteger(stats.tool_calls)&&stats.tool_calls>=0?stats.tool_calls:undefined}));
         }
         if(rows.length<128)done.run(job.rowid);
         else db.prepare('UPDATE subscription_usage_import SET cursor=? WHERE rowid=?').run(rows.at(-1)!.seq,job.rowid);

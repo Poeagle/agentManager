@@ -112,6 +112,7 @@ export interface InsightPoint extends InsightMetrics {
   events?: string[];
 }
 export interface InsightRow extends Partial<Record<Facet, string>>, InsightMetrics {
+  engineReason?: string;
   at: number;
   key: string;
   id: string;

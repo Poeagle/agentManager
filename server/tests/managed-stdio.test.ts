@@ -503,7 +503,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       ]);
       const receipts = () => getDb().prepare(`SELECT identity,tokens,telemetry FROM subscription_receipts ORDER BY seq`)
         .all() as {identity:string;tokens:string;telemetry:string}[];
-      expect(JSON.parse(receipts()[0].telemetry)).toMatchObject({engine:agent, tab:'perf-tab', native:'perf-native',
+      expect(JSON.parse(receipts()[0].telemetry)).toMatchObject({engine:agent, origin:'平台内', requestId:expect.any(String), tab:'perf-tab', native:'perf-native',
         turn:'perf-turn', tools:1, status:'success', http:200, ttft:expect.any(Number), duration:expect.any(Number), stream:true});
       upstream.mockResolvedValueOnce(new Response('secret',{status:429}))
         .mockResolvedValueOnce(new Response('data: {"type":"response.output_text.delta","delta":"secret"}\n\n',

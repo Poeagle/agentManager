@@ -81,7 +81,7 @@ export function directChannel(options: {
       payload: {},
     });
 
-    const timer=requestTimer(account,at.getTime(),cwd,actor,model,{engine:agent,tab:session,
+    const timer=requestTimer(account,at.getTime(),cwd,actor,model,{engine:agent,requestId:trace?.modelRequestId,tab:session,
       native:options.native?.(),project:options.project,turn:turn.turnId,effort:options.effort()},!!info.stream);
     const meter = turn.request(
       route.baseUrl,

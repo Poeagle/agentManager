@@ -5,10 +5,9 @@ import type {Fact} from '../../request-insights.js';
 import {usageRequestKey,usesUsageDatabase} from './usage-storage.js';
 import {receiptUsdEstimate} from './usage-credits.js';
 import {directoryUser} from './usage-directory-user.js';
-import {receiptDigest} from '../gateway-receipts.js';
+import {receiptDigest,gatewayEvidence,gatewayIdentity,unindexedGatewayReceipt} from '../gateway-receipts.js';
 
 import {keyInventory} from '../api-keys.js';
-import {unindexedGatewayReceipt} from '../gateway-receipts.js';
 import type Database from 'better-sqlite3';
 import {realpathSync} from 'node:fs';
 import {ledgerMatch,prepareQuotaMatch,quotaPrice,registerUsageLedger} from './usage-sources.js';
@@ -204,19 +203,19 @@ function gatewayReceipts(db:Database.Database,projects=false) {
 // Use the ledger's active identity, never a path or key name as proof of ownership.
 function* sharedReceipts(db:Database.Database,params:{start:number;end:number;limit:number;owner:string},global:boolean):Generator<Fact>{
   if(params.limit<=0||!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_sources'").get())return;
-  const rows=dailyStatement(db,`SELECT j.seq,j.account,j.at,j.model,j.tokens,j.estimate,j.requests,j.actor,j.telemetry,
+  const rows=dailyStatement(db,`SELECT j.seq,j.account,j.at,j.model,j.tokens,j.estimate,j.requests,j.actor,j.telemetry,${gatewayEvidence},
     (SELECT CASE WHEN count(*)=1 THEN min(id) END FROM projects WHERE path=j.cwd AND j.cwd<>'') project
     FROM codex_usage_sources s CROSS JOIN subscription_receipts j ON j.account=s.account AND j.identity=s.identity
     WHERE (s.account='native' OR s.account LIKE 'account:%') AND j.identity NOT IN ('api','attempt')
     AND j.at>=@start AND j.at<@end ${global?'':'AND j.actor=@owner AND j.customer_key_id IS NULL'}
     ORDER BY j.at DESC LIMIT @limit`);
   for(const row of rows.iterate(params) as Iterable<{seq:number;account:string;at:number;model:string|null;
-      tokens:string;estimate:string|null;requests:number;actor:string|null;project:string|null;telemetry:string|null}>){
+      tokens:string;estimate:string|null;requests:number;project:string|null} & Parameters<typeof gatewayIdentity>[0]>){
     const tokens=JSON.parse(row.tokens);
     const estimate=subscriptionEstimate(row,tokens);
-    const m=row.telemetry?JSON.parse(row.telemetry):undefined;
-    yield {engine:m?.engine,tools:m?.tools,settled:m?.settled,id:'g'+row.seq,account:row.account,at:row.at,model:row.model??undefined,tokens,requests:row.requests,
-      project:row.project??undefined,user:global?row.actor??undefined:undefined,key:'',
+    const identity=gatewayIdentity(row);
+    yield {...identity,id:'g'+row.seq,account:row.account,at:row.at,model:row.model??undefined,tokens,requests:row.requests,
+      project:identity.timing?.project??row.project??undefined,user:global?row.actor??undefined:undefined,key:'',
       cost:estimate?{unit:'USD',amount:estimate.amount,breakdown:estimate.breakdown}:undefined,
       quotaWeight:estimate?.amount??null};
   }
@@ -430,11 +429,11 @@ function* externalReceipts(
       existing.turn ??= turn;
       if (existing.quotaWeight !== undefined)
         existing.quotaWeight=receiptUsdEstimate(row.model,row.tier,t)?.amount??null;
-      if(existing.unbound && !existing.user && !existing.agent && !existing.project) {
+      if(existing.unbound) {
         const attribution=directory(row.cwd);
         existing.origin='平台外';
-        existing.user=attribution.user;
-        existing.project=attribution.project;
+        existing.user??=attribution.user;
+        existing.project??=attribution.project;
       }
       continue;
     }

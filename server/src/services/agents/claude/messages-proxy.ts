@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { channel } from 'node:diagnostics_channel';
-import {recordApiReceipt} from '../gateway-receipts.js';
+import {recordApiReceipt,type Attribution} from '../gateway-receipts.js';
 import {factId} from '../session-fact-values.js';
 import {estimateProviderApiCost} from '../provider-pricing.js';
 import { once } from 'node:events';
@@ -81,9 +81,9 @@ export const protocolProxyPlugin: FastifyPluginAsync<ProxyOptions> = async (app,
     }
     const alias = request.params.providerId;
     if (!loopback(request.raw.socket.remoteAddress)) return reply.code(403).send({ error: { type: 'invalid_request_error', message: 'Provider 代理仅允许本机访问' } });
-    let ticket: {user:string;conversation:string;cwd:string;actor?:string} | undefined;
+    let ticket: {attribution:Attribution;user:string;conversation:string;cwd:string;actor?:string} | undefined;
     const requestedAt = Date.now();
-    let journal: {source:string;cwd:string;actor?:string} | undefined;
+    let journal: {attribution:Attribution;source:string;cwd:string;actor?:string} | undefined;
     let sessionKey: string | undefined;
     let authorizedSource: ReturnType<typeof authorizedApiProvider>;
     const runtime=runtimeBinding(String(request.headers['x-api-key']??''),request.headers['x-octo-runtime']);
@@ -94,22 +94,23 @@ export const protocolProxyPlugin: FastifyPluginAsync<ProxyOptions> = async (app,
       const user=runtime.owner,tab=runtime.agent.session_id;
       const binding='provider:'+alias.slice(7);
       try {
-        const row=getDb().prepare(`SELECT native_session_id,claude_session_id,
+        const row=getDb().prepare(`SELECT project_id,native_session_id,claude_session_id,
           (SELECT path FROM projects WHERE projects.id=sessions.project_id) cwd,
           EXISTS(SELECT 1 FROM session_user_access WHERE session_id=sessions.id) shared
           FROM sessions WHERE id=? AND created_by_user_id=? AND agent_environment_id=?
           AND agent_id='claude' AND status IN ('pending','launching','running')`)
-          .get(tab,user,'claude-provider:'+alias) as {native_session_id:string|null;claude_session_id:string|null;cwd:string|null;shared:number}|undefined;
+          .get(tab,user,'claude-provider:'+alias) as {project_id:string|null;native_session_id:string|null;claude_session_id:string|null;cwd:string|null;shared:number}|undefined;
         if (!row) return failure(reply,403,'账号不可用');
+        const native = row.native_session_id ?? row.claude_session_id;
+        const attribution={engine:'claude',tab,native,project:row.project_id??undefined};
         if (alias.startsWith('_codex__sub_')) {
           if (!modelAccounts.choices(user,binding).some(a=>a.id===binding && a.models.includes(request.body?.model)) ||
               modelAccounts.account(user,binding).id!==runtime.originalAccount) return failure(reply,403,'账号不可用');
-          ticket = { user, cwd: row.cwd ?? '', actor: row.shared ? undefined : user, conversation: JSON.stringify(['claude', tab, row.native_session_id]) };
+          ticket = { attribution, user, cwd: row.cwd ?? '', actor: row.shared ? undefined : user, conversation: JSON.stringify(['claude', tab, row.native_session_id]) };
         } else {
           authorizedSource = authorizedApiProvider(user, binding, request.body?.model, runtime.originalAccount);
           if (!authorizedSource) return failure(reply,403,'账号不可用');
-          const native = row.native_session_id ?? row.claude_session_id;
-          journal = {source:native ? factId('claude','claude-provider:'+alias,native) : '',
+          journal = {attribution,source:native ? factId('claude','claude-provider:'+alias,native) : '',
             cwd:row.cwd ?? '',actor:row.shared ? undefined : user};
           // Claude renews its runtime handle on resume. Scope routing to the authorized conversation instead.
           sessionKey = keyDigest(JSON.stringify([
@@ -142,6 +143,7 @@ export const protocolProxyPlugin: FastifyPluginAsync<ProxyOptions> = async (app,
     const model = String(request.body.model);
     const trace = traceRoute(reply.raw, {agent:'claude',provider:'provider:'+id,session:runtime?.agent.session_id,
       reason:ticket ? 'subscription-custody' : 'sdk-runtime-authorization',model,affinity:sessionKey,input:'anthropic_messages',output:protocol,payload:body},logTiming);
+    if(ticket)ticket.attribution.requestId=trace?.modelRequestId;
     const record: UsageRecorder = (tokens,messageId,writes) => {
       const writeAt = performance.now();
       try {
@@ -150,7 +152,7 @@ export const protocolProxyPlugin: FastifyPluginAsync<ProxyOptions> = async (app,
         trace?.usage(tokens,writes,estimate);
         if (!runtime) return;
         if (journal && messageId) recordApiReceipt('provider:'+id,requestedAt,journal.cwd,journal.actor,model,
-          tokens,messageId,estimate,journal.source,{engine:'claude'});
+          tokens,messageId,estimate,journal.source,{...journal.attribution,requestId:trace?.modelRequestId});
         recordModelUsage('internal',runtime.account,tokens);
       } catch {
         request.log.warn('Claude bridge usage recording failed');

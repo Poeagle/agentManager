@@ -364,7 +364,8 @@ it('keeps the default Responses protocol even on previously special-cased models
       gatewayAliases: () => new Map(),
       route: () => ({ key: randomUUID(), baseUrl: 'https://xindu.xyz/v1/', chat: false }),
     } as unknown as ModelSource;
-    const context = agentContext({ id: 't', created_by_user_id: 'u', agent_environment_id: 'provider:p' });
+    const context = agentContext({ id: 't', agent_id: 'freehand', created_by_user_id: 'u', agent_environment_id: 'provider:p' });
+    await expect(openGateway(source,{...context, session:{...context.session,agent_id:null}},model)).rejects.toThrow('缺少 Agent 身份');
     const route = await openGateway(source, context, model);
     try {
       expect(route.chat).toBe(false);

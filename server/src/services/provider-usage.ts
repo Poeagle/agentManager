@@ -10,7 +10,7 @@ export type ProviderQuery={
   filters?:Record<string,{text?:string;min?:string;max?:string}>;
   sort?:string;direction?:'asc'|'desc';page?:number;limit?:number;version?:string;parent?:string[];
 };
-type Source={source:string;environment:string;project:string|null;cwd:string|null;name:string|null;
+type Source={platform:number;source:string;environment:string;project:string|null;cwd:string|null;name:string|null;
   lag:number;caught_up:number;reasons:string|null;status:string|null;observed:string|null;revision:number};
 type Leaf={date:string;hour:string|null;project_id:string|null;project_name:string;cwd:string;model:string|null;metrics:Metrics};
 type Group={kind:Kind;label:string;detail?:string;key:string;metrics:Metrics;childCount:number;childKind?:Kind};
@@ -123,7 +123,12 @@ export function providerSources(db:Database.Database,scope:{agent:string;environ
           CASE WHEN a.source IS NOT NULL THEN a.project_id ELSE ${sourceProject('b.binding_owner')} END) project
         FROM (SELECT *,json_extract(binding,'$.platform_session_id') binding_tab FROM bindings) b
         LEFT JOIN statistics_attribution a ON a.source=b.source AND a.environment=b.environment
-      ) SELECT s.*,p.name,p.path cwd FROM assigned s LEFT JOIN projects p ON p.id=s.project ORDER BY source`).all(scope) as Source[];
+      ) SELECT s.*,p.name,p.path cwd,
+        (s.binding IS NOT NULL OR EXISTS(SELECT 1 FROM sessions t WHERE t.agent_id=s.agent
+          AND t.native_session_id=s.native_id AND coalesce(t.agent_environment_id,'native')=s.environment)
+          OR EXISTS(SELECT 1 FROM session_tab_usage_sources h WHERE h.source=s.source)
+          OR EXISTS(SELECT 1 FROM session_statistics_events e WHERE e.source=s.source AND e.evidence='platform')) platform
+        FROM assigned s LEFT JOIN projects p ON p.id=s.project ORDER BY source`).all(scope) as Source[];
 }
 
 const cache=new WeakMap<Database.Database,Map<string,{json:string;bytes:number}>>();

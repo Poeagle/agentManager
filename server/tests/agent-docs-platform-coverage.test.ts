@@ -2097,7 +2097,7 @@ it('discovers personal analytics via platform_api without inheriting the upstrea
  try{
   await client.connect(new StreamableHTTPClientTransport(new URL(base+'/api/agent-docs/mcp'),{requestInit:{headers:{authorization:'Bearer '+memberToken}}}));
   const call=(args:Record<string,unknown>)=>client.callTool({name:'platform_api',arguments:args});
-  for (const query_text of ['Provider 模型组合筛选','agent 全周期','跨币种费用','用量多选','时间点分组','未归属轮次','预估周额度']) {
+  for (const query_text of ['Provider 模型组合筛选','agent 全周期','跨币种费用','用量多选','时间点分组','未归属轮次','预估周额度','按来源筛选用量','Agent 引擎归因']) {
     const found=await call({action:'search',query_text,limit:1});
     expect(found.structuredContent).toMatchObject({endpoints:[{endpoint_id:'GET /api/agent-management/upstreams/insights',invoke:true}]});
   }
@@ -2110,6 +2110,7 @@ it('discovers personal analytics via platform_api without inheriting the upstrea
   const query={action:'call',resource:'upstream',operation:'insights'};
   const personal=await call({...query,query:{scope:'mine',group:'project',multi:JSON.stringify({model:['a','b']})}});
   expect(personal.structuredContent).toMatchObject({data:{summary:{requests:0},keys:[],groups:[]}});
-  expect((await call({...query,query:{scope:'platform'}})).isError).toBe(true);
+  expect((await call({...query,query:{scope:'mine',group:'origin',engine:'codex'}})).structuredContent).toMatchObject({data:{groups:[]}});
+  expect((await call({...query,query:{scope:'platform',origin:'平台外'}})).isError).toBe(true);
  }finally{await client.close();}
 });

@@ -1171,7 +1171,7 @@ it('reads a real Key via admin insights, filters by native session and denies or
   expect((await read(admin,'&limit=0')).statusCode).toBe(400);
   const result=await read(admin);
   expect(result.statusCode,result.body).toBe(200);
-  expect(result.json()).toMatchObject({count:1,summary:{requests:1,total:14,p95:25,tools:2},rows:[{engine:'pi',session:'n'}]});
+  expect(result.json()).toMatchObject({count:1,summary:{requests:1,total:14,p95:25,tools:2},rows:[{engine:'pi',session:'n',origin:'平台内'}]});
   expect(result.body).not.toMatch(/fixture-visible-only-on-write|\/private/);
 });
 it('limits personal insights to the authenticated actor without returning the administrator inventory',async()=>{

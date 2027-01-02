@@ -15,7 +15,7 @@ import { nativeBlocks, nativeFact,insightColumns,type InsightReceipt } from './i
 import { reportSource } from './session-statistics.js';
 import { lifetimeSourcesSql } from './session-tab-usage.js';
 import { tabUsageSourcesSql } from './session-usage-report.js';
-import { receiptDigest, unindexedGatewayReceipt } from './agents/gateway-receipts.js';
+import { gatewayEvidence, gatewayIdentity, receiptDigest, unindexedGatewayReceipt } from './agents/gateway-receipts.js';
 import { apiUsageHistory } from './agents/api-usage-history.js';
 import { keyInventory, upstreamRows } from './agents/api-keys.js';
 
@@ -23,16 +23,14 @@ import type { InsightQuota } from './usage-queries.js';
 
 // Access is constructed from the authenticated request, never from a query field.
 export type InsightAccess = { viewer: string; quota?: InsightQuota; context?: AgentContext };
-type Gateway = {
+type Gateway = Parameters<typeof gatewayIdentity>[0] & {
   seq: number;
   at: number;
-  actor: string | null;
   account: string;
   requests: number;
   model: string;
   estimate: string | null;
   tokens: string;
-  telemetry: string | null;
   project: string | null;
 };
 
@@ -143,15 +141,19 @@ export function scopedReceipts(q: InsightQuery, { viewer, context, quota }: Insi
     const turns = adapter.statistics.settledTurns?.(context);
     if (turns === null) throw Object.assign(new Error('Settlements unavailable'), { statusCode: 503 });
     const settled =
-      db.prepare(`SELECT source,j.key idx,j.value fact FROM retained_usage_turns h CROSS JOIN json_each(h.turns) j
+      db.prepare(`SELECT h.source,j.key idx,j.value fact,t.events->>'$.engine' engine
+   FROM retained_usage_turns h LEFT JOIN tab_usage_transitions t
+     ON t.tab=h.tab AND t.source=h.source AND t.owner IS h.owner AND t.project IS h.project
+   CROSS JOIN json_each(h.turns) j
    WHERE h.tab=@tab AND h.project IS @project AND h.owner IS @owner AND h.source<>@current
-   UNION ALL SELECT @current,key,value FROM json_each(@turns) LIMIT @limit`);
+   UNION ALL SELECT @current,key,value,NULL FROM json_each(@turns) LIMIT @limit`);
     const bySource = new Map<string, Fact[]>();
     let records = 0;
     for (const row of settled.iterate({ ...scope, turns: JSON.stringify(turns ?? []) }) as Iterable<{
       source: string;
       idx: number;
       fact: string;
+      engine: string | null;
     }>) {
       if (++records > cap) {
         incomplete = true;
@@ -168,6 +170,7 @@ export function scopedReceipts(q: InsightQuery, { viewer, context, quota }: Insi
         id: receiptDigest(row.source, row.idx).slice(0, 24),
         at,
         settled: true,
+        engine: row.source === current.key ? adapter.descriptor.id : row.engine ?? undefined,
         turn: t.turn_id ?? undefined,
         project: permitted(scope.project),
         source: q.timeline ? row.source : undefined,
@@ -368,7 +371,7 @@ export function scopedReceipts(q: InsightQuery, { viewer, context, quota }: Insi
       // A current login does not turn historic API charges into subscription usage.
       quotaWeight: fact.engine === dailyLedger.agent && !api ? null : undefined,
       unbound: fact.unbound,
-      origin: undefined,
+      origin: fact.unbound ? '平台外' : '平台内',
       context: undefined,
       cacheState: undefined,
       status: undefined,
@@ -391,30 +394,23 @@ export function scopedReceipts(q: InsightQuery, { viewer, context, quota }: Insi
     if (facts.length > cap) break;
   }
   if (!tab && db.prepare("SELECT 1 FROM sqlite_master WHERE name='subscription_receipts'").get()) {
-    const rows = db.prepare(`SELECT seq,at,actor,account,requests,model,estimate,tokens,telemetry,
+    const rows = db.prepare(`SELECT seq,at,actor,account,requests,model,estimate,tokens,telemetry,${gatewayEvidence},
     (SELECT CASE WHEN count(*)=1 THEN min(id) END FROM projects WHERE path=j.cwd AND j.cwd<>'') project
     FROM subscription_receipts j WHERE ${global ? "identity IN ('api','attempt')" : "identity='api' AND actor=@owner"}
     AND at>=@start AND at<@end AND ${unindexedGatewayReceipt} ORDER BY at DESC LIMIT @limit`);
     for (const r of rows.iterate(params) as Iterable<Gateway>) {
-      const m: Fact['timing'] = r.telemetry ? JSON.parse(r.telemetry) : undefined;
+      const identity = gatewayIdentity(r);
       facts.push({
         id: 'g' + r.seq,
         at: r.at,
         requests: r.requests,
         model: r.model,
-        engine: m?.engine,
-        tools: m?.tools,
-        settled: m?.settled,
+        ...identity,
         account: account(dailyLedger.agent, r.account === 'provider:native' ? 'native' : r.account),
-        session: m?.native ?? undefined,
-        agent: m?.tab,
-        project: permitted(m?.project ?? r.project),
+        project: permitted(identity.timing?.project ?? r.project),
         user: global ? (r.actor ?? undefined) : undefined,
-        turn: m?.turn,
-        effort: m?.effort,
         tokens: JSON.parse(r.tokens),
         cost: r.estimate ? JSON.parse(r.estimate) : undefined,
-        timing: m,
         key: inventory?.resolve(r.account, r.at) ?? '',
       });
     }
@@ -424,8 +420,8 @@ export function scopedReceipts(q: InsightQuery, { viewer, context, quota }: Insi
       facts.push(f);
     }
   }
+  if (tab) for (const f of facts) f.origin = '平台内';
   if (global) {
-    for (const f of facts) f.origin = f.agent || f.user ? '平台内' : '未确认';
     for (const f of dailyLedger.externalReceipts(db, params, indexed, () => {
       incomplete = true;
     })) {

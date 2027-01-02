@@ -2106,6 +2106,9 @@ it('groups forwarded subscription consumption under agents and the actual custom
     ),
   );
   expect((await send(key, input)).statusCode).toBe(200);
+  expect(getDb().prepare(`SELECT telemetry->>'$.origin' origin,telemetry->>'$.engine' engine,customer_key_id IS NOT NULL customer,
+    identity=(SELECT identity FROM codex_account_status WHERE account='native') active FROM subscription_receipts`).all())
+    .toEqual([{origin:'外部 API',engine:null,customer:1,active:1}]);
   const identity = getDb()
     .prepare("SELECT identity FROM codex_account_status WHERE account='native'")
     .pluck()
@@ -2113,7 +2116,7 @@ it('groups forwarded subscription consumption under agents and the actual custom
   const checked_at = new Date(Date.now() + 10).toISOString();
   const day = { date: checked_at.slice(0, 10), checked_at, timezone: 'UTC', partial: false, observed: null };
   const report = subscriptionReport('native', identity, day.timezone, checked_at)!;
-  const index = buildRankingIndex('native', [day], undefined, undefined, undefined, report);
+  const index = buildRankingIndex('native', [day], undefined, undefined, report);
   const rows = (dimension: 'project' | 'user') =>
     rankingPage(index, { account: 'native', dimension, day }, false).rows;
   expect(rows('user')).toMatchObject([

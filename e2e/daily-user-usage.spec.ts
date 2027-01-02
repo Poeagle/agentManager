@@ -182,9 +182,11 @@ test('daily use groups in a centered dialog and updates from another project', a
   await expect(analysis.last().locator('.ri-lock')).toContainText('gpt-6.2-sol');
   await page.keyboard.press('Escape');
   await expect(analysis).toHaveCount(1);
-  for(const dimension of ['项目','模型']){
+  for(const dimension of ['来源','Agent','项目','模型']){
     await analysis.getByRole('group',{name:'分组维度'}).getByRole('button',{name:dimension,exact:true}).click();
     await expect(ranking.getByRole('columnheader').first()).toHaveText(dimension);
+    if(dimension==='来源')await expect(ranking).toContainText('平台内');
+    if(dimension==='Agent')await expect(ranking).toContainText('Codex');
     await ranking.locator('tbody tr').first().locator('td').nth(1).click();
     await expect(analysis.locator('.ri-path')).toHaveCount(0);
     await expect(analysis.locator('.ri-sum')).toContainText('97.88%');

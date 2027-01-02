@@ -97,7 +97,7 @@ export function* windowReceipts(window:UsageWindow,agent:'codex'|'claude',onGap:
       const cost= row.unit==='USD'||row.unit==='CNY' ? {unit:row.unit,amount:row.amount,
         basis:'api' as const,complete:row.amount!=null,breakdown:receiptCostBreakdown(row.details)}:null;
       const meta=source as typeof source & {native_id?:string;binding_tab?:string};
-      yield {tools:row.tools,...receiptDimensions(row.details),source:source.source,id:row.id,session:meta.native_id,agent:meta.binding_tab,project:source.project??undefined,at:row.at,cwd:row.cwd??source.cwd??'',model:row.model,tokens,cost};
+      yield {origin:source.platform?'平台内':'平台外',tools:row.tools,...receiptDimensions(row.details),source:source.source,id:row.id,session:meta.native_id,agent:meta.binding_tab,project:source.project??undefined,at:row.at,cwd:row.cwd??source.cwd??'',model:row.model,tokens,cost};
     }
   }
 }

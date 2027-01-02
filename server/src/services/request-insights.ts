@@ -15,6 +15,8 @@ import { keyInventory, upstreamRows } from './agents/api-keys.js';
 import { apiUsageHistory } from './agents/api-usage-history.js';
 import {
   unindexedGatewayReceipt,
+  gatewayIdentity,
+  gatewayEvidence,
   receiptDigest,
   type RequestTiming,
   type ReceiptCost,
@@ -119,6 +121,7 @@ export type Fact = Partial<Record<Facet, string>> & {
   requests: number;
   tokens: Record<string, number | null>;
   cost?: ReceiptCost;
+  engineGroup?: string;
   timing?: Partial<RequestTiming>;
   tools?: number;
   settled?: boolean;
@@ -516,6 +519,7 @@ function compactRanks(rows: Fact[]) {
       prev.agent === f.agent &&
       prev.account === f.account &&
       prev.engine === f.engine &&
+      prev.engineGroup === f.engineGroup &&
       prev.key === f.key &&
       prev.user === f.user &&
       prev.origin === f.origin &&
@@ -588,7 +592,7 @@ export function summarizeInsights(
   }
   // A row with one failed predicate can still be selected in that dimension.
   const alternatives = new Map<Group, Fact[]>();
-  const interactiveGroups: Group[] = ['project', 'user', 'provider', 'model', 'engine'];
+  const interactiveGroups: Group[] = ['project', 'user', 'provider', 'model', 'engine', 'origin'];
   if (query.scope !== 'upstream') interactiveGroups.push('account');
   if (query.scope === 'upstream') interactiveGroups.push('key', 'upstream');
   // Upstream key windows have already been restricted (including historical aliases).
@@ -612,6 +616,8 @@ export function summarizeInsights(
     context,
     cacheState,
   } = Object.fromEntries(sets) as Record<Facet, Set<string>>;
+  const dimensionId = (f:Fact,field:Group) => field==='upstream' ? keyInfo.get(f.key)?.upstream :
+    field==='engine' ? f.engine ?? f.engineGroup : f[field];
   const all = facts
     .filter((f) => {
       if (f.at < query.from || f.at >= query.until) return false;
@@ -625,7 +631,7 @@ export function summarizeInsights(
       // More than one mismatch means this row cannot contribute to any picker.
       let mismatch: Group | undefined;
       for (const { field, values } of filters) {
-        if (values.has((field === 'upstream' ? keyInfo.get(f.key)?.upstream : f[field]) ?? '')) continue;
+        if (values.has(dimensionId(f,field) ?? '')) continue;
         if (mismatch) return false;
         mismatch = field;
       }
@@ -637,13 +643,14 @@ export function summarizeInsights(
           if (!rows) alternatives.set(mismatch, (rows = []));
           rows.push(f);
         }
-        if (mismatch !== 'key' && mismatch !== 'upstream' && f[mismatch])
-          sets.get(mismatch)!.add(f[mismatch]!);
+        const alternative=dimensionId(f,mismatch);
+        if (mismatch !== 'key' && mismatch !== 'upstream' && alternative)
+          sets.get(mismatch)!.add(alternative);
       } else {
         if (pair && f.provider) sets.get('provider')!.add(f.provider);
         if (f.origin) origin.add(f.origin);
         if (f.model) model.add(f.model);
-        if (f.engine) engine.add(f.engine);
+        if (f.engine || f.engineGroup) engine.add((f.engine ?? f.engineGroup)!);
         if (f.account) account.add(f.account);
         if (f.session) session.add(f.session);
         if (f.project) project.add(f.project);
@@ -715,7 +722,7 @@ export function summarizeInsights(
   const turns = new Map<string, number>();
   let dimension = query.group;
   const groupId = (f: Fact) =>
-    (dimension && (dimension === 'upstream' ? keyInfo.get(f.key)?.upstream : f[dimension])) || '';
+    (dimension && dimensionId(f,dimension)) || '';
   const groups = new Map<number, Fact[]>(),
     byKey = new Map<string, Fact[]>();
   // Projection gaps affect the time series, never the scope, totals or facets.
@@ -803,6 +810,7 @@ export function summarizeInsights(
           id,
           ...Object.fromEntries(facets.map((k) => [k, f[k]])),
           settled: f.settled,
+          engineReason: f.engine ? undefined : f.engineGroup,
           http: timing?.http,
           retry: timing?.retry,
           ...aggregate([f], 0),
@@ -1055,7 +1063,7 @@ export function readInsights(query: InsightQuery, access?: InsightAccess) {
   }
   let partial = false;
   const gateway =
-    db.prepare(`SELECT seq,at,actor,model,requests,tokens,estimate,telemetry FROM subscription_receipts j
+    db.prepare(`SELECT seq,at,actor,model,requests,tokens,estimate,telemetry,${gatewayEvidence} FROM subscription_receipts j
     WHERE account=? AND identity IN ('api','attempt') AND at>=? AND at<? AND ${unindexedGatewayReceipt} ORDER BY at DESC LIMIT ?`);
   outer: for (const w of windows) {
     const { key, route, from, until } = w;
@@ -1067,13 +1075,12 @@ export function readInsights(query: InsightQuery, access?: InsightAccess) {
       requests: number;
       tokens: string;
       estimate: string | null;
-      telemetry: string | null;
-    }>) {
+    } & Parameters<typeof gatewayIdentity>[0]>) {
       if (facts.length >= cap) {
         partial = true;
         break outer;
       }
-      const m: RequestTiming | undefined = row.telemetry ? JSON.parse(row.telemetry) : undefined;
+      const identity = gatewayIdentity(row);
       facts.push({
         id: 'g' + row.seq,
         at: row.at,
@@ -1081,17 +1088,10 @@ export function readInsights(query: InsightQuery, access?: InsightAccess) {
         requests: row.requests,
         model: row.model,
         user: row.actor ?? undefined,
-        engine: m?.engine,
-        tools: m?.tools,
-        settled: m?.settled,
-        session: m?.native ?? undefined,
-        turn: m?.turn,
-        agent: m?.tab,
-        project: m?.project,
-        effort: m?.effort,
+        ...identity,
+        project: identity.timing?.project,
         tokens: JSON.parse(row.tokens),
         cost: row.estimate ? JSON.parse(row.estimate) : undefined,
-        timing: m,
       });
     }
     for (const { engine, row } of usageReceipts(w, () => {
@@ -1107,6 +1107,7 @@ export function readInsights(query: InsightQuery, access?: InsightAccess) {
         key,
         requests: 1,
         engine,
+        origin: row.origin,
         model: row.model ?? undefined,
         session: row.session,
         project: row.project,

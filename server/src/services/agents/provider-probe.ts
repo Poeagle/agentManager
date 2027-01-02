@@ -233,7 +233,7 @@ export function reconcileProbes(address: string, key: string, receipt?: ProbeRec
   for (const [item, token] of pendingProbes) {
     if (item.at < cutoff) pendingProbes.delete(item);
     else if (route && identity === token) {
-      recordApiReceipt('provider:' + route, item.at, '上游探测', undefined, item.model, item.tokens);
+      recordApiReceipt('provider:' + route, item.at, '上游探测', undefined, item.model, item.tokens, undefined, undefined, undefined, {origin:'系统探测'});
       pendingProbes.delete(item);
     }
   }

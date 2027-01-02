@@ -329,6 +329,8 @@ it.each(['pi', 'deepseek', 'opencode', 'freehand'])(
     await request('second');
     expect(getDb().prepare('SELECT requests,tokens->>\'$.total_tokens\' total FROM subscription_receipts').all())
       .toEqual([{requests:1,total:2003}]); // All three responses replay the same upstream ID.
+    expect(JSON.parse(getDb().prepare('SELECT telemetry FROM subscription_receipts').pluck().get() as string))
+      .toMatchObject({engine:agent,requestId:expect.any(String),tab:'tab',native:'first',origin:'平台内'});
     const calls = upstream.mock.calls.map(([url, init]) => {
       expect(String(url)).toBe('https://chatgpt.com/backend-api/codex/responses');
       const body = JSON.parse(init.body);
@@ -441,6 +443,8 @@ it('converts Claude requests with a scope-bound credential and refuses reuse aft
     });
     expect(getDb().prepare("SELECT requests,tokens->>'$.total_tokens' total FROM subscription_receipts").all())
       .toEqual([{requests:1,total:2003}]);
+    expect(JSON.parse(getDb().prepare('SELECT telemetry FROM subscription_receipts').pluck().get() as string))
+      .toMatchObject({engine:'claude',tab:'fixture',native:'test-native',project:'p',origin:'平台内'});
     deny();
     expect((await send(provider.authToken)).statusCode).toBe(403);
     await grant.close();

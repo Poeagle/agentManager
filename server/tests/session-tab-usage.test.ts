@@ -662,6 +662,7 @@ it('tracks Freehand calls and lifecycle boundaries across a rotation without cou
   q!.until=Date.now()+1;
   expect(read().timeline?.calls).toHaveLength(2);
   expect(minutes().count).toBe(2);
+  expect(by('turn').rows).toMatchObject([{engine:'freehand',origin:'平台内'}]);
   expect(minutes().summary).toMatchObject({cost:1.27,requests:4,total:800});
   expect(read().timeline?.events.map(e=>e.kind)).toContain('brief');
   getDb().prepare("UPDATE sessions SET project_id='other' WHERE id='life'").run();
@@ -770,7 +771,7 @@ it('recovers unique gateway tool counts only from the bound trace without moving
  const {mkdir}=await import('node:fs/promises');
  const {initSubscriptionUsage}=await import('../src/services/agents/codex/subscription-usage.js');
  const {recordApiReceipt}=await import('../src/services/agents/gateway-receipts.js');
- const {recoverTraceTools}=await import('../src/services/agent-timeline.js');
+ const {recoverTraceTools,repairTraceIdentity}=await import('../src/services/agent-timeline.js');
  initSubscriptionUsage(getDb());
  const native='acfe0000-0000-0000-0000-000000000098';
  tab('recover',native,null,'own','freehand');
@@ -789,4 +790,14 @@ it('recovers unique gateway tool counts only from the bound trace without moving
  expect(recoverTraceTools(ctx)).toBe(1);
  expect(recoverTraceTools(sessionAgentContext(getSession('recover')!))).toBe(0);
  expect(getDb().prepare(`SELECT telemetry->>'$.tools' FROM subscription_receipts ORDER BY seq`).pluck().all()).toEqual([1,null,null,null]);
+ const cwd=getDb().prepare("SELECT path FROM projects WHERE id='own'").pluck().get();
+ getDb().prepare('UPDATE subscription_receipts SET telemetry=NULL,cwd=?,account=?').run(cwd,'fixture');
+ expect(repairTraceIdentity()).toBe(1);
+ expect(repairTraceIdentity()).toBe(0);
+ expect(getDb().prepare(`SELECT telemetry->>'$.engine' FROM subscription_receipts ORDER BY seq`).pluck().all())
+   .toEqual(['freehand',null,null,null]);
+ expect(getDb().prepare(`SELECT sum(requests),sum(tokens->>'$.total_tokens') FROM subscription_receipts`).raw().get()).toEqual([4,88]);
+ getDb().prepare('UPDATE subscription_receipts SET telemetry=NULL').run();
+ await writeFile(dir+'/journal.jsonl',[...rows,model].map(x=>JSON.stringify(x)).join('\n')+'\n');
+ expect(repairTraceIdentity()).toBe(0);
 });

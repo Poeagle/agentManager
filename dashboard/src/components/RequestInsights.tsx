@@ -728,6 +728,7 @@ function RequestRows({ table }: { table: InsightReport }) {
                         {stamp(r.at)} {r.http}
                       </span>
                     )}
+                    {r.engineReason && <span>Agent · {r.engineReason}</span>}
                     {(['key', ...facets.filter((k) => k !== 'provider')] as const).map((k) => {
                       const id = r[k];
                       return id ? (
@@ -1030,6 +1031,7 @@ export function RequestInsights({
   else dimensions.push('account', 'model');
 
   dimensions.push('engine');
+  if (scope !== 'tab' && (filterOptions?.options.origin?.length || filters.origin?.length)) dimensions.push('origin');
   const selectable = dimensions.filter((k) => !locked[k]);
   const options = selectable.filter((key) => {
     if (filters[key]?.length === 1 && key !== rowSelection) return false;

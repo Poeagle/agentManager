@@ -9,14 +9,14 @@ export const insertReceipt = `INSERT INTO subscription_receipts(account,identity
 export const receiptDigest = (...parts:unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 
 export function recordApiReceipt(account:string, at:number, cwd:string, actor:string|undefined, model:string,
-  tokens:Record<string,number|null>, id?:string, estimate?:ReceiptCost, claudeSource?:string, telemetry?:Attribution & Partial<RequestTiming>){
+  tokens:Record<string,number|null>, id:string|undefined, estimate:ReceiptCost|undefined, claudeSource:string|undefined, telemetry:(Attribution & Partial<RequestTiming>) | {origin:'系统探测';status?:never}){
   try {
     // The bridge's message ID also appears in the native Claude transcript.
     const event=claudeSource && id ? 'claude:'+JSON.stringify([claudeSource,id]) : receiptDigest('response',id||randomUUID());
     getDb().prepare(`INSERT INTO subscription_receipts(account,identity,event,at,cwd,actor,model,requests,tokens,estimate,telemetry)
       VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(account,identity,event) DO NOTHING`).run(
       account,telemetry?.status && !Object.keys(tokens).length?'attempt':'api',event,at,cwd,actor??null,
-      model,1,JSON.stringify(tokens),estimate?JSON.stringify(estimate):null,telemetry?JSON.stringify(telemetry):null);
+      model,1,JSON.stringify(tokens),estimate?JSON.stringify(estimate):null,telemetry?JSON.stringify({origin:'平台内',...telemetry}):null);
   } catch {
     console.warn('Unable to persist shared API receipt');
   }
@@ -28,13 +28,34 @@ export const unindexedGatewayReceipt = `CASE WHEN event GLOB 'claude:*' THEN NOT
           AND r.request_id=json_extract(substr(j.event,8),'$[1]') AND r.inherited IS NOT 1
       ) ELSE 1 END`;
 
-type Attribution = {engine:string;tab?:string;native?:string|null;turn?:string;effort?:string;project?:string};
-export type RequestTiming = Attribution & {stream:boolean;tools?:number;settled?:boolean;ttft?:number;duration:number;http?:number;retry?:number;
+export type Attribution = {engine:string;requestId?:string;tab?:string;native?:string|null;turn?:string;effort?:string;project?:string};
+// Internal requests carry an engine snapshot; a customer key is never an engine.
+export type ForwardUsage = {cwd:string} & (
+  | {attribution:Attribution;actor?:string;customerKeyId?:never}
+  | {customerKeyId:string;actor?:never;attribution?:never}
+);
+export type RequestTiming = Attribution & {origin?:'平台内'|'系统探测'|'外部 API';stream:boolean;tools?:number;settled?:boolean;ttft?:number;duration:number;http?:number;retry?:number;
   status:'success'|'failed'|'interrupted'|'unknown';write?:number;logical?:string};
+
+// Only trusted receipt fields participate. Legacy probes and customer forwards used
+// reserved non-path labels; an account or model never identifies the calling engine.
+export function gatewayIdentity(row:{telemetry:string|null;actor:string|null;cwd:string;customer:number;bridge:number}) {
+  const timing:Partial<RequestTiming>|undefined=row.telemetry?JSON.parse(row.telemetry):undefined;
+  const engine=timing?.engine || (row.bridge?'claude':undefined);
+  const origin=row.customer || (!row.actor && row.cwd==='客户 API') ? '外部 API' :
+    !row.actor && row.cwd==='上游探测' ? '系统探测' :
+    timing?.origin ?? (row.actor || engine || timing?.tab ? '平台内' : '未确认');
+  const engineGroup=engine ?? (origin==='外部 API'||origin==='系统探测' ? origin :
+    timing?.origin || timing?.tab || timing?.status ? '归因异常' : '历史未记录');
+  return {origin,engine,engineGroup,timing,tools:timing?.tools,settled:timing?.settled,session:timing?.native??undefined,
+    turn:timing?.turn,agent:timing?.tab,effort:timing?.effort};
+}
+export const gatewayEvidence = `j.cwd,j.customer_key_id IS NOT NULL customer,j.event GLOB 'claude:*' bridge`;
 
 // Keep only numeric timing data, never the event, content or HTTP headers.
 export function requestTimer(account:string|undefined,at:number,cwd:string,actor:string|undefined,model:string,
   origin:Attribution,stream:boolean,claudeSource?:string) {
+  const attribution={...origin,requestId:origin.requestId??randomUUID()};
   let ttft:number|undefined,terminal=false,failed=false,settled=false;
   let tools:number|undefined;
   const indices=new Set<number>();
@@ -86,8 +107,8 @@ export function requestTimer(account:string|undefined,at:number,cwd:string,actor
       settled=true;
       const status=!http||http>=400||failed?'failed':!complete?'interrupted':
         terminal||received?'success':stream?'interrupted':'unknown';
-      recordApiReceipt(account,at,cwd,actor,model,received?.tokens??{},received?.id,received?.estimate,claudeSource,
-        {...origin,status,http,ttft,tools:status==='success'&&!invalid?tools:undefined,duration:Math.max(0,Date.now()-at),stream,retry,write:received?.write});
+      recordApiReceipt(account,at,cwd,actor,model,received?.tokens??{},received?.id??attribution.requestId,received?.estimate,claudeSource,
+        {...attribution,status,http,ttft,tools:status==='success'&&!invalid?tools:undefined,duration:Math.max(0,Date.now()-at),stream,retry,write:received?.write});
     },
   };
 }
