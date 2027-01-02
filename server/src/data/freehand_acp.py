@@ -26,7 +26,7 @@ class BridgeConnection(http.client.HTTPConnection):
             raise OSError("Unknown Freehand endpoint")
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(self.timeout)
-        self.sock.connect(os.path.join(os.environ["AGENT_BRIDGE"], "api.sock"))
+        self.sock.connect(os.path.join(bridge_dir(), "api.sock"))
 
 
 def bridge_opener(*, track=None, check_cancel=None):
@@ -54,7 +54,7 @@ def socket_messages_client(api_key, base_url, max_retries=0, timeout=300, google
     import httpx2
     if base_url != "http://127.0.0.1:8123" or google:
         raise OSError("Unknown Freehand endpoint")
-    transport = httpx2.HTTPTransport(uds=os.path.join(os.environ["AGENT_BRIDGE"], "api.sock"))
+    transport = httpx2.HTTPTransport(uds=os.path.join(bridge_dir(), "api.sock"))
     client = httpx2.Client(transport=transport, trust_env=False, follow_redirects=False, timeout=timeout)
     return anthropic.Anthropic(api_key=api_key, base_url=base_url, max_retries=0,
                                timeout=timeout, http_client=client)
@@ -714,16 +714,199 @@ def resume_provider(session, control, directory, options):
         session._atomic_write_json(config, saved)
 
 
-def run():
-    from freehand import acp, control, session
+# A worker shares imports, never the current session's environment or ACP ids.
+# Each logical connection has its own native Server, controller and broker.
+current_client = ContextVar('freehand_client')
 
-    install_managed_agent(control)
-    install_steering(acp, control)
 
-    remote, options = sys.argv[1], json.loads(sys.argv[2])
-    if options.get("provider") == "anthropic":
-        # The SDK requires a token. The private bridge discards all client credentials.
-        os.environ["FREEHAND_LOCAL_KEY"] = "local-transport"
+def bridge_dir():
+    client = current_client.get(None)
+    return client.directory if client else os.environ['AGENT_BRIDGE']
+
+
+def bind_client_threads(*modules):
+    from contextvars import copy_context
+
+    # Python 3.11 threads do not inherit ContextVars. Scope the change to the
+    # native modules creating turn, snapshot, MCP and cache-refresh threads.
+    class Threads:
+        def __getattr__(self, name):
+            return getattr(threading, name)
+
+        class Thread(threading.Thread):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self._client_context = copy_context()
+
+            def run(self):
+                self._client_context.run(super().run)
+
+    for module in modules:
+        module.threading = Threads()
+
+
+def install_shared_context(acp, control, session):
+    from types import SimpleNamespace
+    import subprocess
+    import tempfile
+    from freehand import acp_mcp, hooks, snapshots
+    from freehand.runtime import agent, auth, providers, pylaunch, shellenv
+
+    bind_client_threads(acp, control, session, agent, providers, acp_mcp, hooks, snapshots)
+
+    def environment():
+        client = current_client.get()
+        return dict(FREEHAND_HOME=str(client.home), TMPDIR=client.directory, AGENT_BRIDGE=client.directory)
+
+    # Never mutate process-global os.environ between turns. Even a late child
+    # of a closing session must keep its original directories and approvals.
+    auth.home = lambda: current_client.get().home
+    filter_env = shellenv.filter_env
+    shellenv.filter_env = lambda env, policy=None: filter_env({**env, **environment()}, policy)
+    acp_mcp.tempfile = SimpleNamespace(
+        mkdtemp=lambda prefix, dir: tempfile.mkdtemp(prefix=prefix, dir=bridge_dir())
+    )
+    acp_mcp.pylaunch = SimpleNamespace(
+        child_env=lambda: pylaunch.child_env({**os.environ, **environment()}),
+        module_command=lambda *_: [sys.executable, '-I', '-B', os.path.join(bridge_dir(), 'agent.py'), 'mcp'],
+    )
+
+    class HookProcesses:
+        def __getattr__(self, name):
+            return getattr(subprocess, name)
+
+        def run(self, *args, **kwargs):
+            kwargs['env'] = {**os.environ, **environment()}
+            return subprocess.run(*args, **kwargs)
+
+    hooks.subprocess = HookProcesses()
+    native = auth.api_opener
+
+    def opener(**kwargs):
+        client = current_client.get()
+        if client.direct:
+            return client.opener(native(**kwargs), kwargs.get('check_cancel'))
+        return bridge_opener(**kwargs)
+
+    def messages(*args, **kwargs):
+        client = current_client.get()
+        call = client.messages_client if client.direct else socket_messages_client
+        return call(*args, **kwargs)
+
+    install_overload_retry(providers)
+    providers.anthropic_client = messages
+    auth.api_opener = opener
+
+
+def run_shared(acp, control, session):
+    import queue
+    from pathlib import Path
+
+    # Descriptor 3 is inherited by the trusted interpreter only. Frames are
+    # <connection>:<kind><JSON>\n. Credentials never enter the ACP parser.
+    os.set_inheritable(3, False)
+    pipe = socket.socket(fileno=3)
+    write_lock = threading.Lock()
+    clients = {}
+
+    class Client(DirectChannel):
+        def __init__(self, identity, settings):
+            self.identity = identity
+            self.home = Path(settings['home'])
+            self.directory = settings['dir']
+            self.direct = settings['direct']
+            self.serial = 0
+            self.lock = threading.Lock()
+            self.inputs = queue.Queue(maxsize=18)
+            self.replies = queue.Queue(maxsize=1)
+            self.closed = threading.Event()
+
+        def write(self, kind, frame):
+            payload = json.dumps(frame, ensure_ascii=False).encode()
+            with write_lock:
+                pipe.sendall(self.identity + b':' + kind + payload + b'\n')
+
+        def send(self, frame, reply=False):
+            with self.lock:
+                if self.closed.is_set():
+                    raise OSError('Freehand connection closed')
+                self.write(b'D', frame)
+                if reply:
+                    return self.replies.get(timeout=15)
+
+        def run(self, settings):
+            current_client.set(self)
+            server = None
+            try:
+                if self.direct:
+                    self.launch = self.replies.get(timeout=15)
+                    if not self.launch or self.closed.is_set():
+                        return
+                options = settings['options']
+                prepare_resume(settings.get('remote'), options, session, control)
+                server = acp.Server(partial(self.write, b'A'), options)
+                while not self.closed.is_set():
+                    raw = self.inputs.get()
+                    if raw is None or self.closed.is_set():
+                        break
+                    server.receive(raw)
+            finally:
+                self.closed.set()
+                try:
+                    if server:
+                        server.close()
+                finally:
+                    self.launch = None
+                    clients.pop(self.identity, None)
+                    self.write(b'X', {})
+
+        def stop(self):
+            self.closed.set()
+            if self.inputs.empty():
+                self.inputs.put_nowait(None)
+            if self.direct and self.replies.empty():
+                self.replies.put_nowait(None)
+
+    limit = 16 * 1024 * 1024 + 128
+    try:
+        with pipe.makefile('rb') as reader:
+            while line := reader.readline(limit):
+                if not line.endswith(b'\n'):
+                    raise ValueError('Freehand frame too large')
+                identity, body = line.split(b':', 1)
+                kind, data = body[:1], body[1:]
+                client = clients.get(identity)
+                if kind == b'O':
+                    if client or len(clients) >= 64:
+                        raise ValueError('Invalid Freehand connection')
+                    settings = json.loads(data)
+                    client = clients[identity] = Client(identity, settings)
+                    client.thread = threading.Thread(target=client.run, args=(settings,), daemon=True)
+                    client.thread.start()
+                elif client:
+                    try:
+                        if kind == b'D':
+                            client.replies.put_nowait(json.loads(data))
+                        elif kind == b'A':
+                            client.inputs.put_nowait(data)
+                        else:
+                            client.stop()
+                    except queue.Full:
+                        client.stop()
+    finally:
+        # EOF may also mean the runner exited unexpectedly. Cancel tools and
+        # close native brokers before the interpreter exits.
+        remaining = list(clients.values())
+        for client in remaining:
+            client.stop()
+        deadline = time.monotonic() + 3
+        for client in remaining:
+            client.thread.join(max(0, deadline - time.monotonic()))
+        pipe.close()
+    return 0
+
+
+def prepare_resume(remote, options, session, control):
     # ACP load ignores launch overrides.
     if remote:
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", remote):
@@ -732,6 +915,24 @@ def run():
         if directory.is_symlink() or (directory / "config.json").is_symlink():
             sys.exit(1)
         resume_provider(session, control, directory, options)
+
+
+def run():
+    from freehand import acp, control, session
+
+    install_managed_agent(control)
+    install_steering(acp, control)
+
+    if sys.argv[1:] == ['shared']:
+        os.environ['FREEHAND_LOCAL_KEY'] = 'local-transport'
+        install_shared_context(acp, control, session)
+        return run_shared(acp, control, session)
+
+    remote, options = sys.argv[1], json.loads(sys.argv[2])
+    if options.get("provider") == "anthropic":
+        # The SDK requires a token. The private bridge discards all client credentials.
+        os.environ["FREEHAND_LOCAL_KEY"] = "local-transport"
+    prepare_resume(remote, options, session, control)
 
     if "AGENT_BRIDGE" in os.environ:
         return socket_run(acp, options)

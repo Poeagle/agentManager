@@ -1,17 +1,28 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { Duplex, Writable } from 'node:stream';
 import { AgentSubmissionError } from '../submission.js';
 
 export type Json = Record<string, any>;
-// Each process owns its framing state. Drivers normalize other JSONL protocols here.
+// Each connection owns its framing state. Drivers normalize other JSONL protocols here.
 export interface RpcCodec {
   encode(request: Json): Json;
   decode(record: Json): Json | undefined;
 }
-export type PrivateChannel = (pipe: import('node:stream').Duplex) => void;
-export type Program = { control?: PrivateChannel; command: string; args: string[]; env: Record<string, string>; codec?: RpcCodec; dispose?(): Promise<void> };
+export type PrivateChannel = (pipe: Duplex) => void;
+export type Program = {
+  /** Optional session-scoped JSONL stream. Ending it releases only this session. */
+  connect?(): Duplex;
+  control?: PrivateChannel;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  codec?: RpcCodec;
+  dispose?(): Promise<void>;
+};
 export class Rpc {
   private codec?: RpcCodec;
-  private child: ChildProcessWithoutNullStreams;
+  private child?: ChildProcessWithoutNullStreams;
+  private input: Writable;
   private exited: Promise<void>;
   private pending = new Map<
     number,
@@ -26,14 +37,19 @@ export class Rpc {
     onClose: () => void,
   ) {
     this.codec = program.codec;
-    this.child = spawn(program.command, program.args, {
+    const connection = program.connect?.() ?? spawn(program.command, program.args, {
       env: program.env,
       cwd,
       stdio: program.control ? ['pipe','pipe','pipe','pipe'] : 'pipe',
       detached: process.platform !== 'win32',
     });
-    if (program.control) program.control(this.child.stdio[3] as import('node:stream').Duplex);
-    this.child.stderr.resume();
+    const output = 'stdout' in connection ? connection.stdout : connection;
+    if ('stdin' in connection) {
+      this.child = connection;
+      program.control?.(connection.stdio[3] as Duplex);
+      connection.stderr.resume();
+      this.input = connection.stdin;
+    } else this.input = connection;
     const fail = () => {
       if (this.closed) return;
       this.closed = true;
@@ -45,16 +61,16 @@ export class Rpc {
       onClose();
     };
     this.exited = new Promise((resolve) =>
-      this.child.once('close', () => {
+      connection.once('close', () => {
         fail();
         resolve();
       }),
     );
-    this.child.on('error', fail);
-    this.child.stdin.on('error', fail);
-    this.child.stdout.on('error', fail);
+    connection.on('error', fail);
+    this.child?.stdin.on('error', fail);
+    this.child?.stdout.on('error', fail);
     let input = '';
-    this.child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+    output.setEncoding('utf8').on('data', (chunk: string) => {
       if (this.closed) return;
       input += chunk;
       if (input.length > 16 * 1024 * 1024) return fail();
@@ -91,9 +107,9 @@ export class Rpc {
     });
   }
   send(data: Json) {
-    if (this.closed || !this.child.stdin.writable || this.child.stdin.writableLength > 4 * 1024 * 1024)
+    if (this.closed || !this.input.writable || this.input.writableLength > 4 * 1024 * 1024)
       throw Error('Agent 通道不可写');
-    this.child.stdin.write(JSON.stringify(this.codec ? this.codec.encode(data) : { jsonrpc: '2.0', ...data }) + '\n');
+    this.input.write(JSON.stringify(this.codec ? this.codec.encode(data) : { jsonrpc: '2.0', ...data }) + '\n');
   }
   call(method: string, params: Json, timeout = method === 'initialize' ? 120000 : 45000, accept?: () => void) {
     return new Promise<Json>((resolve, reject) => {
@@ -108,12 +124,14 @@ export class Rpc {
     });
   }
   async stop() {
-    this.child.stdin.end();
+    this.input.end();
+    const child = this.child;
+    if (!child) return this.exited;
     const signal = (sig: NodeJS.Signals) => {
-      const pid = this.child.pid;
+      const pid = child.pid;
       if (!pid) return;
       try {
-        if (process.platform === 'win32') this.child.kill(sig);
+        if (process.platform === 'win32') child.kill(sig);
         else process.kill(-pid, sig);
       } catch {
         /* exited */

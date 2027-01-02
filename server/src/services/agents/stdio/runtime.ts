@@ -360,7 +360,9 @@ export class Runtime implements Events {
     clearTimeout(this.idleTimer);
     const dispose = this.disposeProgram;
     this.disposeProgram = undefined;
-    this.stopping = Promise.all([rpc?.stop(), gateway?.close(), dispose?.()]).then(() => {});
+    // Let the native session release its broker and file locks before removing
+    // the adapter's private runtime directory. Sibling connections may stay up.
+    this.stopping = Promise.all([rpc?.stop(), gateway?.close()]).then(() => {}).finally(dispose);
     try {
       await this.stopping;
     } finally {

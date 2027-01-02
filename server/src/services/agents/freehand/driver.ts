@@ -1,3 +1,4 @@
+import { connectFreehand } from './host.js';
 import { readCallTrace } from './call-trace.js';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -9,6 +10,7 @@ import {
   mkdtempSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -227,7 +229,7 @@ function macAccess(mode: ExecutionMode) {
 
 const steerMethod = '_octoally/steer';
 
-// ACP has one long-lived prompt per process. Bind the private request to its
+// Each ACP connection has one long-lived prompt. Bind the private request to its
 // actual wire ID and confirm synchronously, before the next stdout frame.
 export function freehandCodec(macMode?: ExecutionMode): RpcCodec {
   let access = macMode && macAccess(macMode);
@@ -380,23 +382,21 @@ export const freehand: Driver = {
       server.listen(join(dir, 'api.sock'));
       await once(server, 'listening');
       const python = join(venv, 'bin/python3');
-      const launch = [
-        remote ?? '',
-        JSON.stringify({
-          api_base: gateway.direct ? (gateway.messages ? gateway.url.replace(/\/v1$/, '') : gateway.url)
-            : gateway.messages ? origin : origin + '/v1',
-          model: gateway.model,
-          context_window: setup.contextWindow ?? null,
-          auth: gateway.messages ? 'api_key' : 'none',
-          api_key_env: gateway.messages ? 'FREEHAND_LOCAL_KEY' : null,
-          provider: gateway.messages ? 'anthropic' : gateway.chat ? 'openai-chat' : 'openai-responses',
-          request_max_retries: 0,
-          stream_max_retries: 0,
-          retry_budget_s: 0,
-          next_question: false,
-          request_user_input: false,
-        }),
-      ];
+      const options = {
+        api_base: gateway.direct ? (gateway.messages ? gateway.url.replace(/\/v1$/, '') : gateway.url)
+          : gateway.messages ? origin : origin + '/v1',
+        model: gateway.model,
+        context_window: setup.contextWindow ?? null,
+        auth: gateway.messages ? 'api_key' : 'none',
+        api_key_env: gateway.messages ? 'FREEHAND_LOCAL_KEY' : null,
+        provider: gateway.messages ? 'anthropic' : gateway.chat ? 'openai-chat' : 'openai-responses',
+        request_max_retries: 0,
+        stream_max_retries: 0,
+        retry_budget_s: 0,
+        next_question: false,
+        request_user_input: false,
+      };
+      const launch = [remote ?? '', JSON.stringify(options)];
       const env = {
         HOME: '/tmp',
         FREEHAND_HOME: '/profile',
@@ -412,14 +412,27 @@ export const freehand: Driver = {
         const entry = join(dir, 'agent.py');
         copyFileSync(script, entry);
         const user = userInfo();
+        const env = {
+          HOME: user.homedir, USER: user.username, LOGNAME: user.username,
+          SHELL: '/bin/bash', LANG: setup.env.LANG || 'C.UTF-8',
+          PATH: join(venv, 'bin') + ':' + setup.env.PATH, AGENT_PYTHON: python,
+        };
+        const {created_by_user_id: owner, project_id: projectId, agent_environment_id: binding} = context.session;
+        // Private workspaces and custom interpreters retain a dedicated process.
+        // executionMode already verified the submitting actor. The original
+        // context may have been created without an actor by a standby launch.
+        const share = root() === defaultRoot() && owner && projectId && binding;
+        const scope = share && JSON.stringify([
+          owner, projectId, project, binding, python, env, options, !!gateway.direct, statSync(script).mtimeMs,
+        ]);
         return {
+          connect: scope ? () => connectFreehand(
+            { scope, python, entry: script, project, env }, { home, dir, remote, options, direct: !!gateway.direct }, gateway.direct,
+          ) : undefined,
           control: gateway.direct, command: python, args: ['-I', '-B', entry, ...launch], codec: freehandCodec(mac ? 'host' : undefined), dispose,
           env: {
             ...(gateway.direct && { OCTO_MODEL_FD: '3' }),
-            HOME: user.homedir, USER: user.username, LOGNAME: user.username,
-            SHELL: '/bin/bash', LANG: setup.env.LANG || 'C.UTF-8',
-            PATH: join(venv, 'bin') + ':' + setup.env.PATH,
-            FREEHAND_HOME: home, TMPDIR: dir, AGENT_PYTHON: python, AGENT_BRIDGE: dir,
+            ...env, FREEHAND_HOME: home, TMPDIR: dir, AGENT_BRIDGE: dir,
           },
         };
       }

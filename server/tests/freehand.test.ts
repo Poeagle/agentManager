@@ -107,6 +107,7 @@ it('runs an administrator’s own project on the host with a private bridge and 
     expect(JSON.parse(program.args.at(-1)!)).toMatchObject({context_window:256000,provider:'anthropic',
       api_base:'http://127.0.0.1:8123',api_key_env:'FREEHAND_LOCAL_KEY'});
     expect(program.command).toBe(join(realpathSync(venv),'bin/python3'));
+    expect(program.connect).toBeUndefined();
     expect(JSON.stringify(program)).not.toMatch(/model-fixture|PRIVATE_SERVER_VALUE/);
     local.listen(0,'127.0.0.1');
     await once(local,'listening');
@@ -280,6 +281,7 @@ it.runIf(mac || (process.platform === 'linux' && existsSync('/usr/bin/bwrap')))(
         freehand.program({ ...setup, context: { ...context, projectPath: db.dir } }),
       ).rejects.toThrow('平台数据');
       program = await freehand.program(setup);
+      expect(program.connect).toBeUndefined();
       expect(JSON.parse(program.args.at(-1)!)).toMatchObject({context_window:null});
       const grants = mac
         ? program.args.filter(value => /^WORKTREE_\d+=/.test(value)).map(value => value.slice(value.indexOf('=') + 1))
@@ -568,3 +570,112 @@ it('checks managed dependencies separately on Linux and macOS',()=>{
     }
   } finally {db.cleanup();}
 });
+
+it('shares a trusted project worker while keeping each Freehand ACP connection, receipt and close independent', async () => {
+  const { Rpc } = await import('../src/services/agents/stdio/rpc.js');
+  const db = createTestDatabase();
+  const clients = new Set<InstanceType<typeof Rpc>>();
+  const programs: Awaited<ReturnType<typeof freehand.program>>[] = [];
+  const pids = new Set<number>();
+  try {
+    const project = join(db.dir, 'project'),
+      runtime = join(db.dir, 'runtime');
+    mkdirSync(project);
+    mkdirSync(join(runtime, 'bin'), { recursive: true });
+    vi.stubEnv('AGENTMANAGER_FREEHAND_HOME', runtime);
+    writeFileSync(join(runtime, 'bin/freehand'), '');
+    const python = execFileSync('python3', ['-IB', '-c', 'import sys; print(sys.executable)'], {
+      encoding: 'utf8',
+    }).trim();
+    writeFileSync(
+      join(runtime, 'bin/python3'),
+      `#!/bin/sh\nexec "${python}" -IB "${process.cwd()}/tests/helpers/freehand-host.py" "$@"\n`,
+      { mode: 0o700 },
+    );
+    const open = async (tab: string, binding = 'provider:A', owner = 'owner', projectId = 'project') => {
+      const home = join(db.dir, tab);
+      mkdirSync(home, { recursive: true });
+      const context = agentContext(
+        {
+          id: tab,
+          agent_id: 'freehand',
+          project_id: projectId,
+          project_path: project,
+          agent_environment_id: binding,
+          created_by_user_id: owner,
+        },
+        { actorUserId: owner },
+      );
+      const receipts: string[] = [];
+      const updates: string[] = [];
+      const program = await freehand.program({
+        context,
+        home,
+        executionMode: 'host',
+        env: { PATH: process.env.PATH },
+        gateway: {
+          model: 'test',
+          url: 'https://example.invalid/v1',
+          direct(pipe: import('node:stream').Duplex) {
+            pipe.write(JSON.stringify({ label: tab }) + '\n');
+            pipe.setEncoding('utf8').on('data', (data) => {
+              receipts.push(JSON.parse(data).label);
+              pipe.write('{}\n');
+            });
+          },
+        },
+        active: () => true,
+      } as unknown as Setup);
+      programs.push(program);
+      const rpc = new Rpc(
+        program,
+        project,
+        (_, p) => updates.push(p.sessionId),
+        () => {},
+      );
+      clients.add(rpc);
+      const { pid } = await rpc.call('initialize', {}, 4000);
+      pids.add(pid);
+      return { rpc, pid, receipts, updates };
+    };
+    const [a, b, c] = await Promise.all([open('tab-a'), open('tab-b'), open('tab-c', 'provider:B')]);
+    expect(a.pid).toBe(b.pid);
+    expect(b.pid).not.toBe(c.pid);
+    expect((await open('other-user', 'provider:A', 'other')).pid).not.toBe(a.pid);
+    expect((await open('other-project', 'provider:A', 'owner', 'other')).pid).not.toBe(a.pid);
+    const prompt = (client: typeof a, sessionId: string) => client.rpc.call('session/prompt', { sessionId }, 3000);
+    const [first, second] = await Promise.all([prompt(a, 'tab-a'), prompt(b, 'tab-b')]);
+    expect(first).toMatchObject({ home: 'tab-a', label: 'tab-a' });
+    expect(second).toMatchObject({ home: 'tab-b', label: 'tab-b' });
+    expect(a.receipts).toEqual(['tab-a']);
+    expect(b.receipts).toEqual(['tab-b']);
+    expect(a.updates).toEqual(['tab-a']);
+    expect(b.updates).toEqual(['tab-b']);
+    const wait = a.rpc.call('session/prompt', { sessionId: 'tab-a', wait: true }, 3000);
+    const accepted = vi.fn();
+    await freehand.steer!(a.rpc, 'follow', [], accepted);
+    expect(accepted).toHaveBeenCalledTimes(1);
+    freehand.cancel!(a.rpc, 'tab-a');
+    await expect(wait).resolves.toMatchObject({ stopReason: 'cancelled' });
+    await a.rpc.stop();
+    clients.delete(a.rpc);
+    expect(await prompt(b, 'tab-b')).toEqual(second);
+    const resumed = await open('tab-a');
+    expect(resumed.pid).toBe(b.pid);
+    expect(await prompt(resumed, 'tab-a')).toEqual(first);
+    const extra = await Promise.all(Array.from({ length: 7 }, (_, i) => open(`extra-${i}`)));
+    expect(extra.filter((item) => item.pid === b.pid)).toHaveLength(6);
+    const overflow = extra.find((item) => item.pid !== b.pid)!;
+    expect(overflow.pid).not.toBe(c.pid);
+    await expect(b.rpc.call('crash', {}, 3000)).rejects.toMatchObject({ submission: 'unknown' });
+    await expect(resumed.rpc.call('initialize', {}, 3000)).rejects.toThrow();
+    expect((await open('tab-d')).pid).toBe(overflow.pid);
+    expect(await prompt(c, 'tab-c')).toMatchObject({ home: 'tab-c' });
+  } finally {
+    await Promise.all([...clients].map((client) => client.stop()));
+    await Promise.all(programs.map((program) => program.dispose?.()));
+    vi.unstubAllEnvs();
+    db.cleanup();
+    for (const pid of pids) expect(() => process.kill(pid, 0)).toThrow();
+  }
+}, 15000);

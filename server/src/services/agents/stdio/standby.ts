@@ -17,7 +17,7 @@ interface Slot {
   timer: NodeJS.Timeout;
 }
 
-// Each blank owns a CLI process, an isolated home and a gateway. Never share
+// Each blank owns a logical connection, an isolated home and a gateway. Never share
 // them between an unbound creation and an existing tab's replacement.
 export function stdioStandby(
   id: string,
