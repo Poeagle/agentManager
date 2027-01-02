@@ -426,6 +426,7 @@
   .ranking-toolbar .ranking-period button { padding-inline: 5px; font-size: var(--text-ui-12); }
   /* Keep the name out of the table's intrinsic width so only it can ellipsize. */
   .account-ranking .ci-group-label { --tree-indent: 10px; gap: 3px; width: 0; min-width: 100%; font-weight: 400; }
+  .account-ranking :is(.ci-group-title, .ci-count, .ranking-activity time) { line-height: 1.25; }
   .account-ranking .ci-group-title { white-space: nowrap; max-width: 100%; }
   .account-ranking .ci-badged-name { flex-wrap: wrap; gap: 2px 4px; }
   .account-ranking .ci-name-badge { font-size: var(--text-ui-10); padding: 0 2px; }
@@ -543,7 +544,7 @@
   .personal-ranking .phone-ranking-table :is(th, td) { font-size: var(--text-ui-12); }
   .personal-ranking .phone-ranking-table thead th,
   .personal-ranking .ci-group-label, .personal-breakdown { font-size: var(--text-ui-11); }
-  .personal-ranking .phone-ranking-table tr > :nth-child(n+3) { padding-left: clamp(5px, 2vw, 10px); }
+  .personal-ranking .phone-ranking-table tr > :nth-child(n+3) { padding-left: 4px; }
 }
 .personal-breakdown {
   display: flex;
@@ -1567,7 +1568,8 @@
   .api-ranking > header, .api-ranking > header + div { padding-inline: 8px; }
   .api-ranking > header > button { width: 34px; height: 34px; }
   .api-ranking .ranking-report { min-height: 100px; }
-  .api-ranking .ranking-hours .table-wrap { flex: 1 1 100px; }
+  .api-ranking .ranking-hours .table-wrap { flex: 1 1 100px; padding-inline-end: 1px; }
+  .api-ranking .ranking-hours .phone-ranking-table :is(td,th) { padding-inline: 2px; }
   .api-ranking .table-wrap { min-height: 0; border: 0; border-radius: 0; }
   .api-ranking .phone-ranking-table tr :is(th,td) { padding: 7px 4px; font-size: clamp(11px,3.3vw,13px); }
   .api-ranking .api-totals tr :is(th,td) { padding-block: 5px; }

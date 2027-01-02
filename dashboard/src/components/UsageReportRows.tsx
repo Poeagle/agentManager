@@ -37,7 +37,7 @@ function UsageCostCell({row}:{row:Metrics}){
  return <td className="ci-usage-cost" data-field-description={usageFieldDescriptions.cost}
   title={row.usd_references?.map(r=>(r.reason==='spark'?'Spark':'缺少模型名')+' 参考 '+r.model+' · '+r.requests+' 笔').join('，')||(partialMoney(row)?'部分请求无法估价，额度按已知金额分摊。括号内为同期每百分点的参考金额。':usageFieldDescriptions.cost)}>
   {(amount!==null||quota!==null)&&<div>
-   <span>{amount===null?'—':<>{metricText(quotaDollars(amount,formatApiCost(amount,'USD')),metricColor('amount',amount))}{row.usd_references?.length?' 估':''}{partialMoney(row)&&' *'}</>}</span>
+   <span>{amount===null?'—':<>{metricText(quotaDollars(amount,formatApiCost(amount)),metricColor('amount',amount))}{row.usd_references?.length?' 估':''}{partialMoney(row)&&' *'}</>}</span>
    <span> | </span><span>{metricText(quota===null?'—':quotaNumber(quota), metricColor('quota',quota))}</span>
    <span className="ci-point-price"> ({metricText(ratio!==null&&Number.isFinite(ratio)?quotaDollars(ratio,numeric(ratio)):'—', metricColor('amount',ratio))})</span>
   </div>}

@@ -281,6 +281,11 @@ export function readTabRequestUsageReport(db: Database.Database, scope: TabUsage
   // A local-day bucket can feed any coarser dimension. Hourly views
   // still need individual receipt times (including repeated DST hours).
   let source=usageFactsSql(db,query.view==='hour'?'hour':'grouped');
+  // The current journal wins after a failed switch/rollback. Do not project
+  // these settlements into account usage, which already has the API receipts.
+  source+=` UNION ALL SELECT h.source,j.value,j.value->>'$.tool_calls',j.value->>'$.item_at',
+    j.value->>'$.requests',j.value->>'$.tool_rounds' FROM retained_usage_turns h CROSS JOIN json_each(h.turns) j
+    WHERE h.tab=@tab AND h.project IS @project AND h.owner IS @owner AND h.source<>@current`;
   if (turns?.length) {
     params.turns=JSON.stringify(turns);
     source+=` UNION ALL SELECT @current,value,json_extract(value,'$.tool_calls'),json_extract(value,'$.item_at'),

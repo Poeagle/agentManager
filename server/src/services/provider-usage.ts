@@ -132,7 +132,7 @@ export function readProviderUsage(db:Database.Database,agent:string,environments
   const now=new Date(),date=new Intl.DateTimeFormat('sv-SE',{timeZone:timezone}).format(now);
   const reader=hourReader(db,timezone);
   const dimension=query.dimension??granularity;
-  const from=boundary(query.from??'',dimension),to=boundary(query.to??'',dimension,true);
+  const from=query.from??'',to=query.to??'';
   const scope={agent,environments:JSON.stringify(environments)};
   const snapshot=db.transaction(()=>{
     const rows=providerSources(db,scope);
@@ -183,7 +183,7 @@ export function readProviderUsage(db:Database.Database,agent:string,environments
           addMetrics(item.metrics,metrics);
         }
       }
-      const range={from:from||boundary(first,dimension),to:to||boundary(last,dimension,true)};
+      const range={from:from||first,to:to||last};
       const leaves=[...items.values()];
       const page=groupPage(leaves,{...query,dimension},range,version);
       const legacy=query.dimension?[]:leaves.sort((a,b)=>(b.hour??b.date).localeCompare(a.hour??a.date)).map(({metrics,model,...leaf})=>

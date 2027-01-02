@@ -1,4 +1,4 @@
-import {apiTariffAt,pricingSnapshot,tokenPrice,estimateBandCost} from '../model-pricing.js';
+import {bundledModelRecords,apiTariffAt,pricingSnapshot,tokenPrice,estimateBandCost} from '../model-pricing.js';
 
 /** Current-rate equivalent, not an invoice or historical price reconstruction.
  * Source: https://learn.chatgpt.com/docs/pricing (verified 2026-11-22).
@@ -77,6 +77,12 @@ export function receiptPlan(model:string|null,tier:string|null,now:number){
  if(!model)return null;
  const api=(!tier||['default','standard','fast','priority'].includes(tier))&&apiTariffAt(model.startsWith('grok-')?'xai':'openai',model,now,tier);
  if(api)return {bands:api.bands};
+ // Before the first sync a flat credit equivalent loses the long-input tier.
+ if((!tier||tier==='default'||tier==='standard')&&!pricingSnapshot('openai',now)){
+  const item=bundledModelRecords.find(row=>row.catalog==='openai'&&row.model===model);
+  const bands=item?.pricing?.bands;
+  if(item?.updated_at&&Date.parse(item.updated_at)<=now&&item.pricing?.currency==='USD'&&bands&&bands.length>1&&bands.every(b=>b.min_input_tokens!=null))return {bands};
+ }
  const rate=creditRate(model),multiplier=speedMultiplier(model,tier,'credits',now);
  return rate&&multiplier!==null?{bands:[{rates:rate.rates}],multiplier,divisor:CREDITS_PER_USD}:null;
 }

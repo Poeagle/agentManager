@@ -1,4 +1,4 @@
-import {receiptCostBreakdown,tokenColumns} from '../../../db/statistics-storage.js';
+import {receiptDimensions,receiptCostBreakdown,tokenColumns} from '../../../db/statistics-storage.js';
 import {apiUsageHistory,type UsageWindow} from '../api-usage-history.js';
 import {receiptLookup} from './usage-partitions.js';
 import {registerUsageLedger,ledgerMatch} from './usage-sources.js';
@@ -71,7 +71,7 @@ function claudeEnvironment(route:string){
 
 // A rotation may split an hour. Use the original receipt and its recorded
 // tariff, never a current model price or an entire hourly bucket.
-function* windowReceipts(window:UsageWindow,agent:'codex'|'claude',onGap:(at:number)=>void){
+export function* windowReceipts(window:UsageWindow,agent:'codex'|'claude',onGap:(at:number)=>void){
   const {route,from,until}=window;
   const db=registerUsageLedger(getDb());
   const codex=agent==='codex';
@@ -79,7 +79,7 @@ function* windowReceipts(window:UsageWindow,agent:'codex'|'claude',onGap:(at:num
   const environment=codex?account:claudeEnvironment(route);
   const sources=providerSources(db,{agent,environments:JSON.stringify([environment])});
   if(!sources.length)return;
-  const rows=db.prepare(`SELECT r.at_ms at,r.amount,r.details,${tokenColumns.map(k=>'r.'+k)},
+  const rows=db.prepare(`SELECT r.request_id id,r.at_ms at,r.amount,r.details,${tokenColumns.map(k=>'r.'+k)},
       t.shape->>'$.dimensions.model' model,t.shape->>'$.cost.unit' unit,
       ${codex?'l.cwd AS cwd, l.event_id IS NOT NULL':'NULL AS cwd, 1'} AS verified
     FROM session_statistics_sources s CROSS JOIN statistics_receipts r USING(source)
@@ -89,13 +89,14 @@ function* windowReceipts(window:UsageWindow,agent:'codex'|'claude',onGap:(at:num
       AND t.shape->>'$.cost.basis'='api'`);
   for(const source of sources){
     for(const row of rows.iterate({source:source.source,from,until,account,route}) as Iterable<{
-      at:number;model:string|null;cwd:string|null;verified:number;details:Buffer;unit:string;amount:number|null
+      id:string;at:number;model:string|null;cwd:string|null;verified:number;details:Buffer;unit:string;amount:number|null
     } & Record<string,unknown>>){
       if(!row.verified){onGap(row.at);continue;}
       const tokens=Object.fromEntries(tokenColumns.map(k=>[k,row[k] as number|null]));
       const cost= row.unit==='USD'||row.unit==='CNY' ? {unit:row.unit,amount:row.amount,
         basis:'api' as const,complete:row.amount!=null,breakdown:receiptCostBreakdown(row.details)}:null;
-      yield {at:row.at,cwd:row.cwd??source.cwd??'',model:row.model,tokens,cost};
+      const meta=source as typeof source & {native_id?:string;binding_tab?:string};
+      yield {...receiptDimensions(row.details),source:source.source,id:row.id,session:meta.native_id,agent:meta.binding_tab,project:source.project??undefined,at:row.at,cwd:row.cwd??source.cwd??'',model:row.model,tokens,cost};
     }
   }
 }

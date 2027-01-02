@@ -91,7 +91,7 @@ function SessionAccountStatus({session, phone, status, report, children}: {sessi
   const restricted=user?.role==='admin' && (access.isError || !hasPermission(access.data,'agent_api'));
   const name = phone ? status?.name || session.agent_account_label : session.agent_account_label || status?.name;
   const amount = status?.value?.replace(/^余额 /, '') ?? (report?.mode==='quota'?'—':undefined);
-  const pointLabel = status?.pointAmount && '本轮每点额度预估 ' + status.pointAmount + ' USD';
+  const pointLabel = status?.pointAmount && '本轮每点额度预估 ' + status.pointAmount;
   const point = status?.pointAmount && <span>{metricText(status.pointAmount, metricColor('amount',Number(status.pointAmount)))}</span>;
   const desktop = <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 text-ui-11 tabular-nums"
     title={[status?.title ?? name, pointLabel].filter(Boolean).join('\n')}>

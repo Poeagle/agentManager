@@ -70,8 +70,8 @@ test('shows Agent-specific settings for Codex and Claude', async ({ page }) => {
   const catalog = page.getByRole('table', { name: '模型资料' });
   const gptRow = catalog.getByRole('row', { name: /gpt-6\.2-sol/ });
   const inputRates = gptRow.locator('td').nth(3).locator('.agent-model-price-line');
-  await expect(inputRates).toHaveText(['$2输入 ≤272K', '$4输入 >272K']);
-  for (const rate of ['$15', '$0.2']) await expect(gptRow.getByText(rate, {exact: true})).toBeVisible();
+  await expect(inputRates).toHaveText(['2输入 ≤272K', '4输入 >272K']);
+  for (const rate of ['15', '0.2']) await expect(gptRow.getByText(rate, {exact: true})).toBeVisible();
   await expect(navigation.getByText('3 个模型')).toBeVisible();
   const vendor = catalog.getByRole('button',{name:'收起厂商 OpenAI'});
   const longModel = catalog.getByText('long-model-vision-preview-2026-10',{exact:true});
@@ -103,7 +103,7 @@ test('shows Agent-specific settings for Codex and Claude', async ({ page }) => {
       await gptRow.getByRole('button',{name:/查看模型/}).click();
       const detail=page.getByRole('dialog',{name:/gpt-6.2-sol 模型资料/});
       await expect(detail).toContainText('输入 >272K');
-      await expect(detail).toContainText('$0.2');
+      await expect(detail).toContainText('0.2');
       await expect(detail).toContainText('更新时间');
       await detail.getByRole('button',{name:/关闭/}).click();
     }
@@ -112,7 +112,7 @@ test('shows Agent-specific settings for Codex and Claude', async ({ page }) => {
       expect(Math.abs(tabBox!.y + tabBox!.height / 2 - refreshBox!.y - refreshBox!.height / 2)).toBeLessThan(2);
     }
     expect(refreshBox!.x + refreshBox!.width).toBeLessThanOrEqual(width);
-    if(width>1000)await expect(gptRow.getByText('$0.2', {exact: true})).toBeVisible();
+    if(width>1000)await expect(gptRow.getByText('0.2', {exact: true})).toBeVisible();
   }
   await refreshButton.click();
   await expect(catalog.getByText('gemini-new')).toBeVisible();
@@ -245,6 +245,46 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     await expect(group).toContainText('通用模型');
     await group.getByRole('button',{name:'更新 研发组 的余额和用量'}).click();
     await expect(group).toContainText('86.25');
+    const analysis=page.getByRole('dialog',{name:'上游请求分析'});
+    await group.getByRole('button',{name:'分析',exact:true}).first().click();
+    await expect(analysis.getByText('所选范围内没有请求')).toBeVisible();
+    const at=Date.now()-80000;
+    await page.route('**/api/agent-management/upstreams/insights?**',async route=>{
+      const params=new URL(route.request().url()).searchParams;
+      const base={requests:1,input:150,read:140,output:20,total:170,hit:93.33,cost:.000138,priced:1,timed:1,unknown:0,p95:200};
+      const points=[0,10000,70000].map(t=>({...base,at:at+t,until:at+t+1})).filter(p=>p.at>=Number(params.get('from'))&&p.at<Number(params.get('until')));
+      await route.fulfill({json:{summary:base,points,options:{session:['session-A']},keys:[{id:keyId,name:'研发组',upstream:'模拟'}],comparison:[],rows:points.map(p=>({...p,id:String(p.at),key:keyId,session:'session-A'})),count:points.length,page:1,interval:params.get('interval')==='day'?'day':'request',timezone:'Asia/Shanghai'}});
+    });
+    await analysis.getByRole('button',{name:'刷新',exact:true}).click();
+    const plotArea=analysis.getByRole('slider');
+    await expect(plotArea).toBeVisible();
+    await analysis.getByLabel('原生会话').selectOption('session-A');
+    await expect(analysis.locator('tbody tr')).toHaveCount(3);
+    const insightBounds=(await plotArea.boundingBox())!;
+    await plotArea.click({position:{x:insightBounds.width/7,y:30}});
+    await expect(analysis.locator('tbody tr')).toHaveCount(1);
+    await expect(analysis.locator('tbody')).toContainText(String(at+10000));
+    await analysis.getByRole('button',{name:'费用',exact:true}).click();
+    await expect(analysis.locator('tbody')).toContainText('0.000138');
+    await expect(analysis.getByText('按自然日对账')).toHaveCount(0);
+    const before=page.viewportSize()!;
+    await page.setViewportSize({width:390,height:750});
+    await analysis.getByRole('button',{name:/时间范围/}).click();
+    const picker=page.getByRole('dialog',{name:'选择时间范围'});
+    const pos=(await picker.boundingBox())!;
+    expect(pos.x+pos.width).toBeLessThanOrEqual(390);
+    await picker.getByRole('button',{name:'近 7 天'}).click();
+    await expect(analysis.locator('tbody tr')).toHaveCount(3);
+    await expect(analysis.getByRole('button',{name:'下一页'})).toBeInViewport();
+    await analysis.getByLabel('原生会话').selectOption('');
+    await analysis.getByRole('button',{name:/时间范围/}).click();
+    await picker.getByRole('button',{name:'全部历史'}).click();
+    await analysis.getByRole('button',{name:'按自然日对账'}).click();
+    const bills=analysis.getByRole('table',{name:'每日对账'});
+    await expect(bills).toContainText('0.04×');
+    await expect(bills).not.toContainText('USD');
+    await analysis.getByRole('button',{name:'关闭上游请求分析'}).click();
+    await page.setViewportSize(before);
     const viewButton=group.getByRole('button',{name:'查看 研发组 上游用量'});
     await page.mouse.move(0,0);
     const tableArea=async (name:string) => {
@@ -259,7 +299,7 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     await tableArea('api-wide');
     const keys=group;
     const row=keys.getByRole('row').filter({has:page.getByRole('button',{name:'编辑 Key 研发组'})});
-    await expect(row.getByRole('cell',{name:'$1.55',exact:true})).toBeVisible();
+    await expect(row.getByRole('cell',{name:'1.55',exact:true})).toBeVisible();
     for (const width of [1550,1280]){
       await page.setViewportSize({width,height:850});
       expect(await keys.locator(':scope > thead .smart-table-sort span').evaluateAll(labels=>labels.filter(label=>label.scrollWidth>label.clientWidth+1).map(label=>label.textContent))).toEqual([]);
@@ -290,7 +330,7 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     const today=overview.getByRole('row').filter({hasText:'今日'});
     await expect(today).toContainText('80.2%');
     await expect(today.locator('[data-metric=cacheReadTokens]')).toHaveText('929.95K (0.20)');
-    await expect(today.locator('[data-metric=actualCost]')).toHaveText('$1.55');
+    await expect(today.locator('[data-metric=actualCost]')).toHaveText('1.55');
     expect(await overview.evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBeLessThanOrEqual(1);
     await page.screenshot({path:testInfo.outputPath('shared-usage.png')});
     const daily=details.getByRole('tab',{name:'每日用量'});
@@ -305,14 +345,14 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     await page.screenshot({path:testInfo.outputPath('key-daily.png')});
     const plot=details.getByRole('slider');
     await expect(plot).toHaveAttribute('aria-valuemax','30');
-    await expect(plot).toHaveAttribute('aria-valuetext','2026-12-30 · $0.75');
+    await expect(plot).toHaveAttribute('aria-valuetext','2026-12-30 · 0.75');
     const bounds=(await plot.boundingBox())!;
     await page.mouse.move(bounds.x+bounds.width*20.5/30,bounds.y+40);
     await page.mouse.down();
     await page.mouse.move(bounds.x+bounds.width*24.5/30,bounds.y+40,{steps:6});
     await page.mouse.up();
     await expect(days.getByRole('row')).toHaveCount(6);
-    await expect(details.getByRole('region',{name:'消耗趋势'})).toContainText('峰值 $1.30 · 2026-12-24');
+    await expect(details.getByRole('region',{name:'消耗趋势'})).toContainText('峰值 1.30 · 2026-12-24');
     await details.getByRole('button',{name:/Token 总量/}).click();
     await expect(details.getByRole('slider')).toHaveAttribute('aria-valuetext','2026-12-25 · 364.5K');
     await expect(days.getByRole('row')).toHaveCount(6);
@@ -322,7 +362,7 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     await expect(days.getByRole('row')).toHaveCount(31);
     const oldest=days.getByRole('row').last();
     await oldest.getByText('2026-12-01').scrollIntoViewIfNeeded();
-    await expect(oldest.getByRole('cell',{name:'$0.00',exact:true})).toHaveCount(2);
+    await expect(oldest.getByRole('cell',{name:'0.00',exact:true})).toHaveCount(2);
     await expect(days.getByRole('columnheader',{name:'日期'})).toBeInViewport({ratio:1});
     await page.keyboard.press('Escape');
     await expect(viewButton).toBeFocused();
@@ -424,7 +464,7 @@ test('shares a single header and one line per upstream and Key across mixed prot
   await expect(rows.nth(4).getByRole('button',{name:/收起上游/})).toHaveText('deepseek');
   await expect(rows.first().getByRole('cell')).toHaveCount(1);
   await expect(rows.nth(1)).toContainText('2.18K');
-  await expect(rows.nth(1)).toContainText('$13.0768');
+  await expect(rows.nth(1)).toContainText('13.0768');
   for(const [index,wire] of [[1,'Responses'],[2,'Claude'],[3,'Gemini'],[5,'Chat']] as const){
     await expect(rows.nth(index).getByRole('cell').nth(1)).toHaveText(wire);
   }
@@ -443,7 +483,7 @@ test('shares a single header and one line per upstream and Key across mixed prot
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:1550,height:840});
   await page.evaluate(()=>document.fonts.ready);
-  await expect(rows.nth(1)).toContainText('$165.1428');
+  await expect(rows.nth(1)).toContainText('165.1428');
   const unavailable=table.getByRole('button',{name:'更新 gemini 的余额和用量'});
   await expect(unavailable).toHaveText('不支持');
   await expect(unavailable).toHaveAccessibleDescription('该 Provider 未声明余额接口');

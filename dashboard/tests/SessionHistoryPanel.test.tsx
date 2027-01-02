@@ -94,7 +94,7 @@ it('shows lifetime usage in sortable columns without the account and handles mis
   expect(within(table).getAllByRole('row')[1]).toBe(row);
 });
 
-it('sums CNY and USD amounts for lifetime usage', async () => {
+it('separates CNY and USD amounts for lifetime usage', async () => {
   records = [{ ...ended, recorded_usage:{
     tokens:{total_tokens:100,input_tokens:90,cached_input_tokens:40,output_tokens:10},
     requests:1,tool_calls:0,tool_rounds:0,complete:true,cost:null,
@@ -102,7 +102,7 @@ it('sums CNY and USD amounts for lifetime usage', async () => {
   }}];
   await mount();
   const row = screen.getByRole('button',{name:'已关闭的会话',exact:true}).closest('tr')!;
-  expect(within(row).getAllByRole('cell')[2]).toHaveTextContent('100 (3.00)');
+  expect(within(row).getAllByRole('cell')[2]).toHaveTextContent('100 (2.00 / 1.00)');
 });
 
 describe('project session deletion', () => {

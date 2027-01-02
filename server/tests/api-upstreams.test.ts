@@ -1158,3 +1158,19 @@ it.each([
   expect(request).toHaveBeenCalledOnce();
   expect(String(request.mock.calls[0][0])).toBe(expected + '/chat/completions');
 });
+it('reads a real Key via admin insights, filters by native session and denies ordinary users',async()=>{
+  (await import("../src/services/agents/codex/subscription-usage.js")).initSubscriptionUsage(getDb());
+  const {recordApiReceipt}=await import('../src/services/agents/gateway-receipts.js');
+  const saved=await write({action:'save_key',name:'analytics',apiKey:'fixture-visible-only-on-write',baseUrl:upstream.baseUrl,fields:{protocol:'responses',models:['m']}});
+  const id=saved.json().keyId,at=Date.now();
+  expect(id).toBeTruthy();
+  for(const session of ['n','n','other'])recordApiReceipt('provider:'+id,at,'/private',admin,'m',{input_tokens:10,total_tokens:14},session,undefined,undefined,
+    {engine:'pi',native:session,stream:true,status:'success',duration:250,ttft:25});
+  const read=(actor:string,suffix='')=>app.inject({url:`/api/agent-management/upstreams/insights?key=${id}&session=n${suffix}`,headers:{cookie:'agentmanager_session='+createSession(actor)}});
+  expect((await read(user)).statusCode).toBe(403);
+  expect((await read(admin,'&limit=0')).statusCode).toBe(400);
+  const result=await read(admin);
+  expect(result.statusCode,result.body).toBe(200);
+  expect(result.json()).toMatchObject({count:1,summary:{requests:1,total:14,p95:25},rows:[{engine:'pi',session:'n'}]});
+  expect(result.body).not.toMatch(/fixture-visible-only-on-write|\/private/);
+});

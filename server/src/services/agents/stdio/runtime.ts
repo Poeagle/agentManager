@@ -655,7 +655,7 @@ export class Runtime implements Events {
     this.turnEffort = this.effort;
     this.usage = new TurnUsage(() => {
       if (this.turn === turn) this.reportProgress();
-    });
+    }, turn);
     clearTimeout(this.idleTimer);
     this.turn = turn;
     this.started = timestamp;

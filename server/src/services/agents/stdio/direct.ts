@@ -4,7 +4,7 @@ import { providerStream, type ProviderEvents } from './stream.js';
 import type { TurnUsage } from './usage.js';
 import { traceRoute } from '../model-trace.js';
 import { modelBodyLimit, upstreamSessionHeaders } from '../model-gateway.js';
-import { recordApiReceipt } from '../gateway-receipts.js';
+import { requestTimer } from '../gateway-receipts.js';
 import type { ModelSource } from '../model-source.js';
 import { refreshGatewayPricing } from '../model-pricing.js';
 
@@ -47,6 +47,7 @@ export function directChannel(options: {
   binding: string;
   model: string;
   session?: string;
+  native?:()=>string|null|undefined;project?:string;
   affinity?: string;
   url: string;
   protocol: string;
@@ -79,6 +80,8 @@ export function directChannel(options: {
       payload: {},
     });
 
+    const timer=requestTimer(account,at.getTime(),cwd,actor,model,{engine:agent,tab:session,
+      native:options.native?.(),project:options.project,turn:turn.turnId,effort:options.effort()},!!info.stream);
     const meter = turn.request(
       route.baseUrl,
       model,
@@ -87,8 +90,8 @@ export function directChannel(options: {
       at.toISOString(),
       (tokens, id, estimate, writes) => {
         trace?.usage(tokens, writes, estimate);
-        if (account) recordApiReceipt(account, at.getTime(), cwd, actor, model, tokens, id, estimate);
-      },
+        timer.record(tokens,id,estimate,writes);
+      },undefined,timer.observe,
     );
     meter.resume();
     const progress = info.stream && events ? providerStream(events, new Set<string>(info.tools ?? [])) : undefined;
@@ -111,6 +114,7 @@ export function directChannel(options: {
         const reason = diagnosticCode(reasons, frame?.failureReason);
         const retries = frame?.connectRetries;
         const retried = typeof retries === 'number' && Number.isInteger(retries) && retries > 0 && retries <= 5;
+        timer.finish(status,complete,retried?retries:frame&&retries==null?0:undefined);
         if (!complete) {
           if (status && status >= 400) events?.failed('Provider 请求失败（HTTP ' + status + '）');
           else if (phase && reason) {

@@ -57,7 +57,7 @@ class UsageCounters {
 }
 
 export class TurnUsage {
-  constructor(private onReceipt?: () => void) {}
+  constructor(private onReceipt?: () => void, readonly turnId?:string) {}
   private turn = new UsageCounters();
   private item = new UsageCounters();
   private calls = new Set<string>();
@@ -88,7 +88,7 @@ export class TurnUsage {
     }
   }
 
-  request(baseUrl: string, model: string, stream: boolean, fields?: StoredProvider['fields'], at = new Date().toISOString(), record?: (tokens: Tokens, id?: string, estimate?: ReceiptCost, writes?: CacheWrites|null)=>void, visible?: import('./context-breakdown.js').VisibleCounts) {
+  request(baseUrl: string, model: string, stream: boolean, fields?: StoredProvider['fields'], at = new Date().toISOString(), record?: (tokens: Tokens, id?: string, estimate?: ReceiptCost, writes?: CacheWrites|null)=>void, visible?: import('./context-breakdown.js').VisibleCounts, observe?: (event:any)=>void) {
     const request = ++this.turn.requests;
     // An overlapping request still belongs to the item that opened it.
     const item = this.item;
@@ -104,7 +104,7 @@ export class TurnUsage {
       item.record(tokens, estimate, writes ?? undefined);
       this.onReceipt?.();
       record?.(tokens,id,estimate,writes);
-    }, undefined, baseUrl);
+    }, observe, baseUrl);
   }
 
   interval() {

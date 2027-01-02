@@ -10,7 +10,7 @@ export const formatUsageTokens=(n:number|null|undefined)=>n==null||n<0?'—':com
 const decimal=new Intl.NumberFormat(undefined,{maximumFractionDigits:2});
 const money=new Intl.NumberFormat(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 export const numeric=(n:number|null|undefined)=>n==null?'—':decimal.format(n);
-export const formatApiCost=(amount:number|null|undefined,currency:string)=>amount==null?'未提供':`${!currency||currency==='USD'||currency==='CNY'?'':`${currency} `}${money.format(amount)}`;
+export const formatApiCost=(amount:number|null|undefined)=>amount==null?'未提供':money.format(amount);
 const subCent=new Intl.NumberFormat(undefined,{maximumSignificantDigits:3});
 export function quotaDollars(amount:number,otherwise:string){
  return amount>0&&amount<0.01?subCent.format(amount):otherwise;

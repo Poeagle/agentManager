@@ -76,7 +76,7 @@ it('offers hourly analysis for API providers without a wallet group',async()=>{
   fireEvent.click(screen.getByRole('button',{name:'用量分析'}));
   fireEvent.click(screen.getByRole('button',{name:'按小时'}));
   expect(await screen.findByRole('slider')).toHaveAttribute('aria-valuetext','2026-11-12 18:00 · 2.00');
-  expect(screen.getByRole('region',{name:'消耗趋势'})).toHaveTextContent('币种未提供');
+  expect(screen.getByRole('region',{name:'消耗趋势'})).not.toHaveTextContent(/币种|CNY|USD/);
   expect(screen.queryByRole('button',{name:/重置卡|分摊额度/})).toBeNull();
   expect(fetchJSON).toHaveBeenCalledWith('/codex/environments/solo/insights?granularity=hour&view=periods&include_rankings=true',expect.anything());
  } finally {view.unmount();client.clear();}
@@ -119,16 +119,16 @@ it('shows upstream cache hits and apportions the recorded charge by model prices
   fireEvent.click(screen.getByRole('button',{name:'用量概览'}));
   const table=within(screen.getByRole('table',{name:'Key 用量'}));
   expect(table.getAllByRole('columnheader').map(cell=>cell.textContent)).toEqual(['周期','总输入','缓存读取','非缓存输入','缓存写入','缓存命中率','输出','总 Token','标准费用','实际扣费']);
-  expect(table.getAllByRole('row')[1].textContent).toContain('10M (3.05)8M (0.80)1M (1.00)1M (1.25)80.0%100K (0.50)10.1M$7.10$3.55');
+  expect(table.getAllByRole('row')[1].textContent).toContain('10M (3.05)8M (0.80)1M (1.00)1M (1.25)80.0%100K (0.50)10.1M7.103.55');
   expect(table.getByTitle('8,000,000 Token')).toBeVisible();
   expect(screen.queryByText('用量汇总')).toBeNull();
   expect(screen.queryByText(/括号内为预估分项费用/)).toBeNull();
-  expect(table.getByTitle('预估分项费用 $0.80')).toBeVisible();
+  expect(table.getByTitle('预估分项费用 0.80')).toBeVisible();
   expect(within(screen.getByRole('tabpanel')).queryByLabelText('精确数值')).toBeNull();
   expect(screen.getByLabelText('精确数值')).toBeVisible();
   expect(table.getAllByRole('row')[2]).toHaveTextContent('—');
   fireEvent.click(screen.getByRole('tab',{name:'每日用量'}));
-  expect(screen.getByText(/上游未提供小时明细/)).toBeVisible();
+  expect(screen.getByText(/上游仅提供自然日账单/)).toBeVisible();
   expect(screen.getByRole('table',{name:'Key 每日用量'})).toHaveTextContent('8M (0.32)');
   fireEvent.click(screen.getByRole('tab',{name:'模型用量'}));
   expect(screen.getByRole('table',{name:'Key 模型用量'})).toHaveTextContent('8M (1.60)');
@@ -143,7 +143,7 @@ it('keeps unknown amounts unknown and derives missing writes only when token tot
  try {
   fireEvent.click(screen.getByRole('button',{name:'用量概览'}));
   const rows=within(screen.getByRole('table',{name:'Key 用量'})).getAllByRole('row');
-  expect(rows[1]).toHaveTextContent('100802080.0%3103$0.45');
+  expect(rows[1]).toHaveTextContent('100802080.0%31030.45');
   expect(rows[2]).toHaveTextContent('—8020——190—');
   expect(rows[1].textContent).not.toContain('(');
  } finally {view.unmount();client.clear();}
@@ -169,7 +169,7 @@ it('blends unit prices by component and leaves unpriced model charges unsplit', 
   fireEvent.click(screen.getByRole('tab',{name:'模型用量'}));
   const unknown=screen.getByRole('row',{name:/unknown/});
   expect(unknown).toHaveTextContent('90.0%');
-  expect(unknown).toHaveTextContent('$1.11');
+  expect(unknown).toHaveTextContent('1.11');
   expect(unknown.textContent).not.toContain('(');
  } finally {view.unmount();client.clear();}
 });
@@ -187,7 +187,7 @@ it('omits empty wallet pages, rows and columns but keeps real zero readings',()=
   const dialog=within(screen.getByRole('dialog',{name:'Key 上游用量'}));
   expect(dialog.getAllByRole('tab')).toHaveLength(1);
   expect(dialog.getAllByRole('columnheader').map(cell=>cell.textContent)).toEqual(['日期','请求次数','实际扣费']);
-  expect(dialog.getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['2026-12-30','0','$0.00']);
+  expect(dialog.getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['2026-12-30','0','0.00']);
   view.rerender(renderKey());
   expect(screen.queryByRole('dialog')).toBeNull();
  } finally {view.unmount();client.clear();}
@@ -207,14 +207,14 @@ it('charts daily wallet readings by metric and filters the table without filling
   const dialog=within(screen.getByRole('dialog',{name:'Key 上游用量'}));
   const trend=()=>dialog.getByRole('region',{name:'消耗趋势'});
   expect(dialog.getByRole('button',{name:/实际扣费.*12.00/})).toHaveAttribute('aria-pressed','true');
-  expect(trend()).toHaveTextContent('均值 $4.00 · 3 天');
-  expect(trend()).toHaveTextContent('峰值 $9.00 · 2026-12-05');
+  expect(trend()).toHaveTextContent('均值 4.00 · 3 天');
+  expect(trend()).toHaveTextContent('峰值 9.00 · 2026-12-05');
   const slider=dialog.getByRole('slider');
   expect(slider).toHaveAttribute('aria-valuemax','3');
   fireEvent.keyDown(slider,{key:'Home'});
-  expect(slider).toHaveAttribute('aria-valuetext','2026-12-01 · $0.00');
+  expect(slider).toHaveAttribute('aria-valuetext','2026-12-01 · 0.00');
   fireEvent.keyDown(slider,{key:'ArrowRight'});
-  expect(slider).toHaveAttribute('aria-valuetext','2026-12-04 · $3.00');
+  expect(slider).toHaveAttribute('aria-valuetext','2026-12-04 · 3.00');
   fireEvent.keyDown(slider,{key:'ArrowRight',shiftKey:true});
   expect(dialog.getAllByRole('row')).toHaveLength(3);
   expect(dialog.getByRole('table')).not.toHaveTextContent('2026-12-03');
@@ -237,7 +237,7 @@ it('labels standard cost separately and falls back to requests if no costs are p
  const view=render(report(2));
  try {
   fireEvent.click(screen.getByRole('button',{name:'每日用量 · 2 天'}));
-  expect(screen.getByRole('button',{name:/标准费用/})).toHaveTextContent('¥2.00');
+  expect(screen.getByRole('button',{name:/标准费用/})).toHaveTextContent('2.00');
   expect(screen.queryByRole('button',{name:/实际扣费|Token 总量/})).toBeNull();
   view.rerender(report());
   expect(screen.getByRole('button',{name:/请求次数/})).toHaveAttribute('aria-pressed','true');

@@ -12,7 +12,7 @@ import './CodexAccountInsights.css';
 
 const errors:Record<string,string>={missing_key:'未配置 API Key',unauthorized:'API Key 无效或没有余额查询权限',unsupported:'该 Provider 未声明余额接口',invalid_response:'余额接口响应无法识别',timeout:'余额查询超时',network:'余额服务连接失败',too_large:'余额接口响应过大',auth_unknown:'认证方式尚未确认'};
 export const balanceError=(error:string)=>errors[error]||'余额暂不可用';
-export const formatWalletBalance=(amount:number|undefined|null,currency:string|undefined)=>amount==null?'未提供':`${currency&&currency!=='USD'&&currency!=='CNY'?`${currency} `:''}${amount.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+export const formatWalletBalance=(amount:number|undefined|null,_currency:string|undefined)=>amount==null?'未提供':`${amount.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}`;
 export function WalletValue({amount,currency,stale,metric}:{amount?:number|null;currency?:string;stale?:boolean;metric:'balance'|'amount'}){
  if(amount==null)return '未提供';
  return <span>{metricText(formatWalletBalance(amount,currency), metricColor(metric,amount))}{stale?' · 已过期':''}</span>;
@@ -103,8 +103,7 @@ export function BalanceSummary({id,phone}:{id:string;phone?:boolean}){
    if(balance.isPending) return <>正在查询余额…</>;
    if(balance.isError) return <>余额读取失败</>;
    if(data?.amount==null) return <>{data?.error==='unsupported'?'不支持余额查询':walletAmountText(data)}</>;
-   const unit=data.currency==='USD'?'$':data.currency==='CNY'?'¥':'';
-   return <span>余额 {unit}{metricText(formatWalletBalance(data.amount,data.currency), metricColor('balance',data.amount))}{data.status==='stale'?' · 已过期':''}</span>;
+   return <span>余额 {metricText(formatWalletBalance(data.amount,data.currency), metricColor('balance',data.amount))}{data.status==='stale'?' · 已过期':''}</span>;
  }
  return <span>{metricText(balance.isPending?'读取中…':balance.isError?'读取失败':data?.amount!==undefined?`${formatWalletBalance(data.amount,data.currency)}${data.status==='stale'?' · 已过期':''}`:walletAmountText(data), balance.isError?undefined:metricColor('balance',data?.amount))}</span>;
 }

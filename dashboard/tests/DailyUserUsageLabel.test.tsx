@@ -70,7 +70,7 @@ it.each(['admin','member'] as const)('identifies plans and shows balances only f
       expect(api.auth.dailyUsage).toHaveBeenCalledWith('Asia/Shanghai',expect.any(AbortSignal),'engine','personal');
       await user.click(within(table).getByRole('button',{name:'展开 account one'}));
       const project=within(table).getByRole('row',{name:/Alpha/});
-      expect(project.nextElementSibling).toHaveTextContent('平台外用量（按目录） · 199 次 · 15.64 USD');
+      expect(project.nextElementSibling).toHaveTextContent('平台外用量（按目录） · 199 次 · 15.64');
       expect(project).not.toHaveTextContent('15.64');
       await user.click(within(table).getByRole('button',{name:'收起 account one'}));
       expect(table).not.toHaveTextContent('15.64');
@@ -153,6 +153,23 @@ it('keeps quota shares separate when two subscriptions contribute to the same pe
   const phone = view.container.querySelector('.phone-daily');
   expect(phone).toHaveTextContent(/809.42 \| 31.25% · 0.00%$/);
   expect(phone).not.toHaveTextContent(/First|Second|Third|今日/);
+ }finally{view.unmount();client.clear();}
+});
+
+it('shows all currencies separately in the mobile project ranking and itemized costs',async()=>{
+ const client=new QueryClient();
+ const usage={...report.usage,tokens:{total_tokens:12000,output_tokens:1200},costs:[
+   {unit:'CNY',amount:1.25,complete:true,breakdown:{input:1,cache:0,output:0.25,reasoning:null}},
+   {unit:'USD',amount:2,complete:true,breakdown:{input:0,cache:0,output:2,reasoning:null}},
+ ]};
+ vi.mocked(api.auth.dailyUsage).mockResolvedValue({...report,usage,breakdown:{dimensions:['project'],rows:[{...group('a','研发',1.25),usage}]}});
+ const view=render(<QueryClientProvider client={client}><PhoneDailyUsage userId="fixture"/></QueryClientProvider>);
+ try{
+   await userEvent.click(screen.getByRole('button',{name:'查看我的今日项目排名'}));
+   const row=await screen.findByRole('row',{name:/研发/});
+   expect(within(row).getAllByRole('cell').at(-1)).toHaveTextContent(/^1.25 \/ 2.00$/);
+   await userEvent.click(within(row).getByRole('button',{name:'展开 研发'}));
+   expect(screen.getByRole('group',{name:'研发用量明细'})).toHaveTextContent('输出1.2K (0.25 / 2.00)');
  }finally{view.unmount();client.clear();}
 });
 

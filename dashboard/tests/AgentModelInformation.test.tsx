@@ -56,11 +56,11 @@ it('shows the vendor, release, context, and separated official token rates in on
  const table=await screen.findByRole('table',{name:'模型资料'});await within(table).findByText('deepseek-flash');expect(within(table).getByText('DeepSeek')).toBeVisible();
  const row=within(table).getByRole('row',{name:/deepseek-flash/});
  expect(row).toHaveTextContent('deepseek-flash');expect(row).not.toHaveTextContent('deepseek-v4.1-flash');expect(row).toHaveTextContent('2026-10-17');expect(row).toHaveTextContent('1M');
- expect(within(row).getByText('¥2')).toBeInTheDocument();
+ expect(within(row).getByText('2')).toBeInTheDocument();
  expect(within(table).getByText('更新时间')).toBeVisible();
  expect(row.querySelector('time')).toHaveAttribute('datetime','2026-12-01T12:30:00.000Z');
- expect(within(row).getByText('¥4')).toBeInTheDocument();
- expect(within(row).getByText('¥0.04')).toBeInTheDocument();
+ expect(within(row).getByText('4')).toBeInTheDocument();
+ expect(within(row).getByText('0.04')).toBeInTheDocument();
  expect(within(row).getAllByText('高峰')).toHaveLength(3);
  expect(within(row).getAllByText('空闲')).toHaveLength(3);
  client.clear();
@@ -81,7 +81,7 @@ it('shows every official context pricing band for GPT models in the catalog tabl
  const row=within(table).getByRole('row',{name:/gpt-6\.2-sol/});
  expect(within(row).getAllByText('输入 ≤272K')).toHaveLength(3);
  expect(within(row).getAllByText('输入 >272K')).toHaveLength(3);
- for(const price of ['$2','$4','$10','$15','$0.1','$0.2'])expect(within(row).getByText(price)).toBeInTheDocument();
+ for(const price of ['2','4','10','15','0.1','0.2'])expect(within(row).getByText(price)).toBeInTheDocument();
  client.clear();
 });
 
@@ -107,7 +107,7 @@ it('condenses English token thresholds without rounding the rate',async()=>{
  const row=await screen.findByRole('row',{name:/claude-haiku-5-5/});
  expect(within(row).getByText('输入 ≤100K')).toBeInTheDocument();
  expect(within(row).getByText('输入 >100K')).toBeInTheDocument();
- expect(within(row).getByText('$0.125')).toBeInTheDocument();
+ expect(within(row).getByText('0.125')).toBeInTheDocument();
  client.clear();
 });
 
@@ -125,7 +125,7 @@ it('shows bundled catalog models that have no configured provider',async()=>{
  expect(row).toHaveTextContent('1.05M');
  fireEvent.click(within(row).getByRole('button',{name:'查看模型 gemini-4-neon'}));
  expect(screen.getByRole('dialog')).toHaveTextContent('1,048,576');
- expect(row).toHaveTextContent('$3');
+ expect(row).toHaveTextContent('3');
  expect(within(table).getByTitle('官方模型资料')).toBeInTheDocument();
  client.clear();
 });
@@ -142,7 +142,7 @@ it('shows verified Claude context and release metadata from the official catalog
  const row=await within(table).findByRole('row',{name:/claude-sonnet-5-5/});
  expect(row).toHaveTextContent('2026-09-28');
  expect(row).toHaveTextContent('1M');
- expect(row).toHaveTextContent('$2');
+ expect(row).toHaveTextContent('2');
  client.clear();
 });
 

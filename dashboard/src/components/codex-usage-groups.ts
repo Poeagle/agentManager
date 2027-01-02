@@ -32,7 +32,7 @@ function period(date:string,dimension:Dimension){
 /** Dates already belong to the report's local timezone. UTC arithmetic above
  * only walks date labels without DST shifts. Each counter contributes once. */
 export function groupUsage(rows:UsageRow[],dimension:Dimension,range?:UsageDateRange,showModels=false):UsageGroup[]{
- const totalLabel=dimension==='total'?usageRangeLabel(range??usageDateRange('','','total',rows.map(row=>row.date))):'';
+ const totalLabel=dimension==='total'?usageRangeLabel(range??usageDateRange('','',rows.map(row=>row.date))):'';
  const leaves:Leaf[]=rows.map(row=>({
   date:row.date,hour:row.hour,cwd:row.cwd,projectKey:usageProjectKey(row),agent:row.super_agent,
   project:row.project_name||row.cwd?.split('/').filter(Boolean).pop()||'Unassigned',

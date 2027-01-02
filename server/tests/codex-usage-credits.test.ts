@@ -61,3 +61,12 @@ it('uses one evaluation time for the native ranking plan and per-receipt credit 
   expect(receiptUsdEstimate(model,tier,tokens)).toEqual({amount:12,tariff:{model,multiplier:6,rates:{input:2,cached:0.1,output:10}},breakdown:{input:12,cache:0,output:0,reasoning:null}});
  }finally{clock.mockRestore();}
 });
+
+it('uses the effective bundled long-context reference before first price sync',()=>{
+ const now=vi.spyOn(Date,'now').mockReturnValue(Date.parse('2026-12-31T00:00:00Z'));
+ try{
+  const usage={input_tokens:4470000,cached_input_tokens:4375200,output_tokens:17500};
+  expect(receiptUsdEstimate('gpt-6.2-sol','default',usage)?.amount).toBeCloseTo(1.51674,6);
+  expect(receiptUsdEstimate('gpt-6.2-sol','fast',usage)?.tariff.multiplier).toBe(2);
+ }finally{now.mockRestore();}
+});

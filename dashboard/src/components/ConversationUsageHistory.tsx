@@ -1,3 +1,4 @@
+import {UsageRangePicker} from './UsageRangePicker';
 import {metricText} from './metric-text';
 import {metricColor,tokenMetric} from '../lib/usage-color';
 import {displayTimeZone as timezone} from '../lib/display-clock';
@@ -148,7 +149,7 @@ function UsageMoney({usage}:{usage:UsageReportRow['usage']}) {
   const costs=usage.costs??(usage.cost?.amount!=null?[usage.cost]:[]);
   if (!costs.length) return '—';
   return compactUsageCosts(costs).map((cost,index)=><Fragment key={cost.unit}>
-    {index>0&&' / '}<span className="session-chat-estimated-cost" title={cost.unit==='credits'?'USD 等值':cost.unit}>
+    {index>0&&' / '}<span className="session-chat-estimated-cost" title="预估金额">
       {metricText(formatConversationCost(cost), estimatedCostColor(cost.amount,cost.unit))}
     </span>
   </Fragment>);
@@ -169,7 +170,7 @@ function TokenAmount({value, metric, usage}: {
   });
   const estimated = amounts.some(amount => amount.text !== '—');
   return <><span>{metricText(number(value), metricColor(tokenMetric(metric),value))}</span>{value != null && costs.length > 0 && <span className="conversation-token-cost"
-    title={estimated ? `预估金额（${costs.map(cost => cost.unit === 'credits' ? 'USD 等值' : cost.unit).join(' / ')}）` : '该项预估金额未知'}>
+    title={estimated ? '预估金额' : '该项预估金额未知'}>
     {' '}({estimated ? amounts.map(({text,color},i)=><Fragment key={i}>{i>0&&' / '}<span>{metricText(text, color)}</span></Fragment>) : '—'})
   </span>}</>;
 }
@@ -307,7 +308,7 @@ export function ConversationUsageHistory({sessionId,nativeId,cost,billingMode,ge
   const interval=view==='interval';
   const table=useReportHeaders([
     {key:'label',title:interval?'时间':hierarchy[view],...(interval?{kind:'date',filterMode:'range'}:{filterMode:'text'}),value:row=>row.at??row.label},
-    ...metricColumns,tokenColumn('cost',costHeading,'CNY 和 USD 按数值合计，Codex Credits 按 USD 等值显示。'),
+    ...metricColumns,tokenColumn('cost',costHeading,'不同计价单位分列，订阅按等值显示。'),
   ]);
   const headers={...table,filters:{...table.filters,...(interval&&(from||to)?{label:{min:from,max:to}}:{})},
     setFilter:(key:string,filter:ColumnFilter)=>{
@@ -325,8 +326,7 @@ export function ConversationUsageHistory({sessionId,nativeId,cost,billingMode,ge
       <label>统计维度 <select aria-label="agent 用量统计维度" value={view} onChange={event=>{
         setView(event.target.value as UsageView);table.reset();
       }}>{Object.entries(views).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
-      <label>开始日期 <input type="date" aria-label="用量开始日期" value={from} onChange={event=>setFrom(event.target.value)}/></label>
-      <label>结束日期 <input type="date" aria-label="用量结束日期" value={to} onChange={event=>setTo(event.target.value)}/></label>
+      <UsageRangePicker from={from} to={to} timezone={timezone} onChange={(a,b)=>{setFrom(a);setTo(b);}}/>
       {(table.active||from||to)&&<button type="button" onClick={()=>{table.reset();setFrom('');setTo('');}}>清除筛选和排序</button>}
     </div>
     <UsageTableFrame header={<TableHeaders model={headers}/>} footer={reversed?undefined:footer}>

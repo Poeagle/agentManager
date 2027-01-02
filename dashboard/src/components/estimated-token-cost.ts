@@ -8,25 +8,23 @@ export function estimatedTokenAmount(amount:number|null|undefined,unit:string) {
  return unit==='credits'?{unit:'USD',amount:amount/CREDITS_PER_USD}:{unit,amount};
 }
 
-// These units share a display scale. Sum before rounding, keeping source estimates intact.
+// Normalize subscription equivalents once. Never add different currencies.
 export function compactUsageCosts(costs: ConversationCostEstimate[]): ConversationCostEstimate[] {
-  if (costs.length < 2) return costs;
-  const combined = costs.filter(cost => ['USD', 'CNY', 'credits'].includes(cost.unit));
-  if (combined.length < 2) return costs;
-  const sum = (read: (cost: ConversationCostEstimate) => number | null | undefined) => {
-    let total: number | null = null;
-    for (const cost of combined) {
-      const value = estimatedTokenAmount(read(cost), cost.unit);
-      if (value) total = (total ?? 0) + value.amount;
-    }
-    return total;
-  };
-  const breakdown = combined.every(cost => cost.breakdown) ? {
-    input: sum(cost => cost.breakdown?.input)!, cache: sum(cost => cost.breakdown?.cache)!,
-    output: sum(cost => cost.breakdown?.output)!, reasoning: sum(cost => cost.breakdown?.reasoning),
-  } : undefined;
-  return [{unit: '', amount: sum(cost => cost.amount), breakdown,
-    complete: combined.every(cost => cost.complete && cost.amount != null)}, ...costs.filter(cost => !combined.includes(cost))];
+ const groups=new Map<string,ConversationCostEstimate[]>();
+ for(const cost of costs){
+   const unit=cost.unit==='credits'?'USD':cost.unit;
+   if(!groups.has(unit))groups.set(unit,[]);
+   groups.get(unit)!.push(cost);
+ }
+ return Array.from(groups,([unit,items])=>{
+   if(items.length===1&&items[0].unit===unit)return items[0];
+   const sum=(part?:'input'|'cache'|'output'|'reasoning')=>items.reduce<number|null>((n,c)=>{
+     const value=estimatedTokenAmount(part?c.breakdown?.[part]:c.amount,c.unit);
+     return value?(n??0)+value.amount:n;
+   },null);
+   return {unit,amount:sum(),complete:items.every(c=>c.complete&&c.amount!=null),
+     breakdown:items.every(c=>c.breakdown)?{input:sum('input')!,cache:sum('cache')!,output:sum('output')!,reasoning:sum('reasoning')}:undefined};
+ });
 }
 
 export function estimatedCostColor(amount:number|null|undefined, unit:string) {
@@ -36,9 +34,8 @@ export function estimatedCostColor(amount:number|null|undefined, unit:string) {
 export function formatEstimatedTokenCost(amount:number|null|undefined,unit:string,partial:boolean){
  const cost=estimatedTokenAmount(amount,unit);
  if(!cost)return '—';
- const {unit:currency,amount:valueInCurrency}=cost;
- const prefix=!currency||currency==='USD'||currency==='CNY'?'':`${currency} `;
- const value=valueInCurrency>0&&valueInCurrency<0.01?`<${prefix}0.01`:`${prefix}${money.format(valueInCurrency)}`;
+ const {amount:valueInCurrency}=cost;
+ const value=valueInCurrency>0&&valueInCurrency<0.01?`<0.01`:`${money.format(valueInCurrency)}`;
  return value+(partial?'*':'');
 }
 

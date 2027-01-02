@@ -1,0 +1,373 @@
+import {
+  facets,
+  intervals,
+  type Facet,
+  type InsightMetrics,
+  type InsightQuery,
+  type InsightReport,
+  type InsightRow,
+} from '../shared/request-insights.js';
+import { getDb } from '../db/index.js';
+import { keyInventory, upstreamRows } from './agents/api-keys.js';
+import { apiUsageHistory } from './agents/api-usage-history.js';
+import {
+  unindexedGatewayReceipt,
+  receiptDigest,
+  type RequestTiming,
+  type ReceiptCost,
+} from './agents/gateway-receipts.js';
+import { windowReceipts } from './agents/codex/api-usage-report.js';
+import { usageTimezone } from './agents/codex/usage-time.js';
+
+const day = 86400000;
+const cap = 50000;
+export function parseInsights(input: Record<string, unknown>, now = Date.now()): InsightQuery | null {
+  const { interval = 'auto', from = now - day, until = now + 1, page = 1, limit = 30, ...filters } = input;
+  if (
+    !intervals.some((i) => i === interval) ||
+    ![from, until, page, limit].every((v) => /^\d+$/.test(String(v)) && Number.isSafeInteger(Number(v))) ||
+    +String(from) >= +String(until) ||
+    +String(until) > now + day ||
+    +String(page) < 1 ||
+    +String(limit) < 1 ||
+    +String(limit) > 100
+  )
+    return null;
+  const query: InsightQuery = {
+    interval: interval as InsightQuery['interval'],
+    from: Number(from),
+    until: Number(until),
+    timezone: usageTimezone(),
+    page: Number(page),
+    limit: Number(limit),
+  };
+  for (const [k, v] of Object.entries(filters)) {
+    if (typeof v !== 'string' || !v || v.length > 512 || ![...facets, 'key', 'upstream'].includes(k)) return null;
+    Object.assign(query, { [k]: v });
+  }
+  return query;
+}
+export type Fact = Partial<Record<Facet, string>> & {
+  id: string;
+  at: number;
+  key: string;
+  requests: number;
+  tokens: Record<string, number | null>;
+  cost?: ReceiptCost;
+  timing?: RequestTiming;
+};
+const ratio = (a: number | null, b: number | null, k = 1) => (a != null && b != null && b > 0 ? (k * a) / b : null);
+function aggregate(rows: Fact[], span: number): InsightMetrics {
+  let requests = 0,
+    success = 0,
+    failed = 0,
+    throttled = 0,
+    interrupted = 0,
+    priced = 0,
+    timed = 0,
+    retries = 0,
+    retryKnown = 0;
+  let duration = 0,
+    generated = 0,
+    elapsed = 0;
+  const times: number[] = [],
+    edges: number[] = [],
+    units = new Set<string>();
+  for (const { tokens: t, timing: m, cost, requests: n, at } of rows) {
+    requests += n;
+    if (cost?.amount != null) {
+      priced += n;
+      units.add(cost.unit);
+    }
+    if (!m) continue;
+    if (m.status === 'success') success++;
+    if (m.status === 'failed') failed++;
+    if (m.http === 429) throttled++;
+    if (m.status === 'interrupted') interrupted++;
+    if (m.retry != null) {
+      retryKnown++;
+      if (m.retry > 0) retries++;
+    }
+    if (m.ttft != null) {
+      times.push(m.ttft);
+      if (t.output_tokens != null && m.duration > m.ttft) {
+        generated += t.output_tokens;
+        elapsed += m.duration - m.ttft;
+      }
+    }
+    duration += m.duration;
+    timed++;
+    if (m.duration > 0) edges.push(at, -(at + m.duration));
+  }
+  // Half-open lifetimes: end before start at the same timestamp.
+  let active = 0,
+    peak = 0;
+  for (const edge of edges.sort((a, b) => Math.abs(a) - Math.abs(b) || a - b)) {
+    active += edge < 0 ? -1 : 1;
+    peak = Math.max(peak, active);
+  }
+  const sum = (read: (r: Fact) => number | undefined | null) => {
+    let value: number | null = null;
+    for (const r of rows) {
+      const x = read(r);
+      if (x != null) value = (value ?? 0) + x;
+    }
+    return value;
+  };
+  times.sort((a, b) => a - b);
+  const percentile = (p: number) => times[Math.ceil(p * times.length) - 1] ?? null;
+  const input = sum((r) => r.tokens.input_tokens),
+    read = sum((r) => r.tokens.cached_input_tokens),
+    total = sum((r) => r.tokens.total_tokens);
+  const mixed = units.size > 1,
+    cost = mixed ? null : sum((r) => r.cost?.amount);
+  const part = (k: 'input' | 'cache' | 'output') => (mixed ? null : sum((r) => r.cost?.breakdown?.[k]));
+  const known = success + failed + interrupted;
+  const fresh = sum(({ tokens: t, timing }) => {
+    const write = timing?.write ?? t.cache_write_tokens ?? 0;
+    return t.input_tokens == null || t.cached_input_tokens == null
+      ? null
+      : Math.max(0, t.input_tokens - t.cached_input_tokens - write);
+  });
+  return {
+    requests,
+    total,
+    fresh,
+    input,
+    read,
+    write: sum((r) => r.timing?.write ?? r.tokens.cache_write_tokens),
+    output: sum((r) => r.tokens.output_tokens),
+    reasoning: sum((r) => r.tokens.reasoning_output_tokens),
+    hit: ratio(
+      sum((r) => (r.tokens.input_tokens == null ? null : r.tokens.cached_input_tokens)),
+      sum((r) => (r.tokens.cached_input_tokens == null ? null : r.tokens.input_tokens)),
+      100,
+    ),
+    cost,
+    inputCost: part('input'),
+    cacheCost: part('cache'),
+    outputCost: part('output'),
+    perMillion: priced === requests ? ratio(cost, total, 1e6) : null,
+    priced,
+    mixed,
+    success,
+    failed,
+    throttled,
+    interrupted,
+    unknown: requests - known,
+    retries: retryKnown ? retries : null,
+    successRate: ratio(success, known, 100),
+    throttleRate: ratio(throttled, known, 100),
+    interruptRate: ratio(interrupted, known, 100),
+    retryRate: ratio(retries, retryKnown, 100),
+    ttft: ratio(
+      times.reduce((s, n) => s + n, 0),
+      times.length,
+    ),
+    p50: percentile(0.5),
+    p95: percentile(0.95),
+    tps: ratio(generated, elapsed, 1000),
+    duration: ratio(duration, timed),
+    rpm: ratio(requests, span, 60000),
+    tpm: ratio(total, span, 60000),
+    peak: edges.length ? peak : null,
+    timed,
+  };
+}
+// Calendar boundaries use the platform reporting timezone (server local), not 24-hour arithmetic.
+function bucket(at: number, interval: InsightReport['interval']) {
+  if (interval === 'request') return [at, at + 1];
+  const d = new Date(at);
+  if (interval === 'minute' || interval === 'hour') {
+    const start = at - d.getMilliseconds() - 1000 * d.getSeconds() - (interval === 'hour' ? 60000 * d.getMinutes() : 0);
+    return [start, start + (interval === 'minute' ? 60000 : 3600000)];
+  }
+  d.setHours(0, 0, 0, 0);
+  if (interval === 'month') d.setDate(1);
+  if (interval === 'week') d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  const start = d.getTime();
+  if (interval === 'month') d.setMonth(d.getMonth() + 1);
+  else d.setDate(d.getDate() + (interval === 'week' ? 7 : 1));
+  return [start, d.getTime()];
+}
+export function summarizeInsights(
+  query: InsightQuery,
+  keys: InsightReport['keys'],
+  facts: Fact[],
+  partial = false,
+): InsightReport {
+  const sets = new Map(facets.map((k) => [k, new Set<string>()]));
+  const selected = facts
+    .filter((f) => {
+      if (f.at < query.from || f.at >= query.until) return false;
+      const input = f.tokens.input_tokens;
+      if (input != null) f.context = input < 32000 ? '<32K' : input < 128000 ? '32K–128K' : '≥128K';
+      if (f.tokens.cached_input_tokens != null) f.cacheState = f.tokens.cached_input_tokens ? '命中' : '未命中';
+      f.status = f.timing?.status ?? 'unknown';
+      for (const k of facets) if (f[k]) sets.get(k)!.add(f[k]!);
+      return facets.every((k) => !query[k] || query[k] === f[k]);
+    })
+    .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
+  const options = Object.fromEntries(
+    [...sets].map(([k, s]) => [k, [...s].sort().slice(0, 1000)]),
+  ) as InsightReport['options'];
+  const span = query.until - query.from;
+  const interval =
+    query.interval !== 'auto'
+      ? query.interval
+      : query.session && selected.length <= 1500
+        ? 'request'
+        : span <= 3600000
+          ? 'minute'
+          : span <= day * 10
+            ? 'hour'
+            : span <= day * 550
+              ? 'day'
+              : 'month';
+  const groups = new Map<number, Fact[]>(),
+    byKey = new Map<string, Fact[]>();
+  for (const row of selected) {
+    const at = bucket(row.at, interval)[0];
+    if (!groups.has(at)) groups.set(at, []);
+    groups.get(at)!.push(row);
+    if (!byKey.has(row.key)) byKey.set(row.key, []);
+    byKey.get(row.key)!.push(row);
+  }
+  const points = [...groups].slice(-2000).map(([start, rows]) => {
+    const at = Math.max(start, query.from),
+      until = Math.min(query.until, bucket(start, interval)[1]);
+    const events = [
+      ...new Set(
+        rows.flatMap((f) => [
+          ...(f.timing?.retry ? ['重试'] : []),
+          ...(f.status === 'failed' ? ['失败'] : []),
+          ...(f.status === 'interrupted' ? ['中断'] : []),
+        ]),
+      ),
+    ];
+    return { at, until, ...aggregate(rows, interval === 'request' ? 0 : until - at), events };
+  });
+  const comparison = keys.flatMap((k) =>
+    byKey.has(k.id) ? [{ key: k.id, name: k.name, ...aggregate(byKey.get(k.id)!, span) }] : [],
+  );
+  const page = Math.min(query.page, Math.ceil(selected.length / query.limit) || 1);
+  const rows = selected
+    .slice()
+    .reverse()
+    .slice((page - 1) * query.limit, page * query.limit)
+    .map((f): InsightRow => {
+      const { at, key, id, timing } = f;
+      return {
+        at,
+        key,
+        id,
+        ...Object.fromEntries(facets.map((k) => [k, f[k]])),
+        http: timing?.http,
+        retry: timing?.retry,
+        ...aggregate([f], 0),
+      };
+    });
+  return {
+    timezone: query.timezone,
+    interval,
+    summary: aggregate(selected, span),
+    points,
+    comparison,
+    keys,
+    options,
+    rows,
+    count: selected.length,
+    page,
+    partial: partial || selected.some((f) => f.requests !== 1 || f.tokens.total_tokens == null),
+    limited: groups.size > 2000,
+  };
+}
+
+export function readInsights(query: InsightQuery) {
+  const db = getDb(),
+    inventory = keyInventory(),
+    providers = upstreamRows();
+  const keys: InsightReport['keys'] = [],
+    facts: Fact[] = [];
+  const windows: Array<{ route: string; from: number; until: number; key: string }> = [];
+  for (const members of inventory.all) {
+    const routes = members.map((m) => m.route);
+    const { route: id, url } = members.find((m) => m.record.enabled) ?? members[0];
+    const upstream = providers.find((p) => p.fields.baseUrl === url)?.name ?? new URL(url).host;
+    keys.push({ id, name: inventory.labels.get('provider:' + id) ?? upstream, upstream });
+    if ((query.key && !routes.includes(query.key)) || (query.upstream && query.upstream !== upstream)) continue;
+    const history = apiUsageHistory(routes);
+    for (const w of [
+      ...history.closed,
+      ...routes.map((route) => ({ route, from: history.starts.get(route) ?? 0, until: query.until })),
+    ]) {
+      const from = Math.max(w.from, query.from),
+        until = Math.min(w.until, query.until);
+      if (until > from) windows.push({ key: id, route: w.route, from, until });
+    }
+  }
+  let partial = false;
+  const gateway = db.prepare(`SELECT seq,at,actor,model,requests,tokens,estimate,telemetry FROM subscription_receipts j
+    WHERE account=? AND identity IN ('api','attempt') AND at>=? AND at<? AND ${unindexedGatewayReceipt} ORDER BY at DESC LIMIT ?`);
+  outer: for (const w of windows) {
+    const { key, route, from, until } = w;
+    for (const row of gateway.iterate('provider:' + route, from, until, cap + 1 - facts.length) as Iterable<{
+      seq: number;
+      actor: string | null;
+      at: number;
+      model: string;
+      requests: number;
+      tokens: string;
+      estimate: string | null;
+      telemetry: string | null;
+    }>) {
+      if (facts.length >= cap) {
+        partial = true;
+        break outer;
+      }
+      const m: RequestTiming | undefined = row.telemetry ? JSON.parse(row.telemetry) : undefined;
+      facts.push({
+        id: 'g' + row.seq,
+        at: row.at,
+        key,
+        requests: row.requests,
+        model: row.model,
+        user: row.actor ?? undefined,
+        engine: m?.engine,
+        session: m?.native ?? undefined,
+        turn: m?.turn,
+        agent: m?.tab,
+        project: m?.project,
+        effort: m?.effort,
+        tokens: JSON.parse(row.tokens),
+        cost: row.estimate ? JSON.parse(row.estimate) : undefined,
+        timing: m,
+      });
+    }
+    for (const engine of ['codex', 'claude'] as const) {
+      for (const row of windowReceipts(w, engine, () => {
+        partial = true;
+      })) {
+        if (facts.length >= cap) {
+          partial = true;
+          break outer;
+        }
+        facts.push({
+          id: receiptDigest(row.source, row.id).slice(0, 24),
+          at: row.at,
+          key,
+          requests: 1,
+          engine,
+          model: row.model ?? undefined,
+          session: row.session,
+          project: row.project,
+          agent: row.agent,
+          turn: row.turn,
+          tokens: { ...row.tokens, cache_write_tokens: row.write },
+          cost: row.cost?.amount != null ? { ...row.cost, amount: row.cost.amount } : undefined,
+        });
+      }
+    }
+  }
+  return summarizeInsights(query, keys, facts, partial);
+}

@@ -8,15 +8,15 @@ export function ModelPricing({pricing,credits,multiplier=1}: {
   multiplier?:number;
 }) {
   const amount=(rate:number|null|undefined)=>rate==null?'未提供':(rate*multiplier).toLocaleString('en-US',{maximumFractionDigits:8});
-  if(credits)return <>USD 等值 / 百万 Token<br/>输入 {amount(credits.input/CREDITS_PER_USD)} · 缓存 {amount(credits.cached/CREDITS_PER_USD)} · 输出 {amount(credits.output/CREDITS_PER_USD)}<br/><small>参考费率 {credits.as_of}，非实际账单</small></>;
+  if(credits)return <>等值 / 百万 Token<br/>输入 {amount(credits.input/CREDITS_PER_USD)} · 缓存 {amount(credits.cached/CREDITS_PER_USD)} · 输出 {amount(credits.output/CREDITS_PER_USD)}<br/><small>参考费率 {credits.as_of}，非实际账单</small></>;
   if(!pricing)return <>未提供</>;
   if(pricing.peak&&pricing.off_peak)return <span title={pricing.source}>
-    {pricing.currency} / 百万 Token<br/><small>缓存命中 · 未命中 · 输出</small><br/>
+    每百万 Token<br/><small>缓存命中 · 未命中 · 输出</small><br/>
     高峰 {amount(pricing.peak.cached)} · {amount(pricing.peak.input)} · {amount(pricing.peak.output)}<br/>
     空闲 {amount(pricing.off_peak.cached)} · {amount(pricing.off_peak.input)} · {amount(pricing.off_peak.output)}<br/>
     <small>北京时间工作日 {pricing.peak_hours?.map(hours=>hours.map(hour=>`${String(hour).padStart(2,'0')}:00`).join('–')).join('、')}，节假日除外</small>
   </span>;
-  return <div title={pricing.source}>{pricing.currency} / 百万 Token
+  return <div title={pricing.source}>每百万 Token
     {pricing.bands?.map(({label,rates},index)=><div key={label??index}>
       {label&&<small>{label}<br/></small>}
       输入 {amount(rates.input)} · 缓存命中 {amount(rates.cached)} · 输出 {amount(rates.output)}

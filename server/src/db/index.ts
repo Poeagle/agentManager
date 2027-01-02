@@ -898,6 +898,10 @@ function reportFor(conn:Database.Database):MigrationReport {
 function finishInitialization(conn:Database.Database,report:MigrationReport,start:number,plan:MigrationPlan) {
   db=conn;
   runMigrations(report,plan);
+  // Only adapters without a durable native request ledger need this snapshot.
+  conn.exec(`CREATE TABLE IF NOT EXISTS retained_usage_turns(
+    tab TEXT NOT NULL,source TEXT NOT NULL,owner TEXT,project TEXT,turns TEXT NOT NULL,
+    PRIMARY KEY(tab,source)) WITHOUT ROWID`);
   migrateProjectsFromDevSwarm();
   report.totalMs=elapsed(start);
   console.log('📦 Database initialized',JSON.stringify(report));

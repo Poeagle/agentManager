@@ -234,3 +234,7 @@ JSON
 按 `keys[].id` 和 `account` 核对用量，`today` 按 UTC 日计算，`receipts` 是收到用量的请求数。需要作废时调用 `customer_key.revoke`，传 `path_params.id` 和独立的 `request_id`，读回 `revoked_at`。客户 Key 不能调用平台管理接口。
 
 作废保留用量和记录。用户明确授权永久删除该手动 Key 及历史后，管理员先确认已作废，再通过 `platform_api.call` 传 `{"resource":"customer_key","operation":"delete","path_params":{"id":"<已作废的手动 Key ID>"},"request_id":"<独立请求 ID>"}`。成功返回 `ok`，用列表核对已移除。删除同时清除该 Key 的 IP 统计、调用记录和加密正文，保留上游账号。403 核对管理员权限，404 核对 ID，409 检查作废状态及在途请求。
+
+## 上游请求趋势
+
+管理员且有设置读权限时，用 `agent_config.list`（view=upstreams）取 Key id，按 `upstream.insights` 查询。示例：`freehand mcp call agent_manager platform_api '{"action":"call","resource":"upstream","operation":"insights","query":{"interval":"hour","limit":20}}'`。默认近 24 小时；from / until 是毫秒左闭右开；interval 为 auto、request、minute、hour、day、week、month。可选 key、upstream（名称）、model、engine、session（原生 ID）、agent、project、turn、user、effort、context、cacheState、status，取 options 值，page 从 1 起、limit 1–100。summary / points / comparison 是同口径统计，rows 为时间倒序；cost 为预估，未知为 null。partial 表示数据不完整，limited 时缩小范围。400 检查筛选，403 无权，503 稍后重试。

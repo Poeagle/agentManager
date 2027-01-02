@@ -477,13 +477,14 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
   });
   it('records shared provider requests once under the selected API key and project', async () => {
     (await import('../src/services/agents/codex/account-status.js')).initAccountStatus();
-    const context = agentContext({ agent_id: agent, created_by_user_id: user,
-      agent_environment_id: 'provider:fixture', project_path: db.dir });
+    const context = { ...agentContext({ id: 'perf-tab', agent_id: agent, created_by_user_id: user,
+      agent_environment_id: 'provider:fixture', project_path: db.dir }), nativeId: 'perf-native' };
     const send = globalThis.fetch;
-    const usage = new TurnUsage();
+    const usage = new TurnUsage(undefined, 'perf-turn');
     const gateway = await openGateway(managedProviders(agent, modelAccounts).source, context, 'model1',
       () => usage, undefined, undefined, () => user);
     const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(
+      'data: {"type":"response.created"}\n\ndata: {"type":"response.output_text.delta","delta":"do not log"}\n\n' +
       'data: ' + JSON.stringify({ type: 'response.completed', response: {
         id: 'shared-result', usage: { input_tokens: 100, output_tokens: 10 },
       } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } }));
@@ -500,6 +501,27 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
         FROM subscription_receipts WHERE identity='api'`).all()).toEqual([
         { account: 'provider:fixture', cwd: db.dir, actor: user, requests: 1, tokens: 110 },
       ]);
+      const receipts = () => getDb().prepare(`SELECT identity,tokens,telemetry FROM subscription_receipts ORDER BY seq`)
+        .all() as {identity:string;tokens:string;telemetry:string}[];
+      expect(JSON.parse(receipts()[0].telemetry)).toMatchObject({engine:agent, tab:'perf-tab', native:'perf-native',
+        turn:'perf-turn', status:'success', http:200, ttft:expect.any(Number), duration:expect.any(Number), stream:true});
+      upstream.mockResolvedValueOnce(new Response('secret',{status:429}))
+        .mockResolvedValueOnce(new Response('data: {"type":"response.output_text.delta","delta":"secret"}\n\n',
+          {headers:{'content-type':'text/event-stream'}}))
+        .mockRejectedValueOnce(Error('secret'));
+      for (const status of [429,200,502]) {
+        const response = await send(gateway.url + '/responses', { method:'POST',
+          headers:{...gateway.headers, Authorization:'Bearer '+gateway.token},body:JSON.stringify({model:'model1',stream:true}) });
+        await response.text();
+        expect(response.status).toBe(status);
+      }
+      const rows = receipts();
+      expect(rows).toHaveLength(4);
+      expect(rows.slice(1).map(r=>[r.identity,r.tokens])).toEqual(Array(3).fill(['attempt','{}']));
+      expect(rows.slice(1).map(r=>JSON.parse(r.telemetry))).toMatchObject([
+        {status:'failed',http:429}, {status:'interrupted',http:200}, {status:'failed'},
+      ]);
+      expect(JSON.stringify(rows)).not.toMatch(/secret|do not log/);
     } finally {
       upstream.mockRestore();
       await gateway.close();
@@ -2194,6 +2216,12 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       expect(result.ok).toBe(true);
       expect((await manager.purgeSessionRecord(result.history_id!, {background:true})).ok).toBe(true);
       expect((await read()).at(-1)).toMatchObject({kind:brief?'brief':'new',before_tokens:420});
+      const current=manager.getSession(session.id)!;
+      const statistics=await import('../src/services/session-statistics.js');
+      const expected={requests:brief?4:8,tokens:{total_tokens:brief?960:1920}};
+      expect(statistics.readSessionListUsage([current]).get(session.id)).toMatchObject(expected);
+      const report=statistics.readTabUsageReport(agentContext(current),{view:'total',timezone:'UTC',offset:0});
+      expect(report?.rows[0]?.usage).toMatchObject(expected);
     }
     expect((await read())[0]).toMatchObject({kind:'brief',before_tokens:420,after_tokens:100});
   });

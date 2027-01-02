@@ -1,3 +1,4 @@
+import { InsightEntry } from "./RequestInsights";
 import { formatUsageTokens } from './usage-report-data';
 import {metricText} from './metric-text';
 import {metricColor} from '../lib/usage-color';
@@ -636,7 +637,7 @@ function keyData(entry: Entry & { parent: Group }, columnCount: number, info?: C
   const money = (n: number | null | undefined, metric: 'amount' | 'balance' | 'limit' = 'amount') =>
     n == null
       ? '—'
-      : <span>{info?.currency === 'USD' ? '$' : info?.currency}
+      : <span>
           {metricText(n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 }), metric==='limit'?undefined:metricColor(metric,n))}</span>;
   const count = (n?: number | null) => (n == null ? '—' : <span>{metricText(formatUsageTokens(n), metricColor('requests',n))}</span>);
   const protocol = protocolSummary(p);
@@ -909,6 +910,7 @@ function KeyRow({
   const controls = (
     <TableActions>
       {!phone && wallet}
+      <InsightEntry id={p.id} wallet={info}/>
       <TableActionButton aria-label={(readOnly ? '查看' : '编辑') + ' Key ' + displayName} onClick={() => edit(p)}>
         {!readOnly && <Pencil size={12} />}
         {readOnly ? '配置' : '编辑'}

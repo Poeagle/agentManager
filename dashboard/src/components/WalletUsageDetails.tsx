@@ -10,6 +10,7 @@ import {formatDisplayTimestamp} from '../lib/display-clock';
 import {Dialog} from './Dialog';
 import {ProviderTabs} from './ProviderDialog';
 import {DailyUsageTrend} from './UsageAnalysis';
+import {UsageRangePicker} from './UsageRangePicker';
 import type {UsageSelection} from './usage-date-range';
 import {TableFrame} from './table/DataTable';
 import {WalletPrices} from './WalletPrices';
@@ -40,7 +41,7 @@ export function WalletUsageButton({name,data,compact=false}: UsageProps & {compa
 }
 
 function usageContent(data:Usage, details:Field[]=[],provider?:UpstreamKey) {
-  const currency = data.currency === 'USD' ? '$' : data.currency === 'CNY' ? '¥' : data.currency ?? '';
+  const currency = '';
   const money = (value:number) => currency + fullMoney.format(value);
   const balance = (value:number) => <span>{metricText(money(value), metricColor('balance',value))}</span>;
   const configured = Number(provider?.fields.find(field=>field.key==='providerRateMultiplier')?.value);
@@ -130,6 +131,7 @@ function WalletPages({name,content,trigger}: {name:string;content:Content;trigge
 function WalletTable({name,content,page,exact}: {name:string;content:Content;page:Page;exact:boolean}) {
   const {data,currency,money,facts,periods,models,days,provider,rate} = content;
   const [expanded,setExpanded] = useState(true);
+  const [dates,setDates]=useState({from:'',to:''});
   const [range,setRange] = useState<UsageSelection|null>(null);
   const prices = provider?.modelPricing ?? [];
   const priced = new Set(prices.map(row=>row.model));
@@ -166,7 +168,7 @@ function WalletTable({name,content,page,exact}: {name:string;content:Content;pag
   const overview = page==='概览';
   const rows = overview ? periods.map(row=>walletRow(row,row.label,blended))
     : page==='模型用量' ? models.map(row=>walletRow(row,row.model,byModel.get(row.model)))
-    : days.map(row=>walletRow(row,row.date,blended)).sort((a,b)=>b.label.localeCompare(a.label));
+    : days.filter(row=>(!dates.from||row.date>=dates.from)&&(!dates.to||row.date<=dates.to)).map(row=>walletRow(row,row.date,blended)).sort((a,b)=>b.label.localeCompare(a.label));
   const daily = page==='每日用量' && rows.length>1 ? dailyMetrics(rows) : null;
   const hasChart = !!daily?.available.length;
   const selection = range && daily?.available.some(m=>m.points.some(p=>p.at>=range.from && p.at<=range.to)) ? range : null;
@@ -180,7 +182,8 @@ function WalletTable({name,content,page,exact}: {name:string;content:Content;pag
     <div className="wallet-fields">
       {(data.stale || data.status==='stale') && <span role="status">上次成功数据 · 已过期</span>}
       {!overview && <span>上游返回 {rows.length} {page==='模型用量'?'项':'天'}</span>}
-      {page==='每日用量' && <span>上游未提供小时明细。平台记录可在会话余额 → 每小时查看。</span>}
+      {page==='每日用量' && <UsageRangePicker {...dates} timezone={Intl.DateTimeFormat().resolvedOptions().timeZone} onChange={(from,to)=>{setRange(null);setDates({from,to});}}/>}
+      {page==='每日用量' && <span>上游仅提供自然日账单</span>}
       {hasChart && <button type="button" className="wallet-toggle" aria-expanded={expanded}
         onClick={()=>{setRange(null);setExpanded(!expanded);}}>{expanded?'收起趋势图':'展开趋势图'}</button>}
     </div>

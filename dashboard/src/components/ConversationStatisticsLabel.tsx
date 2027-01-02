@@ -50,7 +50,6 @@ export function UsageStatisticsLabel({value,description,shared=false,quotaPercen
   <Fragment key={account.environment_id}>{i>0&&' · '}<span title={quotaTitle}>
    {account.name} {metricText(dailyQuotaText(account.estimated_quota_percent)??'—', metricColor('quota',account.estimated_quota_percent))}
   </span></Fragment>):<span title={quotaTitle}>{metricText(quotaText, metricColor('quota',quotaPercent))}</span>;
- const currency=(cost:ConversationCostEstimate|undefined)=>cost?.unit==='credits'?'USD':cost?.unit??'USD';
  const title=[
   description,
   combinedInput?'上游未返回缓存明细，总输入包含缓存命中的部分。':'',
@@ -59,7 +58,7 @@ export function UsageStatisticsLabel({value,description,shared=false,quotaPercen
   coverage&&coverage!=='complete'?coverageLabel+'。'+(value?.reasons??[]).map(reason=>coverageReason[reason]).join('、'):!complete?'Partial recorded interval: ≥ marks a lower bound.':'',
   'Rounds count recorded model requests. Calls count native tool calls. One request issuing three tools is 1 round | 3 calls.',
   quotaText ? `今日观测到的周额度耗用估算（按已匹配请求的预估金额占账号当日预估总额的比例分摊） ${quotaText}。` : '',
-  ...estimates.map(cost=>`Estimated ${currency(cost)}: ${cost?.amount==null?'unknown':formatEstimatedTokenCost(cost.amount,cost.unit,false)}. ${cost?.rate_date?`Rate date ${cost.rate_date}. `:''}${cost?.amount==null?'Pricing is unavailable until usage and applicable rates are recorded. ':''}* marks incomplete usage or pricing coverage. ${cost?.basis==='api'?'Based on recorded requests and public API tariffs.':cost?.basis==='public_usd_reference'?'USD-equivalent estimate based on public model tariffs, not an invoice.':'Reference estimate based on each request’s model and speed.'}`),
+  ...estimates.map(cost=>`Estimated: ${cost?.amount==null?'unknown':formatEstimatedTokenCost(cost.amount,cost.unit,false)}. ${cost?.rate_date?`Rate date ${cost.rate_date}. `:''}${cost?.amount==null?'Pricing is unavailable until usage and applicable rates are recorded. ':''}* marks incomplete usage or pricing coverage. ${cost?.basis==='api'?'Based on recorded requests and public API tariffs.':cost?.basis==='public_usd_reference'?'Equivalent estimate based on public model tariffs, not an invoice.':'Reference estimate based on each request’s model and speed.'}`),
   !costs.length?'Pricing unavailable for this engine.':'',
  ].filter(Boolean).join(' ');
  const hint=(text:string)=>collapsible?{'aria-label':text}:{title:text};
@@ -67,7 +66,7 @@ export function UsageStatisticsLabel({value,description,shared=false,quotaPercen
   const amount=field==='amount'?cost?.amount:cost?.breakdown?.[field];
   const total=field==='amount'&&amount!=null;
   return <Fragment key={index}>{index>0&&' / '}<span className={total?'session-chat-estimated-cost session-chat-estimated-cost--total':'session-chat-estimated-cost'}
-    {...hint(cost?.unit===''?`Estimated ${label}`:`Estimated ${label} (${currency(cost)})`)}>{metricText(formatEstimatedTokenCost(amount,cost?.unit??'USD',!cost?.complete||!complete), estimatedCostColor(amount,cost?.unit??'USD'))}</span></Fragment>;
+    {...hint(`Estimated ${label}`)}>{metricText(formatEstimatedTokenCost(amount,cost?.unit??'USD',!cost?.complete||!complete), estimatedCostColor(amount,cost?.unit??'USD'))}</span></Fragment>;
  });
  const fieldEstimates=costs.some(Boolean)&&!!tokens;
  const fields=[

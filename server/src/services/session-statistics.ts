@@ -9,6 +9,7 @@ import { open, lstat, type FileHandle } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { getDb } from '../db/index.js';
+import { settledTotal } from './session-tab-usage.js';
 import { agentDescriptors, agentForSession, getAgent } from './agents/index.js';
 import { factId, factTime, consistentUsage } from './agents/session-fact-values.js';
 import type {
@@ -615,6 +616,11 @@ export function readSessionListUsage(sessions: readonly (AgentSession & {id:stri
   });
   const db = getDb();
   const result=new Map<string,UsageReportMetrics>();
+  for(const session of sessions){
+    if(!agentForSession(session).statistics.settledTurns)continue;
+    const usage=settledTotal(session);
+    if(usage)result.set(session.id,usage);
+  }
   if(!requested.length)return result;
   const queries=prepareListUsage(db);
   const versions=new Map<string,string>();

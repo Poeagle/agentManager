@@ -310,12 +310,12 @@ it('shows per-Key prices before the first request and groups each billing fact o
  expect(dialog.queryByText('更新时间')).toBeNull();
  const prices=within(dialog.getByRole('table',{name:'模型单价'}));
  for(const label of ['钱包余额','分组','峰时计费','读取时间','0.1×'])expect(prices.getByText(label)).toBeVisible();
- expect(prices.getAllByRole('columnheader').map(cell=>cell.textContent)).toEqual(['模型 CNY / 百万 Token','计价','输入','缓存命中','输出']);
+ expect(prices.getAllByRole('columnheader').map(cell=>cell.textContent)).toEqual(['模型 每百万 Token','计价','输入','缓存命中','输出']);
  expect(dialog.queryByRole('heading')).toBeNull();
  expect(dialog.queryByRole('checkbox',{name:'精确数值'})).toBeNull();
  const rows=prices.getAllByRole('row');
  expect(rows.slice(1).map(row=>within(row).getAllByRole('cell').slice(-3).map(cell=>cell.textContent))).toEqual([['2','0.04','8'],['0.2','0.004','0.8']]);
- expect(dialog.getByText(/CNY \/ 百万 Token/)).toBeVisible();
+ expect(dialog.getByText(/每百万 Token/)).toBeVisible();
  expect(dialog.getByText('折算价')).toBeVisible();
 });
 
@@ -371,7 +371,7 @@ it('sorts and filters upstream keys by the displayed costs and keeps the usage r
  const overview=within(screen.getByRole('dialog',{name:'Small API 上游用量'}));
  expect(overview.getByText(reading('9.98 秒'))).toBeVisible();
  const today=within(overview.getByRole('table',{name:'Small API 用量'})).getAllByRole('row')[1];
- expect(within(today).getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['今日','0','—','$2.00']);
+ expect(within(today).getAllByRole('cell').map(cell=>cell.textContent)).toEqual(['今日','0','—','2.00']);
  fireEvent.click(overview.getByRole('button',{name:'关闭Small API 上游用量'}));
  fireEvent.click(table.getByRole('button',{name:'筛选今日费用'}));
  const popup=within(screen.getByRole('dialog',{name:'今日费用筛选'}));
@@ -379,7 +379,7 @@ it('sorts and filters upstream keys by the displayed costs and keeps the usage r
  fireEvent.submit(screen.getByRole('dialog',{name:'今日费用筛选'}));
  expect(table.queryByText('Small API')).toBeNull();
  expect(screen.queryByRole('dialog',{name:'Small API 上游用量'})).toBeNull();
- expect(table.getByText(reading('$12.00'))).toBeVisible();
+ expect(table.getByText(reading('12.00'))).toBeVisible();
 });
 
 it('combines normalized legacy and managed urls without dropping either Key',async()=>{

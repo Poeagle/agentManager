@@ -406,7 +406,7 @@ it.each([false,true])('distinguishes incomplete account data from zero usage for
       usd_coverage:{total:25,covered:25},estimated_usd:path.includes('view=cycle')?74:0.559864}]}}));
   await act(()=>client.invalidateQueries({queryKey:['codex-insights']}));
   expect(await dialog.findByRole('row',{name:/Project/})).toHaveTextContent('742.28K');
-  expect(await screen.findByRole('button',{name:/本轮每点额度预估 2.00 USD/})).toBeVisible();
+  expect(await screen.findByRole('button',{name:/本轮每点额度预估 2.00/})).toBeVisible();
   expect(vi.mocked(fetchJSON).mock.calls.some(([url])=>url.includes('reset-credits'))).toBe(false);
   expect(dialog.queryByText('上游实扣')).toBeNull();
   expect(dialog.queryAllByText(/上游地址|倍率/)).toHaveLength(0);
@@ -460,7 +460,7 @@ it('shows the cycle USD per point beside the phone quota only while authorized a
   const cycle = {reset_at:new Date(resetsAt*1000).toISOString(),used_percent:4};
   vi.mocked(fetchJSON).mockResolvedValue({usage:{cycle,rows:[{estimated_usd:90.24,actual_quota:4}]}});
   render(codexHeader('a',true));
-  const button = await screen.findByRole('button', {name:/96%.*本轮每点额度预估 22\.56 USD/});
+  const button = await screen.findByRole('button', {name:/96%.*本轮每点额度预估 22\.56/});
   expect(button.textContent).toBe('96% (22.56)');
   expect(vi.mocked(fetchJSON).mock.calls.map(([url])=>url)).toEqual(['/codex/environments/a/insights?view=cycle&limit=1']);
   const key = ['agent-weekly-quota','codex','a'];
@@ -490,7 +490,7 @@ it('shows USD per point from the matching Codex cycle only and clears it on rese
   vi.mocked(fetchJSON).mockImplementation(async url => url===path ? {usage:report} : {});
   const view = render(codexHeader('account:a'));
   expect((await screen.findByText('22.56')).parentElement?.parentElement).toHaveTextContent('(96% | 22.56)');
-  expect(screen.getByTitle(/本轮每点额度.*22.56 USD/)).toHaveTextContent('22.56');
+  expect(screen.getByTitle(/本轮每点额度.*22.56/)).toHaveTextContent('22.56');
   expect(vi.mocked(fetchJSON).mock.calls.filter(([url])=>url.includes('insights'))).toHaveLength(1);
   const refresh = () => act(async () => {await client.invalidateQueries({queryKey:['codex-insights']});});
   for (const invalid of [
@@ -848,7 +848,7 @@ it('switches between reset periods and the daily total without stacking rows or 
     expect(within(dialog).getByRole('columnheader',{name:'调用次数'})).toBeVisible();
     expect(within(dialog).getByRole('cell',{name:String(count)})).toBeVisible();
     expect(within(dialog).getByText('Token',{selector:'span[title]'})).toHaveAttribute('title',(count*100).toLocaleString('en-US'));
-    expect(dialog).toHaveTextContent('预估 '+count+'.00 USD');
+    expect(dialog).toHaveTextContent('预估 '+count+'.00');
   };
   check('总计',11,'19.00%');
   expect(within(dialog).getByText(reading('加速 18.2%'))).toHaveAttribute('title','加速请求 2 / 11');
@@ -950,7 +950,7 @@ it('loads only today’s hourly snapshot on demand and keeps zero, missing and u
   expect(dialog.getByText(/04:00 至 04:17/)).toBeVisible();
   expect(plot).toHaveAttribute('aria-valuetext',expect.stringContaining('04:00 · 未计价'));
   expect(plot.querySelectorAll('[data-zero=true]')).toHaveLength(1);
-  expect(dialog.getByText(reading(/均值 \$2.00 · 2 小时/))).toBeVisible();
+  expect(dialog.getByText(reading(/均值 2.00 · 2 小时/))).toBeVisible();
   expect(dialog.getByRole('button',{name:/调用次数/})).toHaveTextContent('3');
   expect(dialog.getByTitle('3,000 Token')).toBeVisible();
   expect(await dialog.findByRole('rowheader',{name:'示例项目'})).toBeVisible();
@@ -970,7 +970,7 @@ it('loads only today’s hourly snapshot on demand and keeps zero, missing and u
   expect(project.closest('tr')).toHaveTextContent('0.00%');
   expect(dialog.getByText(/02:00 至 02:59/)).toBeVisible();
   expect(dialog.getByRole('button',{name:/调用次数/})).toHaveTextContent('2');
-  expect(dialog.getByRole('button',{name:/预估金额/})).toHaveTextContent('$0.00');
+  expect(dialog.getByRole('button',{name:/预估金额/})).toHaveTextContent('0.00');
   fireEvent.click(within(project).getByRole('button'));
   expect(dialog.getByRole('rowheader',{name:'测试用户'})).toBeVisible();
   fireEvent.click(dialog.getByRole('button',{name:'用户'}));
@@ -1059,15 +1059,15 @@ it.each(['codex','claude','pi','deepseek','opencode','freehand'])('shows the sam
   expect(totals.getByText('https://example.test')).toBeVisible();
   expect(totals.getByText('0.04×')).toBeVisible();
   expect(totals.getByRole('row',{name:/平台预估/})).toHaveTextContent('0.0348*');
-  expect(totals.getByRole('row',{name:/上游实扣/})).toHaveTextContent('8.5234 USD');
+  expect(totals.getByRole('row',{name:/上游实扣/})).toHaveTextContent('8.5234');
   const gap=totals.getByRole('row',{name:/上游差额/});
   expect(gap).toHaveTextContent('+1.64K');
   expect(within(gap).getAllByText('—')).toHaveLength(3);
-  expect(totals.getByRole('columnheader',{name:'CNY'})).toBeVisible();
+  expect(totals.getByRole('columnheader',{name:'费用'})).toBeVisible();
   const projects=within(dialog.getByRole('table',{name:'当前账号今日项目排名'}));
   expect(projects.queryByRole('button')).toBeNull();
   expect(projects.getAllByRole('columnheader').map(cell=>cell.textContent)).toEqual([
-    '项目','已计价 / 次数','输入','缓存输入','非缓存输入','缓存率','推理','输出','总量 (CNY)',
+    '项目','已计价 / 次数','输入','缓存输入','非缓存输入','缓存率','推理','输出','总量',
   ]);
   const detail=projects.getByRole('row',{name:/Project/});
   expect(detail).toHaveTextContent('49.8K');

@@ -1,0 +1,93 @@
+button.usage-range-button,
+.usage-range-panel {
+  font-size: 13px;
+  color: var(--foreground, inherit);
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 8px;
+  background: var(--background, Canvas);
+}
+button.usage-range-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+  padding: 5px 10px;
+  min-height: 30px;
+  cursor: pointer;
+}
+button.usage-range-button[aria-expanded='true'] {
+  border-color: #477bff;
+}
+button.usage-range-button[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+.usage-range-panel {
+  position: fixed;
+  z-index: 100000;
+  display: grid;
+  gap: 4px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: min(336px, calc(100vw - 16px));
+  padding: 9px;
+  box-sizing: border-box;
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  box-shadow:
+    0 10px 32px #0002,
+    0 1px 5px #0001;
+  background: Canvas;
+  color: CanvasText;
+}
+.usage-range-panel button {
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  border: 0;
+  border-radius: 7px;
+  padding: 8px 12px;
+  font: inherit;
+}
+.usage-range-panel button:hover:not(:disabled),
+.usage-range-panel button[aria-pressed='true'] {
+  background: #477bff20;
+  color: light-dark(#2558eb, #96bcff);
+}
+.usage-range-panel button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.usage-range-panel label {
+  padding: 4px;
+  font-size: 12px;
+  min-width: 0;
+}
+.usage-range-panel input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 5px;
+  border: 1px solid #8889;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  margin-top: 5px;
+  box-sizing: border-box;
+}
+.usage-range-panel .apply:not(:hover),
+.usage-range-panel button.apply:hover:not(:disabled) {
+  justify-self: end;
+  background: #2558eb;
+  color: white;
+  padding-inline: 16px;
+}
+.usage-range-panel hr,
+.usage-range-panel small {
+  grid-column: 1/-1;
+  width: 100%;
+  margin: 3px 0;
+  border-color: #8884;
+}
+.usage-range-panel small {
+  color: #c74736;
+}

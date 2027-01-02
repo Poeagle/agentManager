@@ -1,3 +1,4 @@
+import {UsageRangePicker} from './UsageRangePicker';
 import {metricText} from './metric-text';
 import {metricColor} from '../lib/usage-color';
 import {useTouchPhone} from '../lib/phone-workspace';
@@ -156,7 +157,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
  const timezone=data?.timezone||displayTimeZone;
  const collectionTime=(value:string)=>new Intl.DateTimeFormat('zh-CN',{timeZone:displayTimeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(eventTimeMs(value));
  const zoneLabel=data?.timezone_pending?`原缓存 ${timezone} · 本地日期重建中`:`统计时区（${timezone}）`;
- const reportRange=useMemo(()=>data?.range??usageDateRange(from,to,dimension,[...(data?.rows||[]).map(row=>row.date),...(data?.quota_hours||[]).map(sample=>sample.hour.slice(0,10))]),[data,from,to,dimension]);
+ const reportRange=useMemo(()=>data?.range??usageDateRange(from,to,[...(data?.rows||[]).map(row=>row.date),...(data?.quota_hours||[]).map(sample=>sample.hour.slice(0,10))]),[data,from,to]);
  const datedRows=useMemo(()=>!from&&!to?data?.rows??noRows:(data?.rows||[]).filter(r=>(!reportRange.from||r.date>=reportRange.from)&&(!reportRange.to||r.date<=reportRange.to)),[data,reportRange,from,to]);
  const agentNames=useUsageAgentNames();
  const period=data?.quota_basis==='period'&&!data.quota_range?.identity_changes&&!data.partial_reason;
@@ -298,7 +299,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
  const periodName=dimension==='total'?'范围':dimension==='hour'?'小时':dimension==='day'?'日期':dimension==='week'?'周期':'月份';
  const usageColumns=<colgroup>{displayTable.columns.map(({key})=><col key={key} className={`ci-usage-col-${key}`}/>)}</colgroup>;
  const estimate = pricing ? <span title={`今日预估 Token 费用（${pricing.timezone==='Asia/Shanghai'||!pricing.timezone?'北京时间':pricing.timezone} ${pricing.today.date}）`}>
-   {metricText(live&&!pricing.today.coverage.total?(data?.initialized?'今日无请求':'待采集'):live&&pricing.today.amount==null?'缺少估价':formatApiCost(pricing.today.amount,currency??''), metricColor('amount',pricing.today.amount))}{pricing.today.partial&&pricing.today.amount!=null&&' · 部分统计'}
+   {metricText(live&&!pricing.today.coverage.total?(data?.initialized?'今日无请求':'待采集'):live&&pricing.today.amount==null?'缺少估价':formatApiCost(pricing.today.amount), metricColor('amount',pricing.today.amount))}{pricing.today.partial&&pricing.today.amount!=null&&' · 部分统计'}
  </span> : usage.isPending ? '读取中…' : '未提供';
  const records=<>
       {!apiMode&&data?.quota_range?.start&&data.quota_range.end&&<span>额度采样 {collectionTime(data.quota_range.start)} ～ {collectionTime(data.quota_range.end)}</span>}
@@ -312,13 +313,6 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
  function tableContent({tabs,actions,refresh=usage.refetch}: {
   tabs?:ReactNode; actions?:ReactNode; refresh?:()=>void;
  } = {}) {
-  function recent(days:number) {
-   const end=usageDateRange('','','day',(data?.rows??[]).map(row=>row.date)).to;
-   if(!end)return;
-   const start=new Date(end+'T00:00:00Z');
-   start.setUTCDate(start.getUTCDate()-days+1);
-   setBrush(null);setFrom(start.toISOString().slice(0,10));setTo(end);setPage(0);
-  }
   const stamp=(ms:number)=>hourly?new Intl.DateTimeFormat('sv-SE',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).format(ms):new Date(ms).toISOString().slice(0,10);
   const empty=usage.isPending?'正在读取缓存…':usage.isError?<span role="alert">读取用量报表失败。<button className="ci-button ml-2" onClick={()=>refresh()}>重试</button></span>:reportError??(data?.report_pending?'后台报表生成后自动显示':'所选范围暂无用量记录');
   return <section aria-label={analysis?'用量分析':'每日项目用量'} className="ci-section">
@@ -340,8 +334,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
        {Object.entries(dayOrders).map(([key,label])=><option key={key} value={key}>{label}</option>)}
      </select>}
      <label className="ci-search"><Search size={14} aria-hidden="true"/><input aria-label="搜索项目或目录" placeholder={live?"搜索项目名称或工作目录":"搜索项目、agent 或工作目录"} value={search} onChange={e=>{setSearch(e.target.value);setPage(0);}}/></label>
-     {analysis&&[7,30].map(days=><button key={days} className="ci-button" disabled={!data?.rows.length} title="截至报表最后有记录的日期" onClick={()=>recent(days)}>近 {days} 天</button>)}
-     <label className="ci-dates">日期 <input type="date" aria-label="开始日期" value={from} onChange={e=>{setFrom(e.target.value);setPage(0);}}/>—<input type="date" aria-label="结束日期" value={to} onChange={e=>{setTo(e.target.value);setPage(0);}}/></label>
+     <UsageRangePicker from={from} to={to} timezone={timezone} onChange={(a,b)=>{setBrush(null);setFrom(a);setTo(b);setPage(0);}}/>
      <button className="ci-button" onClick={()=>{table.reset();setOrder('project-user');setDetails(false);setExpansion({});setExpandedPage(false);setBrush(null);setSearch('');setFrom('');setTo('');setPage(0);}}>清除全部</button>
      {!analysis&&<><button className="ci-button" onClick={()=>{setExpandedPage(true);setExpansion(Object.fromEntries(treeKeys(shown).map(key=>[key,true])));}}>展开本页</button><button className="ci-button" onClick={()=>{setExpandedPage(false);setExpansion(Object.fromEntries(treeKeys(groups).map(key=>[key,false])));}}>收起全部</button>
       {actions}</>}
@@ -350,7 +343,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
     {live&&data?.sources&&data.summary?<ProviderDiagnostics data={data as Usage&ProviderPage} time={collectionTime}/>:<div className="ci-report-status">
       <span className={`ci-dot${data?.partial&&!historyOnly?' pending':''}`}/>
       <span role="status">{usage.isError?'读取失败':usage.isPending?'读取中…':reportError?'报表生成失败':data?.report_pending?'统计数据加载中…':data?.initialized===false?'等待首次采集':historyOnly?'本次扫描无新增异常':data?.partial?data.error?.startsWith('已保留旧账')?'已保留历史用量，部分原始回执无法核对':data.progress?.history_state==='retained'?'数据不完整，历史核对有差异，已保留旧账':'数据不完整':'已更新'}</span>
-      {(reportRange.from||reportRange.to)&&<span className="ci-report-range" title={dimension==='week'?'日期选择扩展为完整自然周（周一至周日）':dimension==='month'?'日期选择扩展为完整自然月':'严格按所选起止日期统计，包含起止当天'}>{analysis?'筛选范围':'统计范围'}：{usageRangeLabel(reportRange)}</span>}
+      {(reportRange.from||reportRange.to)&&<span className="ci-report-range" title={'严格按所选起止日期统计，包含起止当天'}>{analysis?'筛选范围':'统计范围'}：{usageRangeLabel(reportRange)}</span>}
       <ReportDetails title="采集详情">
       {live ? <span>报表读取：{data?.checked_at?collectionTime(data.checked_at):'尚未完成'}</span> : <span title="这份用量报表最近一次成功采集的完成时间；合并多个环境时采用最早检查点">用量报表采集：{data?.checked_at?collectionTime(data.checked_at):'尚未完成'}</span>}
       <span>{zoneLabel}</span>

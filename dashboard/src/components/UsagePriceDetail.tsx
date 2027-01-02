@@ -13,7 +13,7 @@ const decimal=new Intl.NumberFormat('en',{maximumSignificantDigits:14}).format;
 const count=(n:number|null|undefined)=>n==null||n<0?'—':decimal(n);
 function money(n:number|null|undefined,unit:string) {
   const value=estimatedTokenAmount(n,unit);
-  return value ? `${decimal(value.amount)} ${value.unit}` : '—';
+  return value ? decimal(value.amount) : '—';
 }
 
 type Counter=keyof UsageTariffGroup['tokens'];
@@ -60,7 +60,7 @@ function CostDetail({field,cost,name,tokens,cachePercent}:Pick<Props,'field'|'to
   const amount=field==='total'?cost.amount:cost.breakdown?.[field];
   const lines=tariffs?.length?tariffLines(tariffs,field,unit):[];
   const models=new Set(tariffs?.map(group=>group.model));
-  const currency=unit==='credits'?'USD':unit;
+
   return <>
     <div className="session-segment-heading usage-price-summary">
       <strong>{name}</strong><span>{metricText(formatUsageTokens(tokens), metricColor(tokenMetric(field),tokens))} Token</span>
@@ -73,9 +73,9 @@ function CostDetail({field,cost,name,tokens,cachePercent}:Pick<Props,'field'|'to
         <span>倍率 ×{range(tariffs,g=>g.multiplier)}</span>
       </div>
       {lines.length===1?<div className="session-segment-heading">
-        <span>单价 / 百万 Token</span><span>{lines[0].price} {currency}</span>
+        <span>单价 / 百万 Token</span><span>{lines[0].price}</span>
       </div>:<TableFrame label="预估金额明细" fitWidth pagination={false} tableClassName="usage-price-table"
-        header={<><th>项目</th><th>Token</th><th>单价/百万</th><th>预估 ({currency})</th></>}>
+        header={<><th>项目</th><th>Token</th><th>单价/百万</th><th>预估</th></>}>
         {lines.map(line=><tr key={line.key}>
           <th scope="row">{line.name}{line.key==='cache'&&cachePercent!=null&&
             <> ({metricText(cachePercent.toFixed(2),metricColor('cacheRate',cachePercent))}%)</>}</th>

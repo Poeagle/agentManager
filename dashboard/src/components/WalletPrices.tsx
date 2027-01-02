@@ -13,8 +13,6 @@ function priceBands(price?:AgentModelPricing):Band[] {
 
 export function WalletPrices({provider,rate,summary}:{provider:UpstreamKey;rate?:number;summary:ReactNode}) {
   const prices = new Map(provider.modelPricing?.map(({model,pricing})=>[model,pricing]));
-  const currencies = new Set([...prices.values()].map(price=>price.currency));
-  const mixed = currencies.size>1;
   const rows = provider.models.map(model=>{
     const price = prices.get(model);
     // A provider tariff is already final. Only scale a reference tariff, once.
@@ -24,21 +22,21 @@ export function WalletPrices({provider,rate,summary}:{provider:UpstreamKey;rate?
       const base = {rates,tier,label:price?.reference_only?'参考价':'基础价',factor:1};
       return multiplier!=null && multiplier!==1 ? [base,{rates,tier:'',label:'折算价',factor:multiplier}] : [base];
     });
-    return {model,price,lines};
+    return {model,lines};
   });
   const writes = rows.some(row=>row.lines.some(({rates})=>rates.cache_write_5m!=null || rates.cache_write_1h!=null));
   return <div className="wallet-prices">
     <TableFrame label="模型单价" className="wallet-price-table" pagination={false}
       columns={summary && <caption>{summary}</caption>} header={<>
-      <th scope="col">模型 <small>{currencies.size===1 ? [...currencies][0]+' / ' : '每'}百万 Token</small></th>
+      <th scope="col">模型 <small>每百万 Token</small></th>
       <th scope="col">计价</th><th scope="col" title="非缓存输入">输入</th>
       <th scope="col">缓存命中</th><th scope="col">输出</th>
       {writes && <><th scope="col">写入 5 分钟</th><th scope="col">写入 1 小时</th></>}
     </>}>
-      {rows.map(({model,price,lines})=>lines.length ? lines.map(({rates,tier,label,factor},index)=>{
+      {rows.map(({model,lines})=>lines.length ? lines.map(({rates,tier,label,factor},index)=>{
         const amount = (value?:number|null)=>value==null?'—':unit.format(value*factor);
         return <tr key={model+':'+index} data-scaled={factor!==1 || undefined}>
-          {index===0 && <td rowSpan={lines.length}>{model}{mixed && <small> {price?.currency}</small>}</td>}
+          {index===0 && <td rowSpan={lines.length}>{model}</td>}
           <td>
             {tier && <small className="price-tier">{tier}<span> · </span></small>}
             <span className="price-label">{label}</span>{factor!==1 && rate==null && ` (${factor}×)`}

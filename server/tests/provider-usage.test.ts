@@ -56,12 +56,13 @@ it('retains unique project evidence after closing a tab and deleting the project
     DELETE FROM session_tab_usage_sources`);
   expect(read().rows[0]).toMatchObject({project_id:'old',project_name:'已删除项目',cwd:''});
 });
-it('only rebuilds selected hours and today, including whole weeks and post-group filters',()=>{
+it('only rebuilds selected hours and today, with strict week and month bounds and post-group filters',()=>{
   vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date(at(0)));
   insert(365);
-  const week=read({dimension:'week',from:'2026-11-24',to:'2026-11-24',filters:{total:{min:'16000'}}});
-  expect(week.range).toEqual({from:'2026-11-23',to:'2026-11-29'});
-  expect(week.summary.tokens.total_tokens).toBe(16800);
+  const week=read({dimension:'week',from:'2026-11-24',to:'2026-11-24',filters:{total:{min:'2000'}}});
+  expect(week.range).toEqual({from:'2026-11-24',to:'2026-11-24'});
+  expect(week.summary.tokens.total_tokens).toBe(2400);
+  expect(read({dimension:'month',from:'2026-11-24',to:'2026-11-24'}).summary.tokens.total_tokens).toBe(2400);
   expect(week.api_pricing.today.amount).toBe(0);
   expect(getDb().prepare('SELECT 1 FROM provider_usage_hours WHERE metrics IS NULL LIMIT 1').get()).toBeTruthy();
   const child=read({dimension:'week',from:'2026-11-24',to:'2026-11-24',parent:JSON.parse(week.groups[0].key),version:week.version});

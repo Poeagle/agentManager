@@ -68,19 +68,20 @@ test('period allocations remain coherent across dimensions, expansion and search
  await page.getByLabel('统计维度').selectOption('hour');await expect(project().locator('td').nth(9)).toHaveText('0.40 | 0.3 (1.33)');await page.getByLabel('统计维度').selectOption('month');await expect(project().locator('td').nth(9)).toHaveText('4.00 | 2 (2)');
 });
 
-for(const api of [false,true])test(`selected dates expand for weeks/months and remain exact for total (${api?'API':'subscription'})`,async({page})=>{
+for(const api of [false,true])test(`selected dates remain exact for weeks/months and total (${api?'API':'subscription'})`,async({page})=>{
  const item=(date:string,cwd:string,n:number)=>({date,cwd,project_name:cwd.slice(1),estimated_credits:n,estimated_usd:n/25,tokens:{input_tokens:n,cached_input_tokens:0,output_tokens:0,total_tokens:n},models:[{model:'fixture-model',estimated_credits:n,estimated_usd:n/25,tokens:{input_tokens:n,cached_input_tokens:0,output_tokens:0,total_tokens:n}}]});
  const rows=[item('2026-11-08','/Before',100),item('2026-11-09','/A',90),item('2026-11-09','/B',10),item('2026-11-14','/A',10),item('2026-11-14','/B',90),item('2026-11-15','/A',20),item('2026-11-15','/B',80),item('2026-11-30','/After',100),item('2026-12-01','/December',500)];
  const quota_hours=[['2026-11-08',5],['2026-11-09',1],['2026-11-14',3],['2026-11-15',2],['2026-11-30',4],['2026-12-01',7]].map(([date,quota])=>({hour:`${date}T01:00:00+08:00`,quota}));let reads=0;
  await page.route('**/api/codex/**',route=>{if(route.request().url().includes('/insights')){reads++;return route.fulfill({json:{usage:{initialized:true,partial:false,timezone:'Asia/Taipei',rows,quota_hours}}});}return route.fulfill({json:{account:{email:'fixture@example.invalid',plan:'pro'},resets:null}});});
  await page.goto('/tests/fixtures/usage-insights.html'+(api?'?api=1':''));await expect(page.getByText('/December',{exact:true})).toBeVisible();
- await page.getByLabel('开始日期').fill('2026-11-14');await page.getByLabel('结束日期').fill('2026-11-15');await page.getByLabel('统计维度').selectOption('total');
+ await page.getByRole('button',{name:/^时间范围/}).click();
+ await page.getByLabel('开始日期').fill('2026-11-14');await page.getByLabel('结束日期').fill('2026-11-15');await page.getByRole('button',{name:'应用',exact:true}).click();await page.getByLabel('统计维度').selectOption('total');
  const root=page.locator('tr.ci-day'),project=(name:string)=>page.getByRole('row').filter({has:page.getByText(name,{exact:true})});
  await expect(root).toHaveCount(1);await expect(root).toContainText('2026-11-14 ~ 2026-11-15');await expect(root.locator('td').nth(8)).toHaveText(api?'200 (—)':'200 (8.00)');
  if(api){await expect(page.getByRole('columnheader',{name:'耗用额度',exact:true})).toHaveCount(0);await expect(page.getByRole('columnheader',{name:'预估金额 | 额度',exact:true})).toHaveCount(0);}else{await expect(project('/A').locator('td').nth(9)).toHaveText('1.20 | 0.75 (1.6)');await expect(root.locator('td').nth(9)).toHaveText('8.00 | 5 (1.6)');}
- await page.getByLabel('统计维度').selectOption('week');await expect(root).toContainText('2026-11-09 ~ 2026-11-15');await expect(root.locator('td').nth(8)).toHaveText(api?'300 (—)':'300 (12.00)');await expect(page.getByText('统计范围：2026-11-09 ~ 2026-11-15')).toBeVisible();
- if(!api)await expect(project('/A').locator('td').nth(9)).toHaveText('4.80 | 2.4 (2)');
- await page.getByLabel('统计维度').selectOption('month');await expect(root.locator('td').nth(8)).toHaveText(api?'500 (—)':'500 (20.00)');await expect(page.getByText('/Before',{exact:true})).toBeVisible();await expect(page.getByText('/After',{exact:true})).toBeVisible();await expect(page.getByText('/December',{exact:true})).toHaveCount(0);
+ await page.getByLabel('统计维度').selectOption('week');await expect(root).toContainText('2026-11-09 ~ 2026-11-15');await expect(root.locator('td').nth(8)).toHaveText(api?'200 (—)':'200 (8.00)');await expect(page.getByText('统计范围：2026-11-14 ~ 2026-11-15')).toBeVisible();
+ if(!api)await expect(project('/A').locator('td').nth(9)).toHaveText('1.20 | 0.75 (1.6)');
+ await page.getByLabel('统计维度').selectOption('month');await expect(root.locator('td').nth(8)).toHaveText(api?'200 (—)':'200 (8.00)');await expect(page.getByText('/Before',{exact:true})).toHaveCount(0);await expect(page.getByText('/After',{exact:true})).toHaveCount(0);await expect(page.getByText('/December',{exact:true})).toHaveCount(0);
  await page.getByLabel('统计维度').selectOption('total');await page.getByLabel('搜索项目或目录').fill('A');await expect(project('/B')).toHaveCount(0);await expect(root).toContainText('2026-11-14 ~ 2026-11-15');
  if(!api){await expect(project('/A').locator('td').nth(9)).toHaveText('1.20 | 0.75 (1.6)');await expect(project('/A').locator('td').nth(10)).toHaveText('15.0%');}
  expect(reads).toBe(2); // One calendar view and one detailed report shared across the other dimensions.
@@ -204,11 +205,11 @@ test('compares daily and hourly consumption, shares and missing periods on deskt
  await page.screenshot({path:info.outputPath('usage-ranking.png')});
  await page.keyboard.press('Escape');
  await expect(more).toBeFocused();
- await expect(slider).toHaveAttribute('aria-valuetext','2026-11-30 · $72.00');
+ await expect(slider).toHaveAttribute('aria-valuetext','2026-11-30 · 72.00');
  await expect(page.getByRole('region',{name:'项目占比'})).toContainText('32.0%');
  await expect(page.getByRole('region',{name:'模型占比'})).toHaveCount(0);
  await slider.press('Home');
- await expect(slider).toHaveAttribute('aria-valuetext','2026-11-01 · $58.00');
+ await expect(slider).toHaveAttribute('aria-valuetext','2026-11-01 · 58.00');
  await slider.hover({position:{x:5,y:18}});
  await slider.press('End');
  await page.getByRole('button',{name:'用量分析'}).click();
@@ -222,14 +223,14 @@ test('compares daily and hourly consumption, shares and missing periods on deskt
  await page.mouse.down();
  await page.mouse.move(x(17),y,{steps:7});
  // Metrics update in place even before release. The surrounding bars stay put.
- await expect(page.getByRole('button',{name:/预估金额/})).toContainText('$609.00');
+ await expect(page.getByRole('button',{name:/预估金额/})).toContainText('609.00');
  await page.mouse.up();
  await expect(slider).toHaveAttribute('aria-valuemax','30');
  await expect(page.getByText('已选 2026-11-18 至 2026-11-25')).toBeVisible();
- await expect(page.getByText('峰值 $135.00 · 2026-11-24')).toBeVisible();
+ await expect(page.getByText('峰值 135.00 · 2026-11-24')).toBeVisible();
  await expect(page.getByRole('button',{name:/Token 总量/})).toContainText('913.5M');
  await expect(page.getByRole('button',{name:/分摊额度/})).toContainText('28 点');
- await expect(ranking).toContainText('$194.88');
+ await expect(ranking).toContainText('194.88');
  await dialog.screenshot({path:info.outputPath('usage-selection.png')});
  const handle=slider.locator('[data-edge=end]');
  const grip=(await handle.boundingBox())!;
@@ -241,15 +242,15 @@ test('compares daily and hourly consumption, shares and missing periods on deskt
  await page.mouse.down();
  await page.mouse.move(grip.x+grip.width/2-box.width/30,grip.y+grip.height/2);
  await page.mouse.up();
- await expect(page.getByRole('button',{name:/预估金额/})).toContainText('$481.00');
+ await expect(page.getByRole('button',{name:/预估金额/})).toContainText('481.00');
  await more.click();
- await expect(panel).toContainText('$481.00');
+ await expect(panel).toContainText('481.00');
  await panel.getByText('资料整理').click();
  await page.keyboard.press('Escape');
  await expect(clear).toBeVisible();
  await summary.getByText('已更新').click();
  await expect(clear).toHaveCount(0);
- await expect(slider).toHaveAttribute('aria-valuetext','2026-11-30 · $72.00');
+ await expect(slider).toHaveAttribute('aria-valuetext','2026-11-30 · 72.00');
  await expect(slider.locator('[data-muted=true]')).toHaveCount(0);
  await expect(page.getByText(/均值 .* · 30 天/)).toBeVisible();
  await dialog.screenshot({path:info.outputPath('usage-restored.png')});
@@ -258,6 +259,7 @@ test('compares daily and hourly consumption, shares and missing periods on deskt
  await expect(clear).toHaveCount(0);
  await page.getByRole('button',{name:/分摊额度/}).click();
  await expect(slider).toHaveAttribute('aria-valuetext','2026-11-30 · 6 点');
+ await page.clock.setFixedTime(new Date('2026-11-30T12:00:00Z'));await page.getByRole('button',{name:/^时间范围/}).click();
  await page.getByRole('button',{name:'近 7 天'}).click();
  await expect(slider).toHaveAttribute('aria-valuemax','7');
  await page.getByRole('button',{name:'按小时'}).click();
@@ -277,6 +279,7 @@ test('compares daily and hourly consumption, shares and missing periods on deskt
  await slider.press('Enter');
  await expect(clear).toBeVisible();
  await expect(page.getByRole('button',{name:'上一段时间'})).toBeEnabled();
+ await page.clock.setFixedTime(new Date('2026-11-30T12:00:00Z'));await page.getByRole('button',{name:/^时间范围/}).click();
  await page.getByRole('button',{name:'近 30 天'}).click();
  await expect(slider).toHaveAttribute('aria-valuemax','72');
  await expect(clear).toHaveCount(0);
@@ -300,11 +303,12 @@ test('compares daily and hourly consumption, shares and missing periods on deskt
  await dialog.screenshot({path:info.outputPath('usage-hourly-selected-dark.png')});
  await trend.click({position:{x:2,y:2}});
  await expect(clear).toHaveCount(0);
- await expect(page.getByLabel('开始日期')).toHaveValue('2026-11-01');
+ await page.getByRole('button',{name:/^时间范围/}).click();await expect(page.getByLabel('开始日期')).toHaveValue('2026-11-01');await page.keyboard.press('Escape');
  await expect(slider).toHaveAttribute('aria-valuemax','72');
  await dialog.screenshot({path:info.outputPath('usage-hourly.png')});
  await page.setViewportSize({width:390,height:844});
  await page.evaluate(()=>{document.documentElement.dataset.theme='light';});
+ await page.clock.setFixedTime(new Date('2026-11-30T12:00:00Z'));await page.getByRole('button',{name:/^时间范围/}).click();
  await page.getByRole('button',{name:'近 7 天'}).click();
  await page.getByRole('button',{name:'按日'}).click();
  await page.getByRole('button',{name:/Token 总量/}).click();
@@ -329,7 +333,7 @@ test('compares daily and hourly consumption, shares and missing periods on deskt
  await page.getByRole('region',{name:'项目占比'}).scrollIntoViewIfNeeded();
  await expect(page.getByRole('region',{name:'项目占比'})).toBeInViewport();
  await page.getByRole('button',{name:'每日项目用量'}).click();
- await expect(page.getByLabel('开始日期')).toHaveValue('2026-11-24');
+ await page.getByRole('button',{name:/^时间范围/}).click();await expect(page.getByLabel('开始日期')).toHaveValue('2026-11-24');await page.keyboard.press('Escape');
  await expect(page.getByRole('table',{name:'用量统计'})).toBeVisible();
  await expect(page.getByText('已选 2026-11-25 至 2026-11-28')).toBeVisible();
  await expect(page.locator('tr.ci-day')).toHaveCount(4);
@@ -360,13 +364,13 @@ test('analyzes a shared API wallet with sparse periods and switches to Token whe
  await page.evaluate(()=>{document.documentElement.dataset.theme='light';});
  await page.getByRole('button',{name:'用量分析'}).click();
  await expect(page.getByRole('slider')).toHaveAttribute('aria-valuemax','12');
- await expect(page.getByRole('slider')).toHaveAttribute('aria-valuetext','2026-11-30 · ¥6.00');
+ await expect(page.getByRole('slider')).toHaveAttribute('aria-valuetext','2026-11-30 · 6.00');
  await expect(page.getByRole('button',{name:/重置卡|分摊额度/})).toHaveCount(0);
  await expect(page.getByRole('region',{name:'项目占比'})).toContainText('45.0%');
  await page.mouse.move(0,0);
  await page.getByRole('dialog',{name:'Usage'}).screenshot({path:info.outputPath('usage-api.png')});
  await page.getByRole('slider').click({position:{x:10,y:15}});
- await expect(page.getByRole('button',{name:/预估金额/})).toContainText('¥4.00');
+ await expect(page.getByRole('button',{name:/预估金额/})).toContainText('4.00');
  await expect(page.getByRole('button',{name:/Token 总量/})).toContainText('40K');
  await expect(page.getByText('已选 2026-11-01')).toBeVisible();
  await page.getByRole('button',{name:'按小时'}).click();
@@ -606,6 +610,7 @@ test('hourly analysis renders all 2130 periods without requesting 7439 project r
  expect(hourlyRequests).toEqual(['?granularity=hour&view=periods&include_rankings=true']);
  await page.getByRole('button',{name:/Token 总量/}).click();
  await expect(slider).toHaveAttribute('aria-valuetext',/1K/);
+ await page.clock.setFixedTime(new Date('2026-12-10T12:00:00Z'));await page.getByRole('button',{name:/^时间范围/}).click();
  await page.getByRole('button',{name:'近 7 天'}).click();
  await expect(page.locator('.ci-average')).toContainText('145 小时');
  await expect(page.getByRole('button',{name:'查看项目占比'})).toHaveCount(0);
@@ -643,7 +648,7 @@ test('hourly amounts remain visible with gaps and a partial history',async({page
  const trend=page.getByRole('region',{name:'消耗趋势'});
  for(const width of [1490,390]){
   await page.setViewportSize({width,height:850});
-  await expect(slider.getByText('$54.44',{exact:true})).toBeVisible();
+  await expect(slider.getByText('54.44',{exact:true})).toBeVisible();
   expect(await trend.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThanOrEqual(1);
   await trend.screenshot({path:info.outputPath('usage-'+width+'.png')});
  }

@@ -19,12 +19,9 @@ export function costReadings(costs: ConversationCostEstimate[] | undefined, comp
   if (!entries?.length) return null;
   return entries.map((cost, index) => {
     const reading = formatConversationCost({...cost, complete: complete && cost.complete});
-    const unit = cost.unit === 'credits' ? 'USD 等值' : cost.unit;
-    // Other currencies already have their unit prefixed by the formatter.
-    const suffix = !compact && ['credits', 'USD', 'CNY'].includes(cost.unit) ? ' ' + unit : '';
     return <Fragment key={index}>
       {index > 0 && (compact ? ' / ' : ' · ')}
-      {metricText(reading, estimatedCostColor(cost.amount, cost.unit))}{suffix}
+      {metricText(reading, estimatedCostColor(cost.amount, cost.unit))}
     </Fragment>;
   });
 }

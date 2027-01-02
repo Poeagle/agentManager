@@ -69,7 +69,7 @@ function SegmentDetails({usage,anchor,id}:{usage:BoundaryUsage;anchor:RefObject<
     </div>
     <TableFrame label="本段用量" fitWidth pagination={false} tableClassName="segment-usage" header={<>
         <th>分类</th><th>Token</th>
-        {costs.map((cost,i)=><th key={i}>预计 {cost.unit==='credits'?'USD 等值':cost.unit}</th>)}
+        {costs.map((_,i)=><th key={i}>预计{costs.length>1?' '+(i+1):''}</th>)}
     </>}>
       {rows.map(([name,value,field])=><tr key={field}>
         <th scope="row">{name}</th><td>{metricText(value==null?'—':count(value), metricColor(tokenMetric(field),value))}</td>
@@ -86,7 +86,7 @@ function SegmentDetails({usage,anchor,id}:{usage:BoundaryUsage;anchor:RefObject<
       <span>缓存率 <strong className="session-chat-cache-hit">{metricText(hit==null?'—':decimal(hit)+'%', cacheHitColor(hit))}</strong></span>
     </div>
     <div className="session-segment-note">输出已含推理，合计只计一次。{partial&&' * 仅覆盖部分用量或费用。'}
-      {costs.some(cost=>cost.unit==='credits')&&' 25 Credits 折算 1 USD。'}
+      {costs.some(cost=>cost.unit==='credits')&&' 25 点折算 1。'}
     </div>
   </div>,document.body);
 }
@@ -150,10 +150,10 @@ export function ConversationBoundary({kind,timestamp,duration_ms,usage,startedAt
         :usage?.total_tokens!=null&&<span title="上次分界后已记录的请求总量，含重复上下文">{total}</span>}
       {open&&details&&<SegmentDetails usage={details} anchor={anchor} id={id}/>}
       {usage?.costs.map(cost=>cost.amount!=null&&<span key={cost.unit+cost.basis}
-        title={details?undefined:cost.unit==='credits'?'按 25 Credits 折算 1 USD，星号表示估算不完整':'星号表示估算不完整'}>
+        title={details?undefined:cost.unit==='credits'?'按 25 点折算 1，星号表示估算不完整':'星号表示估算不完整'}>
         预计 <strong className="session-chat-estimated-cost session-chat-estimated-cost--total">
           {metricText(formatConversationCost({...cost,complete:cost.complete&&usage.complete}), estimatedCostColor(cost.amount,cost.unit))}
-        </strong> {cost.unit==='credits'?'USD 等值':cost.unit}
+        </strong>
       </span>)}
       {quota!=null&&<span title={details?undefined:'按本段已匹配请求的预估金额占覆盖小时内账号总金额的比例分摊周额度'}>
         预计周额度 {metricText(quota>0&&quota<0.01?'<0.01':decimal(quota), metricColor('quota',quota))}%

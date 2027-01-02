@@ -103,14 +103,13 @@ function PersonalEntry({row,rank,usage}:{row:Row;rank:number;usage:Usage}) {
   const [open,setOpen]=useState(false);
   const {tokens,requests,tool_calls}=usage;
   const hit=cachePercent(usage);
-  const [cost]=costsOf(usage);
-  const parts=cost?.breakdown;
-  const metric=(label:string,count:number|null|undefined,amount?:number|null,kind:'tokens'|'output'|'requests'='tokens')=>{
-    const price=cost && estimatedTokenAmount(amount,cost.unit);
+  const costs=costsOf(usage);
+  const metric=(label:string,count:number|null|undefined,part?:'input'|'cache'|'output'|'reasoning',kind:'tokens'|'output'|'requests'='tokens')=>{
+    const values=part && costs.map(cost=>({...cost,amount:cost.breakdown?.[part]??null}));
     return <div title={exact(count)}>
       <dt>{label}</dt>
       <dd>{metricText(formatUsageTokens(count), metricColor(kind,count))}
-        {price && <span> ({metricText(formatEstimatedTokenCost(price.amount,price.unit,!!row.partial), metricColor('amount',price.amount))})</span>}
+        {values && values.some(v=>v.amount!=null) && <span> ({costReadings(values,!row.partial,true)})</span>}
       </dd>
     </div>;
   };
@@ -127,15 +126,15 @@ function PersonalEntry({row,rank,usage}:{row:Row;rank:number;usage:Usage}) {
       <td>{metricText(formatUsageTokens(requests), metricColor('requests',requests))}</td>
       <td>{metricText(hit==null?'—':hit.toFixed(2)+'%', hit==null?undefined:metricColor('cacheRate',hit))}</td>
       <td title={exact(row.tokens)}>{metricText(formatUsageTokens(row.tokens), metricColor('tokens',row.tokens))}</td>
-      <td>{metricText(formatEstimatedTokenCost(row.amount,row.unit??'',!!row.partial), metricColor('amount',row.amount))}</td>
+      <td>{amounts(usage)??metricText(formatEstimatedTokenCost(row.amount,row.unit??'',!!row.partial), metricColor('amount',row.amount))}</td>
     </tr>
     {open && <tr data-depth="1"><TableSpanningCell columnCount={6} data-preview-interactive="">
       <dl role="group" aria-label={row.name+'用量明细'} className="personal-breakdown">
-        {metric('未缓存输入',usage.reasons?.includes('counter_mismatch')?null:uncachedInputTokens(tokens),parts?.input)}
-        {metric('缓存输入',tokens?.cached_input_tokens,parts?.cache)}
-        {metric('输出',tokens?.output_tokens,parts?.output,'output')}
-        {metric('其中推理',tokens?.reasoning_output_tokens,parts?.reasoning,'output')}
-        {metric('工具调用',tool_calls,null,'requests')}
+        {metric('未缓存输入',usage.reasons?.includes('counter_mismatch')?null:uncachedInputTokens(tokens),'input')}
+        {metric('缓存输入',tokens?.cached_input_tokens,'cache')}
+        {metric('输出',tokens?.output_tokens,'output','output')}
+        {metric('其中推理',tokens?.reasoning_output_tokens,'reasoning','output')}
+        {metric('工具调用',tool_calls,undefined,'requests')}
       </dl>
     </TableSpanningCell></tr>}
   </>;
@@ -382,7 +381,7 @@ function AccountSummary({label,report,compact}:{label:string;report:Report;compa
           onClick={()=>setExpanded(value=>!value)}><Info size={15}/></button>;
   const notes=expanded && <div className="ranking-notes" data-preview-interactive="">
       <p>剩余额度、余额和缓存命中率越高越绿。消耗量、费用和占用率越高越红。</p>
-      <p className="ranking-detail">括号内为预估金额（{currency}）。缓存输入已计入输入，缓存率为缓存输入占全部输入的比例。</p>
+      <p className="ranking-detail">括号内为预估金额。缓存输入已计入输入，缓存率为缓存输入占全部输入的比例。</p>
       <p>「加速」表示该项目的请求全部使用加速档。混用时，百分比表示加速请求次数占该行调用次数的比例。</p>
       <p>调用次数为所选时段内该行的用量请求数，活跃时间取最近一笔请求的时间。展开后只统计该用户在该项目中的请求。</p>
       <p>平台请求按发送人统计，平台外请求按工作目录识别用户，同名合并。展开的明细已计入上一级。</p>
@@ -411,7 +410,7 @@ function AccountSummary({label,report,compact}:{label:string;report:Report;compa
       {requests!=null && <span className="ranking-detail"><b>{metricText(formatUsageTokens(requests), metricColor('requests',requests))}</b> 次请求</span>}
     </>}
       <span className="ranking-estimate">
-        {rows.length>0 && <span>预估 <b>{metricText(estimate, metricColor('amount',amount))} {currency}</b></span>}
+        {rows.length>0 && <span>预估 <b>{metricText(estimate, metricColor('amount',amount))}</b></span>}
         {info}
       </span>
     </div>
@@ -483,14 +482,14 @@ function ApiProjectTable({title,rows,pricing}:{title:string;rows:Row[];pricing:A
   const showCoverage=rows.some(row=>row.partial);
   return <TableFrame label={title} pagination={false} tableClassName="phone-ranking-table api-projects"
     header={<><th>项目</th><th aria-label="调用次数">{showCoverage?'已计价 / 次数':'次数'}</th><th>输入</th><th>缓存输入</th><th>非缓存输入</th>
-      <th>缓存率</th><th>推理</th><th>输出</th><th>总量 ({currency})</th></>}>
+      <th>缓存率</th><th>推理</th><th>输出</th><th>总量</th></>}>
     {rows.map(({name,metrics,requests,partial},index)=>{
       if(!metrics)return null;
       const coverage=useApiCost?metrics.api_cost?.coverage:metrics.usd_coverage;
       const hit=recordedCachePercent(metrics.tokens);
       const [input,cache,uncached,reasoning,output,total]=tokenMetrics(metrics,useApiCost,currency);
       const cell=({key,count,amount}:typeof total)=>{
-        const cost=amount==null?'—':preciseCost.format(amount)+' '+currency;
+        const cost=amount==null?'—':preciseCost.format(amount);
         return <td title={`${exact(count)} Token (${cost})`}>{metricText(formatUsageTokens(count), metricColor(tokenMetric(key),count))}{' '}
           {(count!=null||amount!=null)&&<span className="ranking-cost">({metricText(apiAmount(amount,partial), metricColor('amount',amount))})</span>}</td>;
       };
@@ -524,14 +523,14 @@ function RankingEntry({row,levels,cycle,depth=0}:{row:Row;levels:RankingDimensio
   </>;
 }
 
-function ApiCells({requests,hit,tokens,amount,partial,unit}:{
+function ApiCells({requests,hit,tokens,amount,partial}:{
   requests?:number|null;hit?:number|null;tokens?:number|null;amount?:number|null;partial?:boolean;unit?:string;
 }){
   return <>
     <td>{metricText(formatUsageTokens(requests), metricColor('requests',requests))}</td>
     <td>{metricText(hit==null?'—':hit.toFixed(2)+'%', hit==null?undefined:metricColor('cacheRate',hit))}</td>
     <td title={exact(tokens)}>{metricText(tokens==null?'—':formatUsageTokens(tokens), metricColor('tokens',tokens))}</td>
-    <td title={amount==null?undefined:String(amount)}>{metricText(apiAmount(amount,partial), metricColor('amount',amount))}{unit&&' '+unit}</td>
+    <td title={amount==null?undefined:String(amount)}>{metricText(apiAmount(amount,partial), metricColor('amount',amount))}</td>
   </>;
 }
 
@@ -562,7 +561,7 @@ function ApiTotals({rows,pricing,wallet}:{rows:Row[];pricing:ApiPricing;wallet:A
     <td rowSpan={compare?3:1}>{rate}</td>
   </>;
   return <TableFrame label="今日用量对比" className="api-comparison" tableClassName="phone-ranking-table api-totals" fitWidth pagination={false}
-    header={<><th>来源</th>{showOrigin&&!narrow&&<><th className="api-origin-heading">上游地址</th><th>倍率</th></>}<th>次数</th><th>缓存率</th><th>Token</th><th>{pricing.currency}</th></>}>
+    header={<><th>来源</th>{showOrigin&&!narrow&&<><th className="api-origin-heading">上游地址</th><th>倍率</th></>}<th>次数</th><th>缓存率</th><th>Token</th><th>费用</th></>}>
     {!!rows.length&&<tr><th scope="row">{pricing.useApiCost?'平台预估':'平台参考'}</th>{shared}
       <ApiCells requests={requests} tokens={tokens} hit={hit} amount={amount} partial={rows.some(row=>row.partial||row.amount==null)}/>
     </tr>}
@@ -591,7 +590,7 @@ function AccountTable({rows,dimension,cycle,title,hourly=false}:{
     <th className="ranking-activity">活跃时间</th><th aria-label="调用次数"><span className="ranking-detail">调用</span>次数</th>
     <th className="ranking-detail">输入</th><th className="ranking-detail" title="已包含在输入中">缓存输入</th>
     <th className="ranking-detail" title="缓存输入 ÷ 输入">缓存率</th><th className="ranking-detail">输出</th>
-    <th>Token<span className="ranking-detail"> (USD)</span></th><th className="ranking-compact">预估金额</th>
+    <th>Token</th><th className="ranking-compact">预估金额</th>
     <th aria-sort="descending"><span className="inline-flex items-center whitespace-nowrap">{hourly?'分摊额度':'耗用额度'}<ArrowDown size="1em" aria-hidden="true"/></span></th>
   </>;
   return <TableFrame label={title} fitWidth pagination={false} tableClassName="phone-ranking-table" header={header}>

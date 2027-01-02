@@ -3,7 +3,8 @@ import {statisticsSchema,statisticsSchemas} from '../db/statistics-database.js';
 import {unboundNativeSource,nativeUsageRoots} from './native-usage.js';
 import { getDb } from '../db/index.js';
 import { nativeConversationId } from './session-identity.js';
-import { agentForSession } from './agents/index.js';
+import { readTabRequestUsageReport } from './session-usage-report.js';
+import { agentContext, agentForSession } from './agents/index.js';
 import { legacySessionAgentSql } from '../db/legacy-session-identity.js';
 import { factId } from './agents/session-fact-values.js';
 import type { SessionMetadata } from './agents/session-facts.js';
@@ -22,7 +23,15 @@ type Tab = AgentSession & {id: string};
 export function retainTabUsage(tab: Tab) {
   const db = getDb(), native = nativeConversationId(tab);
   const adapter = agentForSession(tab);
-  const source = native && adapter.statistics.facts ? factId(adapter.descriptor.id, tab.agent_environment_id || 'native', native) : '';
+  let source = native && (adapter.statistics.facts||adapter.statistics.settledTurns) ? factId(adapter.descriptor.id, tab.agent_environment_id || 'native', native) : '';
+  if(source && !adapter.statistics.facts && adapter.statistics.settledTurns){
+    const turns=adapter.statistics.settledTurns(agentContext(tab));
+    if(!turns?.length) source='';
+    else db.prepare(`INSERT INTO retained_usage_turns VALUES(?,?,?,?,?)
+      ON CONFLICT(tab,source) DO UPDATE SET turns=excluded.turns
+      WHERE owner IS excluded.owner AND project IS excluded.project`)
+      .run(tab.id,source,tab.created_by_user_id??null,tab.project_id??null,JSON.stringify(turns));
+  }
   db.prepare(`INSERT INTO ${statisticsSchema(db,source)}.session_tab_usage_sources VALUES (?,?,?,?,?)
     ON CONFLICT(tab_id,source) DO UPDATE SET
       parent_tab_id=excluded.parent_tab_id, project_id=excluded.project_id, owner_id=excluded.owner_id`)
@@ -33,6 +42,7 @@ export function retainDeletedChildUsage(tab: Tab) {
   if (tab.parent_session_id) retainTabUsage(tab);
   else {
     const db=getDb();
+    db.prepare('DELETE FROM retained_usage_turns WHERE tab=?').run(tab.id);
     for(const schema of statisticsSchemas(db))
       db.prepare(`DELETE FROM ${schema}.session_tab_usage_sources WHERE tab_id=?`).run(tab.id);
   }
@@ -87,7 +97,22 @@ export function prepareTabUsage(db:Database.Database):Database.Statement {
   return read;
 }
 
+export function settledTotal(tab:Tab){
+  const adapter=agentForSession(tab),current=agentContext(tab);
+  if(!current.nativeId||!adapter.statistics.settledTurns||adapter.statistics.facts)return;
+  const turns=adapter.statistics.settledTurns(current);
+  if(!turns)return;
+  const source=factId(adapter.descriptor.id,tab.agent_environment_id||'native',current.nativeId);
+  return readTabRequestUsageReport(getDb(),{tab:tab.id,current:source,project:tab.project_id??null,owner:tab.created_by_user_id??null},
+    {view:'total',timezone:'UTC',offset:0},turns).rows[0]?.usage;
+}
+
 export function readTabUsage(tab: Tab): TabUsage | null {
+  if(agentForSession(tab).statistics.settledTurns){
+    const total=settledTotal(tab);
+    return total?{total_tokens:total.tokens?.total_tokens??null,complete:total.complete===true,
+      costs:total.costs??(total.cost?[total.cost]:[])}:null;
+  }
   const db = getDb();
   const native = nativeConversationId(tab);
   const current = native && factId(agentForSession(tab).descriptor.id, tab.agent_environment_id || 'native', native);

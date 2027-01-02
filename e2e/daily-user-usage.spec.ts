@@ -366,7 +366,7 @@ test('daily use groups in a centered dialog and updates from another project', a
     await expect(channelTable.getByRole('row',{name:/Backup Engine/})).toBeVisible();
     await checkHeader();
     await expect(dialog.getByRole('button',{name:'关闭今日用量'})).toBeInViewport({ratio:1});
-    await expect(channelTable.getByRole('row',{name:/Metered API/}).getByRole('cell',{name:'0.05',exact:true})).toBeVisible();
+    await expect(channelTable.getByRole('row',{name:/Metered API/}).getByRole('cell',{name:'0.03 · 0.02',exact:true})).toBeVisible();
     const claude = channelTable.getByRole('row',{name:/Claude Gateway/});
     await expect(claude).toContainText('702.96K');
     await expect(claude.getByRole('cell',{name:'0.04',exact:true})).toBeVisible();
@@ -649,10 +649,10 @@ test('daily usage fits a short account list and keeps platform reconciliation se
   for(const count of ['705.55M','5.42K','5.21K']) await expect(expanded).toContainText(count);
   expect(await scroll.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(0);
   const extra=table.getByRole('row',{name:/平台外用量（按目录）/});
-  await expect(extra).toContainText('199 次 · 15.64 USD');
+  await expect(extra).toContainText('199 次 · 15.64');
   await dialog.screenshot({path:info.outputPath('external.png')});
   await page.setViewportSize({width:375,height:720});
-  await expect(extra.getByText('15.64 USD')).toBeInViewport({ratio:1});
+  await expect(extra.getByText('15.64')).toBeInViewport({ratio:1});
   await dialog.screenshot({path:info.outputPath('external-mobile.png')});
   await page.setViewportSize({width:1112,height:800});
   await table.getByRole('button',{name:'收起 alex'}).press('Enter');
@@ -678,7 +678,7 @@ test('daily usage fits a short account list and keeps platform reconciliation se
   await expect(scroll).toBeInViewport();
   await page.setViewportSize({width:1112,height:800});
   await dialog.getByRole('button',{name:'按项目'}).click();
-  await expect(extra).toContainText('199 次 · 15.64 USD');
+  await expect(extra).toContainText('199 次 · 15.64');
   const pagination = dialog.getByRole('group',{name:'今日用量明细分页'});
   await pagination.getByRole('combobox').selectOption('10');
   await pagination.getByRole('button',{name:'下一页'}).click();
@@ -860,7 +860,7 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         expect(Math.max(...tops)-Math.min(...tops)).toBeLessThan(6);
       };
       await checkHeading();
-      if(width<=580)await expect(ranking.locator('.ranking-summary strong')).toHaveText(['$552.65','8 点','892.6M','1.62K']);
+      if(width<=580)await expect(ranking.locator('.ranking-summary strong')).toHaveText(['552.65','8 点','892.6M','1.62K']);
       const colors=()=>ranking.locator('.ranking-week b, .ranking-range b, .ranking-summary b, .ranking-summary strong').evaluateAll(nodes=>{
         const ctx=document.createElement('canvas').getContext('2d')!;
         return nodes.map(node=>{
@@ -938,10 +938,10 @@ test('remaining Codex Credits follow the subscription in Projects and Channels',
         await expect(ranking.locator('tbody tr td:last-child')).toHaveText(share);
         if(width<=580){
           await expect(ranking.locator('.ranking-summary strong')).toHaveText([
-            '$'+amount,parseFloat(share)+' 点',name==='总计'?'13K':name==='重置前'?'12.45K':'550',calls,
+            amount,parseFloat(share)+' 点',name==='总计'?'13K':name==='重置前'?'12.45K':'550',calls,
           ]);
         }else{
-          await expect(ranking.locator('.ranking-summary')).toContainText(amount+' USD');
+          await expect(ranking.locator('.ranking-summary')).toContainText(amount);
           await expect(ranking.locator('.ranking-range')).toContainText(share);
         }
         await expect(ranking.locator('.ranking-range')).toContainText(time);
@@ -1352,7 +1352,7 @@ test('Freehand Grok project usage recovers from an incomplete snapshot after ref
   await expect(dialog.getByText('项目用量暂不可用')).toBeVisible();
   published=true;
   await page.reload();
-  await expect(open).toHaveAccessibleName(/本轮每点额度预估 2.00 USD/);
+  await expect(open).toHaveAccessibleName(/本轮每点额度预估 2.00/);
   await open.click();
   await expect(dialog.getByRole('row',{name:/Demo Project/})).toContainText('742.28K');
   await dialog.getByRole('button',{name:'今日',exact:true}).click();

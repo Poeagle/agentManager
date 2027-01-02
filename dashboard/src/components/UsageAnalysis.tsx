@@ -20,11 +20,10 @@ const compact = new Intl.NumberFormat('en-US',{notation:'compact',maximumFractio
 const axis = new Intl.NumberFormat('en-US',{notation:'compact',maximumSignificantDigits:4});
 const quotaPoints = new Intl.NumberFormat('en-US',{maximumFractionDigits:4});
 
-function format(key:Metric, value:number|null, currency?:string) {
+function format(key:Metric, value:number|null, _currency?:string) {
  if (value==null) return '—';
  if (key==='amount') {
-  const prefix=currency==='USD'?'$':currency==='CNY'?'¥':currency?currency+' ':'';
-  return value>0 && value<0.01 ? '<'+prefix+'0.01' : prefix+money.format(value);
+  return value>0 && value<0.01 ? '<0.01' : money.format(value);
  }
  if (key==='quota') return (value>0 && value<0.0001 ? '<0.0001' : quotaPoints.format(value))+' 点';
  return compact.format(value);
@@ -269,7 +268,7 @@ function Trend({rate,overview,hourly,timezone,currency,selection,onSelect,previe
  const rangeLabel=selection&&(selection.from===selection.to?date.format(selection.from)
   :date.format(selection.from)+' 至 '+date.format(selection.to));
  return <section className="ci-trend" aria-label="消耗趋势">
-  <header><h4>{title ?? <>{hourly?'每小时':'每日'}消耗 · {metric==='quota'?'百分点':metric==='amount'?(currency||'币种未提供'):'Token'}</>}</h4>
+  <header><h4>{title ?? <>{hourly?'每小时':'每日'}消耗 · {metric==='quota'?'百分点':metric==='amount'?'费用':'Token'}</>}</h4>
    <span className="ci-average">均值 {metricText(format(metric,mean,currency), metricColor(metric,mean))} · {rate.points.length} {hourly?'小时':'天'}</span>
    <span>峰值 {metricText(format(metric,peak.value,currency), metricColor(metric,peak.value))} · {date.format(peak.at)}</span>
    {count>capacity&&<div className="ci-period">
@@ -357,7 +356,7 @@ export function DailyUsageTrend({metrics,currency,selection,onSelect}:RangeProps
  const current=rates.find(item=>item.rate.key===selected)??rates[0];
  if(!current)return null;
  const {rate,overview,label}=current;
- const title=rate.key==='tokens'?'每日 Token 总量':'每日'+label+(rate.key==='amount'&&currency?' · '+currency:'');
+ const title=rate.key==='tokens'?'每日 Token 总量':'每日'+label;
  return <div className="ci-analysis" data-metric={rate.key}>
   <div className="ci-metrics">
    {rates.map(({rate:item,label,total})=><button type="button" key={item.key}
@@ -414,7 +413,7 @@ export function UsageAnalysis({accountHours,preview,ranks,rankingControl,rows,su
    {metric==='amount'&&summary.references?.map(r=><span key={r.reason+r.model}>
     {r.reason==='spark'?'Spark 参考 ':'缺少模型名，参考当天唯一模型 '}{r.model} · {r.requests} 笔参考估价 {format('amount',r.amount,'USD')} 已计入总额。 </span>)}
   </div>}
-  <Trend timeOnly={accountHours} title={accountHours?'每小时 '+labels[metric]+(metric==='amount'?' · '+currency:''):undefined}
+  <Trend timeOnly={accountHours} title={accountHours?'每小时 '+labels[metric]:undefined}
    preview={preview} selection={selection} onSelect={onSelect} overview={fullRate}
    key={[metric,hourly,fullRate.firstAt,fullRate.lastAt].join('-')} rate={rate} currency={currency} hourly={hourly} timezone={timezone}/>
   {!accountHours&&<>

@@ -31,6 +31,10 @@ function dailyEvidence():DailyEvidence{
   return {known:tokenColumns.map(()=>0),invalid:0,parts:0,input:0,cache:0,output:0,reasoning:0,reasoningKnown:0};
 }
 // Read only the pricing parts without expanding the full request template.
+export function receiptDimensions(details:unknown) {
+  const [turn,write]=Buffer.isBuffer(details)?unpack(details):JSON.parse(String(details));
+  return {turn:typeof turn==='string'?turn:undefined,write:Array.isArray(write)?write.reduce((s,x)=>s+x,0):null};
+}
 export function receiptCostBreakdown(details:unknown) {
   return (Buffer.isBuffer(details)?unpack(details):JSON.parse(String(details)))[2] ?? undefined;
 }

@@ -19,10 +19,8 @@ function updatedTime(row:ModelRow){
 }
 type RateKey='input'|'output'|'cached';
 
-function amount(value:number,currency:string){
- if(currency==='USD')return '$'+value;
- if(currency==='CNY')return '¥'+value;
- return `${value} ${currency}`;
+function amount(value:number,_currency:string){
+ return value;
 }
 
 function inputRule(label:string|undefined){

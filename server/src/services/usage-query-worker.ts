@@ -1,3 +1,4 @@
+import {readInsights} from './request-insights.js';
 import {parentPort,workerData} from 'node:worker_threads';
 import {getDb,openWorkerDatabase} from '../db/index.js';
 import {agentContext} from './agents/index.js';
@@ -26,6 +27,7 @@ const listUsage:ListUsageCache=new Map();
 const reportsByQuery=new Map<string,{revision:string;data:ReturnType<typeof readTabUsageReport>}>();
 let priceVersion:string|undefined;
 const read=db.transaction(({id,query}:UsageRequest):UsageReply=>{
+  if(query.kind==='insights')return {id,result:{kind:'insights',data:readInsights(query.params)}};
   if(query.kind==='report'){
     const context=agentContext(query.tab);
     const revision=query.params.view==='interval'?null:tabReportRevision(context);

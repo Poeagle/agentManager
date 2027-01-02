@@ -298,7 +298,7 @@ describe('compact conversation controls',()=>{
   vi.mocked(api.sessionEnvironments.forSession).mockResolvedValueOnce({current:'native',environments:[{id:'native',name:'Account',kind:'native',auth_mode:'account',enabled:true,allowed_user_ids:null}]});
   mount();const select=await screen.findByRole('combobox',{name:'选择模型'});await waitFor(()=>expect(api.sessionEnvironments.forSession).toHaveBeenCalled());
   fireEvent.focus(select);const tooltip=screen.getByRole('tooltip');
-  expect(tooltip).toHaveTextContent('2026-01-01');expect(tooltip).toHaveTextContent('128,000 tokens');expect(tooltip).toHaveTextContent('text、image');expect(tooltip).toHaveTextContent('USD 等值 / 百万 Token');expect(tooltip).toHaveTextContent('输入 1 · 缓存 0.05 · 输出 5');expect(tooltip).toHaveTextContent('非实际账单');expect(tooltip).not.toHaveTextContent('Credits');
+  expect(tooltip).toHaveTextContent('2026-01-01');expect(tooltip).toHaveTextContent('128,000 tokens');expect(tooltip).toHaveTextContent('text、image');expect(tooltip).toHaveTextContent('等值 / 百万 Token');expect(tooltip).toHaveTextContent('输入 1 · 缓存 0.05 · 输出 5');expect(tooltip).toHaveTextContent('非实际账单');expect(tooltip).not.toHaveTextContent('Credits');
   fireEvent.blur(select);expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
  });
 
@@ -472,7 +472,7 @@ describe('compact conversation controls',()=>{
   expect(report).not.toHaveBeenCalled();
   view.rerender(show('s'));
   const today=()=>screen.getByLabelText('当前 agent 今日用量');
-  await waitFor(()=>expect(today()).toHaveTextContent('agent 今日 1.00 USD 等值 · 2.00* CNY'));
+  await waitFor(()=>expect(today()).toHaveTextContent('agent 今日 1.00 · 2.00*'));
   expect(Array.from(today().querySelectorAll('[data-metric-value]'), el=>el.textContent)).toEqual(['1.00','2.00']);
   expect(today().style.color).toBe('');
   expect(today()).toHaveAttribute('title',expect.stringMatching(/北京时间.*12,345 tokens.*4 次请求/));
@@ -480,7 +480,7 @@ describe('compact conversation controls',()=>{
   expect(session).toBe('s');
   expect(query).toEqual({view:'total',timezone:'Asia/Shanghai',from:expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),to:query.from});
   view.rerender(show('other'));
-  expect(screen.queryByText(reading(/1.00 USD 等值/))).toBeNull();
+  expect(screen.queryByText(reading(/1.00/))).toBeNull();
   await waitFor(()=>expect(report).toHaveBeenCalledTimes(2));
   await waitFor(()=>expect(today()).toHaveTextContent('agent 今日 —'));
   view.rerender(show('empty'));
@@ -494,7 +494,7 @@ describe('compact conversation controls',()=>{
   vi.mocked(api.agent.tabUsage).mockResolvedValueOnce({usage:{total_tokens:8000000,costs:[{...cost,amount:45}],complete:true}});
   render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active busy metadata={metadata} dailyScope={{userId:'viewer',nativeId:'native'}}/></QueryClientProvider>);
   const label=await screen.findByLabelText('agent 累计用量');
-  expect(label).toHaveTextContent('agent 累计 1.80 USD 等值');
+  expect(label).toHaveTextContent('agent 累计 1.80');
   expect(label).toHaveAttribute('title',expect.stringContaining('8,000,000 tokens'));
   const today=screen.getByLabelText('当前 agent 今日用量');
   expect(label.previousElementSibling).toBe(today);
@@ -648,16 +648,16 @@ it.each(['pi','deepseek','opencode','freehand'])('shows only the current %s sess
   const usage={...data.usage!,costs:[{unit:'USD',basis:'api',amount:0.73,complete:true}]};
   data.usage=usage;
   const view=mount();
-  expect(await screen.findByText(reading('本会话预估 0.73 USD'))).toBeVisible();
+  expect(await screen.findByText(reading('本会话预估 0.73'))).toBeVisible();
   const update=async(native_id:string)=>act(async()=>{client.setQueryData(['conversation-usage','s'],{
     native_id,observed_at:'2026-11-02T03:20:55Z',usage:{...usage,costs:[{unit:'USD',amount:1.25,complete:false}]},
   });});
   await update('other');
-  expect(screen.getByText(reading('本会话预估 0.73 USD'))).toBeVisible();
+  expect(screen.getByText(reading('本会话预估 0.73'))).toBeVisible();
   await update('native');
-  expect(await screen.findByText(reading('本会话预估 1.25* USD'))).toBeVisible();
+  expect(await screen.findByText(reading('本会话预估 1.25*'))).toBeVisible();
   fireEvent.click(screen.getByRole('button',{name:'Details'}));
-  expect(within(screen.getByRole('dialog',{name:'会话详情'})).getByText(reading('1.25* USD'))).toBeVisible();
+  expect(within(screen.getByRole('dialog',{name:'会话详情'})).getByText(reading('1.25*'))).toBeVisible();
   view.unmount();client.clear();mount();
-  expect(await screen.findByText(reading('本会话预估 0.73 USD'))).toBeVisible();
+  expect(await screen.findByText(reading('本会话预估 0.73'))).toBeVisible();
 });

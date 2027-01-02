@@ -162,7 +162,7 @@ function usageFee(row: DailyUsageGroup) {
   for (const cost of fees) {
     const value = estimatedTokenAmount(cost.amount,cost.unit);
     if (value) {
-      const key = value.unit === 'CNY' || !value.unit ? 'USD' : value.unit;
+      const key = value.unit;
       priced.set(key,(priced.get(key) ?? 0)+value.amount);
     }
   }
@@ -281,7 +281,7 @@ function DailyUsageTable({id, breakdown, engines, pagerHost}: {
         {row.external && <tr className="daily-usage-external">
           <TableSpanningCell columnCount={columns.length}>
             <span style={{paddingInlineStart:row.depth*12+24}} title="工作目录匹配此项目，未发现平台发送记录。单列展示，不计入平台个人合计。">
-              平台外用量（按目录） · <b>{metricText(formatUsageTokens(row.external.requests), metricColor('requests',row.external.requests))} 次</b> · <strong>{metricText(row.external.estimated_usd.toFixed(2), metricColor('amount',row.external.estimated_usd))} USD</strong>
+              平台外用量（按目录） · <b>{metricText(formatUsageTokens(row.external.requests), metricColor('requests',row.external.requests))} 次</b> · <strong>{metricText(row.external.estimated_usd.toFixed(2), metricColor('amount',row.external.estimated_usd))}</strong>
             </span>
           </TableSpanningCell>
         </tr>}

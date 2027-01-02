@@ -388,7 +388,7 @@ function KeyDetails({
             </dd>
           </div>
           <div>
-            <dt>今日预估 USD / 上限</dt>
+            <dt>今日预估 / 上限</dt>
             <dd>
               {usd(item.today_usd)} / {item.daily_usd_limit ? usd(item.daily_usd_limit, true) : '不限'}
             </dd>
@@ -612,7 +612,7 @@ function KeyLimits({ item }: { item?: Key }) {
           {[
             daily && daily + ' 次',
             tokens && tokens + ' Token',
-            budget && budget + ' USD',
+            budget && budget,
             '并发 ' + (tokens || budget ? '1' : concurrency || '—'),
             !item && days + ' 天',
           ]
@@ -646,7 +646,7 @@ function KeyLimits({ item }: { item?: Key }) {
           />
         </label>
         <label>
-          每日金额上限（USD）
+          每日金额上限
           <input
             type="number"
             min="0.000001"
@@ -708,7 +708,7 @@ function KeyLimits({ item }: { item?: Key }) {
       {item && (
         <p className="ck-muted">
           今日已用 {usageCount(item.today)} 次 · {usageCount(item.today_tokens ?? null, 'tokens')} Token · 预估{' '}
-          {usd(item.today_usd)} USD
+          {usd(item.today_usd)}
         </p>
       )}
     </details>
@@ -1041,7 +1041,7 @@ export function CustomerKeys() {
                     )}
                     {k.daily_usd_limit != null && (
                       <small>
-                        USD {usd(k.today_usd)} / {usd(k.daily_usd_limit, true)}
+                        {usd(k.today_usd)} / {usd(k.daily_usd_limit, true)}
                       </small>
                     )}
                   </td>
