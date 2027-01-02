@@ -1,11 +1,32 @@
-import {reading} from './metric-reading';
-import {ClaudeReport} from '../src/components/ClaudeReport';
+import {CodexProviderPage} from '../src/components/CodexProviderPages';
+import type {CodexEnvironment} from '../src/lib/api';
+
+import {ClaudeWallet} from '../src/components/ClaudeWallet';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {fireEvent,render,screen,within} from '@testing-library/react';
 import {it,expect,vi} from 'vitest';
 import {CodexEngineBalanceGroupPage,CodexEngineBalancePage} from '../src/components/CodexEngineBalance';
 import {WalletUsageDetails} from '../src/components/WalletUsageDetails';
 import {fetchJSON} from '../src/lib/api';
+vi.mock('../src/components/RequestInsights',()=>({
+ AnalysisButton:({scope,account,accounts,name}:{scope:string;account?:string;accounts?:string[];name:string})=>
+  <button title={name} data-scope={scope} data-account={account} data-accounts={accounts?.join(',')}>分析</button>,
+}));
+function checkAnalysis(id:string|string[],name?:string){
+ const button=screen.getByRole('button',{name:'分析'});
+ expect(button).toHaveAttribute('data-scope','platform');
+ if(name)expect(button).toHaveAttribute('title',name);
+ if(Array.isArray(id)){
+  expect(button).toHaveAttribute('data-accounts',id.join(','));
+  expect(button).not.toHaveAttribute('data-account');
+ }else{
+  expect(button).toHaveAttribute('data-account',id);
+  expect(button).not.toHaveAttribute('data-accounts');
+ }
+ expect(screen.queryByText(/每日项目用量|用量分析/)).toBeNull();
+ expect(screen.queryByRole('table',{name:'用量统计'})).toBeNull();
+}
+
 vi.mock('../src/lib/api',()=>({fetchJSON:vi.fn(async(url:string)=>url.endsWith('/balance')?{auth_mode:'api',status:'stale',accountName:'Shared',amount:url.includes('/rounded/')?12.5418:42,currency:'USD',todayActualCost:1.25,error:'timeout',checkedAt:'2026-01-01T00:00:00Z',origin:'https://api.example.invalid'}:{usage:{rows:[],partial:false,initialized:true,checked_at:null}})}));
 it('rounds the wallet balance to two decimal places',async()=>{
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});const view=render(<QueryClientProvider client={client}><CodexEngineBalancePage id="rounded" name="Engine"/></QueryClientProvider>);
@@ -20,7 +41,7 @@ it('shows a wallet with actual cost, stale status and a clear error',async()=>{
  expect(screen.getByText('1.25')).toBeVisible();expect(screen.getByText('上次成功值 · 余额查询超时')).toBeVisible();expect(screen.getByText('上次成功数据 · 已过期')).toBeVisible();
  view.unmount();client.clear();
 });
-it('shows a shared upstream wallet with the common statistics view',async()=>{
+it('shows a shared upstream wallet with Key selection',async()=>{
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  const view=render(<QueryClientProvider client={client}><CodexEngineBalanceGroupPage group="group" provider={{id:'provider:a',name:'API A'}} members={[{id:'native',name:'Host'},{id:'provider:a',name:'API A'}]}/></QueryClientProvider>);
  const dialog=view.container;await screen.findAllByText(/42\.00/);
@@ -56,33 +77,23 @@ it('shows the Beijing daily estimate and coverage alongside the official wallet'
  expect(within(wallet).getByRole('columnheader',{name:'今日预估费用'})).toBeVisible();
  const daily=await within(wallet).findByTitle('今日预估 Token 费用（北京时间 2026-11-22）');
  expect(daily).toHaveTextContent(/2\.73.*部分统计/);
- const table=within(dialog).getByRole('table',{name:'用量统计'});
- expect(within(table).queryByRole('columnheader',{name:'预估 Token 费用'})).toBeNull();
- expect(within(table).getAllByText(reading(/2\.73\*/))).toHaveLength(2);
- fireEvent.click(within(table).getByRole('button',{name:'展开 project'}));
- expect(within(table).getByText('deepseek-flash')).toBeVisible();
- expect(within(table).getAllByText(reading(/2\.73\*/))).toHaveLength(3);
- view.unmount();client.clear();vi.restoreAllMocks();
+ checkAnalysis('provider:ds','ds');
+ view.unmount();client.clear();
 });
 
-it('offers hourly analysis for API providers without a wallet group',async()=>{
- const rows=[{date:'2026-11-12',hour:'2026-11-12T10:00:00Z',cwd:'/project',tokens:{total_tokens:50},
-  models:[{model:'demo',tokens:{total_tokens:50},api_cost:{amount:2,coverage:{covered:1,total:1}}}]}];
- vi.mocked(fetchJSON).mockImplementation(async url=>String(url).endsWith('/balance')
-  ?{status:'available',amount:10}:{usage:{timezone:'UTC',rows}});
+it.each(['account','grok','gemini','api'] as const)('opens unified analysis for a single %s environment',async auth_mode=>{
+ const provider={id:'solo',name:'Solo',auth_mode} as CodexEnvironment;
+ vi.mocked(fetchJSON).mockImplementation(async url=>url.endsWith('/balance')
+   ?{status:'available',amount:10}:url.endsWith('/reset-credits')?{account:{},resets:null}:{usage:{timezone:'UTC',rows:[]}});
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
- const view=render(<QueryClientProvider client={client}><CodexEngineBalancePage id="solo" name="Solo"/></QueryClientProvider>);
+ const view=render(<QueryClientProvider client={client}><CodexProviderPage provider={provider} providers={[provider]}/></QueryClientProvider>);
  try {
-  fireEvent.click(screen.getByRole('button',{name:'用量分析'}));
-  fireEvent.click(screen.getByRole('button',{name:'按小时'}));
-  expect(await screen.findByRole('slider')).toHaveAttribute('aria-valuetext','2026-11-12 18:00 · 2.00');
-  expect(screen.getByRole('region',{name:'消耗趋势'})).not.toHaveTextContent(/币种|CNY|USD/);
-  expect(screen.queryByRole('button',{name:/重置卡|分摊额度/})).toBeNull();
-  expect(fetchJSON).toHaveBeenCalledWith('/codex/environments/solo/insights?granularity=hour&view=periods&include_rankings=true',expect.anything());
+  checkAnalysis('solo','Solo');
+  if(auth_mode!=='account')expect(screen.queryByRole('button',{name:/重置卡/})).toBeNull();
  } finally {view.unmount();client.clear();}
 });
 
-it('keeps unassigned wallet readings separate and switches both wallet and report when selecting a Key',async()=>{
+it('keeps unassigned wallet readings separate and switches both wallet and analysis when selecting a Key',async()=>{
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  vi.mocked(fetchJSON).mockImplementation(async url=>String(url).endsWith('/balance')
    ? {auth_mode:'api',status:'available',amount:String(url).includes('/first/')?12:56,currency:'USD',todayActualCost:7}
@@ -95,13 +106,14 @@ it('keeps unassigned wallet readings separate and switches both wallet and repor
   await within(table).findByText('全部读取成功');
   expect(table).toHaveTextContent('按上游汇总 · 2 个 Key');
   expect(table).not.toHaveTextContent(/12\.00|56\.00|7\.00/);
+  checkAnalysis(['first','second']);
   fireEvent.change(select,{target:{value:'second'}});
   expect(await screen.findByText('56.00')).toBeVisible();
   expect(screen.getByText('7.00')).toBeVisible();
-  expect(vi.mocked(fetchJSON).mock.calls.some(([url])=>String(url).includes('/codex/environments/second/insights'))).toBe(true);
+  checkAnalysis('second','Key B');
   fireEvent.change(screen.getByRole('combobox',{name:'按 Key 查看用量'}),{target:{value:''}});
   expect(screen.queryByText('56.00')).toBeNull();
-  expect(vi.mocked(fetchJSON).mock.calls.some(([url])=>String(url).includes('/codex/balance-groups/unassigned/insights'))).toBe(true);
+  checkAnalysis(['first','second']);
  }finally{view.unmount();client.clear();}
 });
 
@@ -258,11 +270,12 @@ it.each([
   const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
   const view=render(<QueryClientProvider client={client}>{provider==='codex'
    ?<CodexEngineBalanceGroupPage group="group" provider={{id:'native',name:'Host'}} members={[{id:'native',name:'Host'}]}/>
-   :<ClaudeReport name="Host" id="host" url="/test" actions={null} wallet={{data,isError:false,isPending:false} as Parameters<typeof ClaudeReport>[0]["wallet"]}/>}
+   :<ClaudeWallet name="Host" id="host" actions={null} wallet={{data,isError:false,isPending:false} as Parameters<typeof ClaudeWallet>[0]["wallet"]}/>}
   </QueryClientProvider>);
   try{
    const wallet=within(screen.getByRole('table',{name:'Provider 钱包与实际扣费'}));
    expect(await wallet.findByText('读取成功')).toBeVisible();
+   checkAnalysis(provider==='codex'?'native':'host','Host');
    expect(wallet.getByText(status)).toBeVisible();
    expect(wallet.queryByText('有效')).toBeNull();
    if(scenario==='rolling'){

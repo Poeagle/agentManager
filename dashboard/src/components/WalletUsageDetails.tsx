@@ -9,9 +9,8 @@ import {walletRates,walletRow,type WalletRow} from './wallet-usage';
 import {formatDisplayTimestamp} from '../lib/display-clock';
 import {Dialog} from './Dialog';
 import {ProviderTabs} from './ProviderDialog';
-import {DailyUsageTrend} from './UsageAnalysis';
+import {DailyUsageTrend,type UsageSelection} from './WalletTrend';
 import {UsageRangePicker} from './UsageRangePicker';
-import type {UsageSelection} from './usage-date-range';
 import {TableFrame} from './table/DataTable';
 import {WalletPrices} from './WalletPrices';
 import './WalletUsageDetails.css';
@@ -187,7 +186,7 @@ function WalletTable({name,content,page,exact}: {name:string;content:Content;pag
       {hasChart && <button type="button" className="wallet-toggle" aria-expanded={expanded}
         onClick={()=>{setRange(null);setExpanded(!expanded);}}>{expanded?'收起趋势图':'展开趋势图'}</button>}
     </div>
-    {hasChart && expanded && <DailyUsageTrend metrics={daily.available} currency={data.currency}
+    {hasChart && expanded && <DailyUsageTrend metrics={daily.available}
       selection={selection} onSelect={setRange}/>}
     {table(overview?'用量':page,overview?'周期':page==='模型用量'?'模型':'日期',visible)}
   </section>;
