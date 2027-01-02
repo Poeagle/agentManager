@@ -97,13 +97,14 @@ it('shows processes and drillable directories in resource tables', async () => {
   fireEvent.click(screen.getByRole('button',{name:'Memory usage 25%'}));
   await act(async()=>{await vi.advanceTimersByTimeAsync(0);});
   let dialog=screen.getByRole('dialog',{name:'Memory usage'});
-  const header=within(dialog).getByRole('heading',{name:'Memory usage'}).closest('header')!;expect(within(header).getByText('Current usage')).toBeVisible();expect(within(header).getByText(/Sampled/)).toBeVisible();expect(within(header).getByRole('button',{name:'Refresh'})).toBeVisible();
+  const header=dialog.querySelector('header')!;expect(within(header).getByText('Current usage')).toBeVisible();expect(within(header).getByText(/Sampled/)).toBeVisible();expect(within(header).getByRole('button',{name:'Refresh'})).toBeVisible();
   expect(within(dialog).getByRole('table',{name:'Process usage'})).toHaveTextContent('node');
   expect(within(dialog).getByText('128.0 MiB')).toBeVisible();
   fireEvent.click(within(dialog).getByRole('button',{name:'关闭Memory usage'}));
   fireEvent.click(screen.getByRole('button',{name:'CPU usage 12%'}));
   await act(async()=>{await vi.advanceTimersByTimeAsync(0);});
   dialog=screen.getByRole('dialog',{name:'CPU usage'});
+  expect(within(dialog).queryByRole("heading")).toBeNull();
   expect(within(dialog).getByRole('table',{name:'Process usage'})).toHaveTextContent('12.0%');
   fireEvent.click(within(dialog).getByRole('button',{name:'关闭CPU usage'}));
   fireEvent.click(screen.getByRole('button',{name:'Disk usage 40%'}));
