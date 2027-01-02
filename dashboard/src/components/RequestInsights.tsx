@@ -1,6 +1,6 @@
 import { TableFrame, TableSpanningCell } from './table/DataTable';
-import { useEffect, useMemo, useRef, useState, Fragment, type ReactNode } from 'react';
-import { skipToken, useQuery } from '@tanstack/react-query';
+import { useEffect, useId, useMemo, useRef, useState, Fragment, type ReactNode } from 'react';
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, fetchJSON, type AuthStatus } from '../lib/api';
 import {
   intervals,
@@ -42,7 +42,7 @@ import { Plot } from './InsightPlot';
 import { estimatedServerNow, displayTimeZone } from '../lib/display-clock';
 import { hasPermission } from '../lib/permissions';
 import type { MyPermissions } from '../lib/api';
-function useReport(params: URLSearchParams, enabled = true) {
+function useReport(windowId: string, params: URLSearchParams, enabled = true, reuse = false) {
   const path = '/agent-management/upstreams/insights?' + params;
   // Only a dimension switch may retain the last result, never a scope, filter,
   // range, detail page or timeline change. Keep its original heading until ready.
@@ -50,15 +50,17 @@ function useReport(params: URLSearchParams, enabled = true) {
   base.delete('group');
   const identity = base.toString();
   return useQuery({
-    queryKey: ['request-insights', identity, params.get('group')],
+    queryKey: ['request-insights', windowId, identity, params.get('group')],
     queryFn: async ({ signal }) => ({
       ...(await fetchJSON<InsightReport>(path, { signal })),
       dimension: params.get('group') as Group | null,
     }),
-    placeholderData: (data, previous) => (previous?.queryKey[1] === identity ? data : undefined),
+    placeholderData: (data, previous) =>
+      previous?.queryKey[1] === windowId && previous.queryKey[2] === identity ? data : undefined,
     enabled,
     retry: false,
-    gcTime: 0,
+    staleTime: reuse ? 30_000 : 0,
+    gcTime: reuse ? 30_000 : 0,
     refetchOnWindowFocus: false,
   });
 }
@@ -532,7 +534,28 @@ export function RequestInsights({
     }
     if (Object.keys(multi).length) params.set('multi', JSON.stringify(multi));
   }
-  const main = useReport(params);
+  const client = useQueryClient();
+  const instance = useId();
+  const [revision, refresh] = useState(0);
+  const windowId = instance + '/' + revision;
+  const main = useReport(windowId, params, true, !trajectory);
+  // Never reuse a result across dialogs, refreshes, or authorization scopes.
+  // A full report can include 5000 points, so expire by count as well as time.
+  useEffect(() => {
+    return () => client.removeQueries({ queryKey: ['request-insights', windowId] });
+  }, [client, windowId]);
+  useEffect(() => {
+    // Wait for the new observer to attach. During observerRemoved the incoming
+    // query also has zero observers and evicting it would cause a fetch loop.
+    const cache = client.getQueryCache();
+    const unused = cache
+      .findAll({ queryKey: ['request-insights', windowId] })
+      .filter((q) => !q.getObserversCount() && q.state.data !== undefined);
+    if (unused.length > 3) {
+      unused.sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt);
+      for (const old of unused.slice(3)) cache.remove(old);
+    }
+  }, [client, windowId, main.data, main.isFetching]);
   const report = main.data;
   // Keep only the open picker's alternatives while a new filter is pending.
   const [pendingOptions, keepOptions] = useState<FilterOptions>();
@@ -548,7 +571,7 @@ export function RequestInsights({
   priorParams.set('until', String(prev.until));
   priorParams.set('limit', '1');
   const valid = prev.from >= 0 && prev.from < prev.until;
-  const previous = useReport(priorParams, !trajectory && compare && valid);
+  const previous = useReport(windowId, priorParams, !trajectory && compare && valid);
   const sub = new URLSearchParams(params);
   sub.set('page', String(page));
   if (detail) {
@@ -556,7 +579,7 @@ export function RequestInsights({
     sub.set('until', String(detail.until));
   }
   const separate = !!detail || page !== 1,
-    selection = useReport(sub, separate && details);
+    selection = useReport(windowId, sub, separate && details);
   const table = separate ? selection.data : main.data;
   function reset() {
     paginate(1);
@@ -754,7 +777,7 @@ export function RequestInsights({
                   setZoom(undefined);
                 }
                 tick(Math.floor(estimatedServerNow()));
-                if (fixed || zoom || (period.to && period.to < stamp(now).slice(0, 10))) void main.refetch();
+                refresh((value) => value + 1);
               }}
             >
               <RefreshCw size={14} />

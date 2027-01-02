@@ -164,3 +164,42 @@ it('shows estimated weekly points only for subscription usage and marks incomple
   expect(grid).toHaveTextContent('≈0.35%');
   expect(grid).toHaveTextContent('<0.01%');
 });
+
+it('reuses visited filters only inside the current dialog and drops them on refresh and close', async () => {
+  const client = new QueryClient();
+  const dialog = render(
+    <QueryClientProvider client={client}>
+      <RequestInsights scope="platform" onClose={() => {}} />
+    </QueryClientProvider>,
+  );
+  async function choose() {
+    fireEvent.click(await screen.findByRole('button', { name: '模型筛选' }));
+    fireEvent.click(screen.getByLabelText('A'));
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    fireEvent.click(screen.getByRole('button', { name: '重置' }));
+    await screen.findByRole('button', { name: '模型筛选' });
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+  }
+  await choose();
+  await choose();
+  expect(requests).toHaveLength(2);
+  fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+  await waitFor(() => expect(requests).toHaveLength(3));
+  await choose();
+  expect(requests).toHaveLength(4);
+  dialog.unmount();
+  expect(client.getQueryCache().getAll()).toHaveLength(0);
+});
+
+it('retains the incoming query when switching past the cache capacity', async () => {
+  await open({ scope: 'platform' });
+  for (const [index, label] of ['模型', '项目', 'agent', '引擎', '时间'].entries()) {
+    const dims = within(screen.getByRole('group', { name: '分组维度' }));
+    fireEvent.click(dims.getByRole('button', { name: label }));
+    await waitFor(() => {
+      expect(requests).toHaveLength(index + 2);
+      expect(document.querySelector('.ri-body')).toHaveAttribute('aria-busy', 'false');
+    });
+    expect(requests).toHaveLength(index + 2);
+  }
+});
