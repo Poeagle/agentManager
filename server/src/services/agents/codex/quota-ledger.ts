@@ -1,6 +1,5 @@
 import {engine} from '../usage-native.js';
 import type {QuotaSegment} from '../../../shared/account-metrics.js';
-import {accountIndex} from '../../../db/account-index.js';
 import {getDb} from '../../../db/index.js';
 import {quotaBatches,validQuotaPair,type QuotaEvent,type QuotaSample} from './quota-allocation.js';
 import {usageDay} from './usage-time.js';
@@ -125,12 +124,7 @@ export function publishQuotaIntervals(account:string,timezone:string,dirty?:stri
   if(dirty&&from){
     // A request at the exact sample time belongs to the pair ending
     // there. Include its strictly earlier endpoint, even across midnight.
-    const first=accountIndex(db.name)&&dirty!=='0001-01-01'
-      ?db.prepare(`SELECT min(first_at) FROM account_ram.changed WHERE account=? AND day<>''
-        HAVING min(day)=?`).pluck().get(account,dirty) as string|undefined:undefined;
-    const before=first?db.prepare(`SELECT max(checked_at) FROM codex_quota_samples
-      WHERE account=? AND identity=? AND checked_at<?`).pluck().get(account,source,first) as string|null:null;
-    const prior=before??new Date(Date.parse(dirty+'T00:00:00Z')-86400000).toISOString();
+    const prior=new Date(Date.parse(dirty+'T00:00:00Z')-86400000).toISOString();
     if(prior<from)from=prior;
   }
   const samples=db.prepare(`SELECT checked_at,reset_at,email,used FROM codex_quota_samples
@@ -232,40 +226,8 @@ export function quotaSummary(account:string,timezone:string,source:string,readSa
       unallocated_reasons[reason]+=item.change;
     }
   }
-  // Keep the historical checkpoint and one recent checkpoint per account.
-  // Trigger invalidation covers both sides of edits. A correction today
-  // can discard the recent slot without forcing all older days to replay.
-  let before='';
-  if(cachePrefix&&date&&clock&&accountIndex(db.name)){
-    const history=new Date(Date.parse(date)-86400000).toISOString();
-    const recent=new Date(Math.floor(Date.parse(cutoff!)/300000)*300000-300000).toISOString();
-    const saved=db.prepare(`SELECT before,body FROM account_ram.quota_prefix
-      WHERE account=? AND identity=? AND zone=? AND day=? AND before<=? ORDER BY before DESC LIMIT 1`)
-      .get(account,source,timezone,date,recent) as {before:string;body:string}|undefined;
-    if(saved){
-      before=saved.before;
-      const prefix=JSON.parse(saved.body);
-      ({start,end,gaps,unallocated,seconds,observed,identity_changes,lastDeadline,priorDeadline}=prefix);
-      Object.assign(gap_reasons,prefix.gap_reasons);
-      Object.assign(unallocated_reasons,prefix.unallocated_reasons);
-      for(const [hour,value] of prefix.hours)hours.set(hour,value);
-      const until=segments[0].end;
-      segments.splice(0,1,...prefix.segments);
-      segments.at(-1)!.end=until;
-    }
-    for(const [slot,limit] of [history,recent].entries()){
-      if(limit<=before)continue;
-      const old=db.prepare('SELECT data FROM codex_usage_intervals WHERE account=? AND identity=? AND end>=? AND end<? ORDER BY end');
-      for(const value of old.pluck().iterate(account,source,before,limit))add(JSON.parse(value as string));
-      before=limit;
-      const body=JSON.stringify({start,end,gaps,unallocated,seconds,observed,identity_changes,
-        gap_reasons,unallocated_reasons,hours:[...hours],segments,lastDeadline,priorDeadline});
-      if(Buffer.byteLength(body)<=1024*1024)
-        db.prepare('INSERT OR REPLACE INTO account_ram.quota_prefix VALUES(?,?,?,?,?,?,?)').run(account,source,timezone,before,body,date,slot);
-    }
-  }
-  const suffix=db.prepare('SELECT data FROM codex_usage_intervals WHERE account=? AND identity=? AND end>=? ORDER BY end');
-  for(const raw of suffix.pluck().iterate(account,source,before))add(JSON.parse(raw as string));
+  const suffix=db.prepare('SELECT data FROM codex_usage_intervals WHERE account=? AND identity=? ORDER BY end');
+  for(const raw of suffix.pluck().iterate(account,source))add(JSON.parse(raw as string));
   const samples=end?[]:typeof readSamples==='function'?readSamples():readSamples;
   if(samples.length>1){
     lastDeadline=samples[0].reset_at;

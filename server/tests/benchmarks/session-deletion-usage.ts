@@ -5,7 +5,7 @@ import { createTestDatabase } from '../helpers/database.js';
 import { getDb } from '../../src/db/index.js';
 import { initAccountUsage, collectAccountUsage } from '../../src/services/agents/codex/account-usage.js';
 import { aggregateKey, usageAggregates } from '../../src/services/agents/codex/usage-aggregates.js';
-import { exportUsageCsv } from '../../src/services/agents/codex/usage-csv-export.js';
+import { publishUsageIntervals } from '../../src/services/agents/codex/usage-intervals.js';
 
 const fixture = createTestDatabase();
 try {
@@ -56,7 +56,7 @@ try {
       aggregate.run(aggregateKey({day, cwd:'/sample',model,tier:null},tokens), day, '/sample', model, JSON.stringify({ ...counts, requests }));
     }
   })();
-  exportUsageCsv('native', { rebuild: true });
+  publishUsageIntervals('native', { rebuild: true });
   // Ordinary account collection creates a file checkpoint from the same fixture.
   await collectAccountUsage('native');
   const measurements: Record<string, number[]> = { alreadyCounted: [], appendedUsage: [] };

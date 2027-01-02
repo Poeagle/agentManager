@@ -1,7 +1,7 @@
 import {tokenColumns} from '../../../db/statistics-storage.js';
 import {usageDay} from './usage-time.js';
 import type {Fact} from '../../request-insights.js';
-import {projectionTokens,usageRequestKey,usesUsageDatabase} from './usage-storage.js';
+import {usageRequestKey,usesUsageDatabase} from './usage-storage.js';
 import {receiptUsdEstimate} from './usage-credits.js';
 import {directoryUser} from './usage-directory-user.js';
 import {receiptDigest} from '../gateway-receipts.js';
@@ -10,7 +10,6 @@ import {keyInventory} from '../api-keys.js';
 import {unindexedGatewayReceipt} from '../gateway-receipts.js';
 import type Database from 'better-sqlite3';
 import {realpathSync} from 'node:fs';
-import {receiptLookup} from './usage-partitions.js';
 import {ledgerMatch,prepareQuotaMatch,quotaPrice,registerUsageLedger} from './usage-sources.js';
 import {workspaceAgentId} from '../../super-agent-usage.js';
 import {dailyActor,dailyAttribution,dailyStatement,dayRange} from '../../daily-usage-facts.js';
@@ -45,7 +44,7 @@ function dailyEvidence(db:Database.Database,priceFilter?:string,narrow=false,liv
       SELECT DISTINCT s.source,r.request_id,s.actor
       FROM missing_turns s JOIN (SELECT DISTINCT source,turn,message FROM inputs) i USING(source,turn)
       CROSS JOIN day_receipts r ON r.source=s.source AND r.input_id=i.message
-      CROSS JOIN ${live?'codex_usage_live':receiptLookup(db,'s.environment')} l ON ${ledgerMatch('s.environment')}
+      CROSS JOIN codex_usage_records l ON ${ledgerMatch('s.environment')}
       WHERE r.inherited IS NOT 1 AND r.at_ms>=@start AND r.at_ms<@end AND l.metadata->>'$._turn'=s.turn
         AND (EXISTS(SELECT 1 FROM projects d WHERE d.id=s.project AND d.path=l.cwd)
           OR (s.channel IS NOT NULL AND daily_workspace_agent(l.cwd)=s.original_tab))
@@ -55,7 +54,7 @@ function dailyEvidence(db:Database.Database,priceFilter?:string,narrow=false,liv
 // matches stay in the denominator without attributing them to a user.
 // A null binding may also mean multiple owners. Keep such sessions out
 // of the directory fallback, including retained tabs after deletion.
-// Begin with the native ids present in the CSV. Keep the time and account
+// Begin with the native ids present in the ledger. Keep the time and account
 // checks on the same physical shard as the source, including dirty days.
 function accountSourcesSql(db:Database.Database,scoped:boolean,versions=false){
   if(scoped)return `WITH requested AS MATERIALIZED (
@@ -104,7 +103,7 @@ export function accountSenders(db:Database.Database,narrow=false,scoped=false,li
     FROM (SELECT receipt_source source,receipt_native_id native_id,binding_owner FROM bindings) s
     CROSS JOIN day_receipts r USING(source)
     ${dailyAttribution}
-    CROSS JOIN ${live?'codex_usage_live':receiptLookup(db)} l ON ${ledgerMatch()}
+    CROSS JOIN codex_usage_records l ON ${ledgerMatch()}
     WHERE l.metadata->>'$._turn' IS NULL OR p.turn IS NULL OR l.metadata->>'$._turn'=p.turn
     GROUP BY l.event_id HAVING count(*)=1
   )`;
@@ -116,7 +115,7 @@ function ledgerProject(db: Database.Database) {
   // Use the preserved usage receipt only when the original project binding is
   // missing. The Engine, native thread and request must all agree.
   return `(SELECT CASE WHEN COUNT(*)=1 THEN MIN(project.id) END
-    FROM ${receiptLookup(db,'p.environment')} ledger JOIN projects project ON project.path=ledger.cwd
+    FROM codex_usage_records ledger JOIN projects project ON project.path=ledger.cwd
     WHERE p.agent='codex' AND p.engine IS NOT NULL
       AND ledger.account=p.environment AND ledger.event_id=unhex(ledger_request_key(r.request_id)) AND ledger.day IS NOT NULL
       AND json_extract(ledger.metadata,'$._session')=p.native_id
@@ -147,7 +146,7 @@ function projectReceipts(db:Database.Database,params:{owner:string;start:number;
       WHERE agent='codex' AND environment IN (SELECT value FROM json_each(@accounts))) s
     CROSS JOIN day_receipts r USING(source)
     ${dailyAttribution}
-    CROSS JOIN ${receiptLookup(db,'s.environment')} l ON ${ledgerMatch('s.environment')}
+    CROSS JOIN codex_usage_records l ON ${ledgerMatch('s.environment')}
     CROSS JOIN directories d ON d.cwd=l.cwd
     WHERE r.inherited IS NOT 1 AND r.at_ms>=@start AND r.at_ms<@end AND r.amount IS NOT NULL
     GROUP BY s.environment,l.event_id HAVING count(*)=1
@@ -203,7 +202,7 @@ function gatewayReceipts(db:Database.Database,projects=false) {
 export const dailyLedger = {
   externalReceipts,
   warmReceipts(db: Database.Database,start:number,end:number,limit:number) {
-    if(!usesUsageDatabase(db)&&!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='usage_partitions'").get())return;
+    if(!usesUsageDatabase(db))return;
     for(const _row of externalRows(db,{start,end,limit},true)) { /* populate immutable archive blocks */ }
   },
   // Only sources relying on ledger recovery depend on these revisions.
@@ -311,16 +310,12 @@ function* sqlRows(db:Database.Database,params:{start:number;end:number;limit:num
  }
 }
 
-// Completed account partitions are content-addressed. A correction replaces
-// the file; mutable rows and conflict decisions are always read in this transaction.
 function* externalRows(db:Database.Database,params:{start:number;end:number;limit:number},warm=false){
   if(usesUsageDatabase(db)){yield* sqlRows(db,params,warm);return;}
-  const archived=!!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='usage_partitions'").get();
   const conflict=!!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_conflicts'").get();
   const allowed="(account='native' OR account LIKE 'account:%') AND provider IS NOT 'native'";
   const days="day BETWEEN date(@start/1000,'unixepoch','-1 day') AND date(@end/1000,'unixepoch','+1 day')";
-  const live=archived ? "(SELECT account,CASE typeof(event_id) WHEN 'blob' THEN lower(hex(event_id)) ELSE event_id END event_key,day,at,cwd,model,tier,provider,"+projectionTokens+" tokens FROM codex_usage_live)" : 'codex_usage_dedup_events';
-  const rows = db.prepare(`SELECT account,event_key,at,cwd,model,tier,tokens FROM ${live} e
+  const rows = db.prepare(`SELECT account,event_key,at,cwd,model,tier,tokens FROM codex_usage_dedup_events e
     WHERE ${allowed} AND ${days} AND julianday(at)>=julianday(@start/1000.0,'unixepoch') AND julianday(at)<julianday(@end/1000.0,'unixepoch')
     ${conflict ? 'AND NOT EXISTS(SELECT 1 FROM codex_usage_conflicts c WHERE c.account=e.account AND c.event_id=unhex(e.event_key))' : ''}
     ORDER BY at DESC LIMIT @limit`);
@@ -329,50 +324,8 @@ function* externalRows(db:Database.Database,params:{start:number;end:number;limi
     const row=unpackRow(r);
     if (Number.isFinite(row.at)) {yield row;if(++seen>=params.limit)return;}
   }
-  if(!archived)return;
-  const conflicts=new Map<string,Set<string>>();
-  if(!warm&&conflict)for(const [account,key] of db.prepare('SELECT account,lower(hex(event_id)) FROM codex_usage_conflicts').raw().iterate() as Iterable<[string,string]>){
-    if(!conflicts.has(account))conflicts.set(account,new Set());
-    conflicts.get(account)!.add(key);
-  }
-  let cache=archives.get(db);
-  if(!cache)archives.set(db,cache=new Map());
-  const select=db.prepare(`SELECT @account account,CASE typeof(event_id) WHEN 'blob' THEN lower(hex(event_id)) ELSE event_id END event_key,
-    at,cwd,model,tier,${projectionTokens} tokens FROM usage_partition_rows(@account,@file)
-    WHERE day IS NOT NULL AND provider IS NOT 'native' AND at IS NOT NULL ORDER BY at DESC`);
-  for(const part of db.prepare(`SELECT account,file FROM usage_partitions WHERE (account='native' OR account LIKE 'account:%')
-    AND ${days} ORDER BY day DESC`).iterate(params) as Iterable<{account:string;file:string}>){
-    const key=part.account+'/'+part.file;
-    let block=cache.get(key);
-    if(warm&&block)continue;
-    if(!block){
-      block=[];
-      for(const r of select.iterate(part) as Iterable<LedgerRecord>){
-        const row=unpackRow(r);
-        if(Number.isFinite(row.at))block.push(row);
-      }
-    }
-    cache.delete(key);
-    cache.set(key,block);
-    let count=0;
-    for(const b of cache.values())count+=b.length;
-    while(cache.size>1024||count>350000){
-      const first=cache.keys().next().value!;
-      count-=cache.get(first)!.length;
-      cache.delete(first);
-    }
-    if(warm)continue;
-    const rejected=conflicts.get(part.account);
-    for(const row of block){
-      if(row.at<params.start||row.at>=params.end||rejected?.has(row.event_key))continue;
-      yield row;
-      if(++seen>=params.limit)return;
-    }
-  }
 }
 
-// Only the global administrator report can consume directory evidence. Never use
-// a directory-derived username for permission checks, or expose the raw path.
 function* externalReceipts(
   db: Database.Database,
   params: { start: number; end: number; limit: number },

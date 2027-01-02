@@ -1,11 +1,9 @@
 import {statisticsSchemas} from '../../../db/statistics-database.js';
-import {accountIndex} from '../../../db/account-index.js';
-import {usageDay,usageTimezone} from './usage-time.js';
+import {usageDay} from './usage-time.js';
 import {usesUsageDatabase} from './usage-storage.js';
-import {liveMinuteRows} from './usage-csv-export.js';
 import {recordActivity,type UsageActivity,usageProjectKey,quotaShare,rankingDimensions,rankingOrder,type RankingDimension} from '../../../shared/account-metrics.js';
-import {randomUUID,createHash} from 'node:crypto';
-import {accountSenders,accountSenderVersions} from './daily-ledger.js';
+import {createHash} from 'node:crypto';
+import {accountSenders} from './daily-ledger.js';
 import {dailyStatement} from '../../daily-usage-facts.js';
 import {getDb} from '../../../db/index.js';
 import type {AccountCycle,AccountRankingRow,QuotaSegment} from '../../../shared/account-metrics.js';
@@ -14,12 +12,11 @@ import {addBreakdown,usageDirectoryPresenter,usageIdentity} from './account-usag
 import {getCodexEnvironment} from './environments.js';
 import {engine} from '../usage-native.js';
 import {receiptPlan,receiptUsdEstimate,usageRateVersion} from './usage-credits.js';
-import {dailyManifest,readMinuteRows,sealedRows} from './usage-csv.js';
 import {usageReportPageSize} from './usage-blocks.js';
 
 export type RankingDay={start_ms?:number;end_ms?:number;date:string;checked_at:string;timezone:string;observed:number|null;partial:boolean;accountUsd?:number|null;report_generated_at?:string;quota_segments?:QuotaSegment[]};
 export type CycleQuery={account:string;offset?:number;limit?:number;dimension?:RankingDimension;secondary?:RankingDimension;day?:RankingDay};
-// Invalidate both the startup snapshot and saved closed-day totals when ranking fields change.
+// Invalidate closed-day totals when ranking fields change.
 export const rankingRulesVersion='shared-subscription-6';
 const counters=['input_tokens','cached_input_tokens','output_tokens','reasoning_output_tokens','total_tokens'] as const;
 
@@ -72,19 +69,18 @@ function ledgerReceipts(account:string,day:RankingDay|undefined,weekly:Weekly){
       ) AND NOT EXISTS (
         SELECT 1 FROM codex_usage_conflicts c WHERE c.account=l.account AND c.event_id=l.event_id
       ) THEN 1 ELSE 0 END allow_directory,l.cwd,l.model,l.tier,l.input_tokens,l.cached_input_tokens,l.output_tokens,l.reasoning_output_tokens,l.total_tokens
-    FROM ${day&&accountIndex(db.name)?'usage_dated':'codex_usage_records'} l ${index}
+    FROM codex_usage_records l ${index}
     LEFT JOIN senders s ON s.event_id=l.event_id LEFT JOIN users u ON u.id=s.actor
     WHERE l.account=@account AND (@account<>'native' OR l.provider IS NOT 'native') AND l.day IS NOT NULL AND ${day?'l.day=@date AND (l.at IS NULL OR julianday(l.at)<=julianday(@last))':`l.at IS NOT NULL
       AND julianday(l.at)>=julianday(@first) AND julianday(l.at)<=julianday(@last) ORDER BY julianday(l.at)`}`)
     .iterate({account,start,end,date:day?.date,first:weekly?.cycle.start_at,last:day?.checked_at??weekly?.cycle.checked_at}) as Iterable<Receipt>;
 }
 
-type Fold={parents?:string[];keys:string[];live:Set<Receipt>;miss:boolean};
-function summarize(receipts:Iterable<Receipt>,directory:ReturnType<typeof usageDirectoryPresenter>,fold?:Fold){
+function summarize(receipts:Iterable<Receipt>,directory:ReturnType<typeof usageDirectoryPresenter>){
   if(engine){
     const ids=new Map<string,number>(),prices=new Map<string,number>();
     const projects:Label[]=[],plans:ReturnType<typeof receiptPlan>[]=[],rows:(Receipt&{_project:number;_rate:number})[]=[];
-    const live:typeof rows=[];
+
     const now=Date.now();
     for(const receipt of receipts){
       const {cwd,model,tier}=receipt;
@@ -103,15 +99,7 @@ function summarize(receipts:Iterable<Receipt>,directory:ReturnType<typeof usageD
         rate=plans.push(receiptPlan(model,tier,now))-1;
         prices.set(key,rate);
       }
-      (fold?.live.has(receipt)?live:rows).push({...receipt,cwd:bucket,_project:id,_rate:rate});
-    }
-    if(fold&&engine.updateReceiptGroups){
-      const key=randomUUID();
-      const parent=fold.parents?.[fold.keys.length]??null;
-      fold.keys.push(key);
-      const result=engine.updateReceiptGroups(parent,key,JSON.stringify({projects,plans,closed:rows,live}));
-      if(result==null){fold.miss=true;return [] as Fact[];}
-      return JSON.parse(result) as Fact[];
+      rows.push({...receipt,cwd:bucket,_project:id,_rate:rate});
     }
     const result=engine.summarizeReceiptBatch
       ?engine.summarizeReceiptBatch(JSON.stringify({projects,plans}),JSON.stringify(rows))
@@ -248,7 +236,7 @@ function rank({account,offset=0,limit=usageReportPageSize,dimension,secondary,da
 
 type Ranking=ReturnType<typeof rank>;
 type Orders=Record<string,Ranking>;
-type DateIndex={day:RankingDay;signature:string;orders:Orders;hours?:Fact[]|null;cycleStart?:string;cycleFacts:Fact[]};
+type DateIndex={day:RankingDay;signature:string;orders:Orders;hours?:Fact[]|null};
 export type RankingIndex={dates:Record<string,DateIndex>;cycle:Orders};
 
 type ActivityRow=UsageActivity & {date:string;cwd:string;hour?:string|null};
@@ -298,10 +286,10 @@ function permutations(account:string,day:RankingDay|undefined,weekly:Weekly,fact
 // Split before aggregation so a project appearing on both sides has two
 // independent trees. The full day still uses its own account denominator.
 function dailyOrders(account:string,day:RankingDay,receipts:Iterable<Receipt>,directory:ReturnType<typeof usageDirectoryPresenter>,
-  fold?:Fold,extra:Fact[]=[]){
+  extra:Fact[]=[]){
   const segments=day.quota_segments;
   if(!segments?.length||segments.slice(1).some(s=>s.start_ms==null)){
-    const facts=summarize(receipts,directory,fold).concat(extra);
+    const facts=summarize(receipts,directory).concat(extra);
     return {facts,orders:permutations(account,day,null,facts)};
   }
   const buckets=segments.map(()=>[] as Receipt[]),undated:Receipt[]=[];
@@ -312,7 +300,7 @@ function dailyOrders(account:string,day:RankingDay,receipts:Iterable<Receipt>,di
     while(index>0&&time<segments[index].start_ms!)index--;
     buckets[index].push(receipt);
   }
-  const parts=buckets.map(bucket=>summarize(bucket,directory,fold));
+  const parts=buckets.map(bucket=>summarize(bucket,directory));
   for(const fact of extra){
     let index=segments.length-1;
     while(index>0&&fact.metrics.last_active_ms!<segments[index].start_ms!)index--;
@@ -334,116 +322,16 @@ function dailyOrders(account:string,day:RankingDay,receipts:Iterable<Receipt>,di
   return {facts,orders,parts};
 }
 
-// Resolve identities once per batch, independently of display order. Platform
-// sessions without proof of the sender must never fall back to path ownership.
-function attribution(account:string,start:number,end:number,receiptStart:number,scope?:{date:string;rows:unknown[][]},receiptEnd=end){
-  const db=getDb();
-  // The canonical receipt key and native session are both required by
-  // ledgerMatch. Unrelated sessions cannot supply an actor for these rows.
-  const sessions=scope?JSON.stringify([...new Set(scope.rows.map(row=>row[7]))]):undefined;
-  const live=!!scope&&!!accountIndex(db.name)&&
-    !db.prepare('SELECT 1 FROM usage_partitions WHERE account=? AND day=?').get(account,scope.date);
-  const sql=`${accountSenders(db,true,!!scope,live)}
-    SELECT 'sender' kind,CASE typeof(event_id) WHEN 'blob' THEN lower(hex(event_id)) ELSE event_id END id,
-      username,s.day FROM senders s LEFT JOIN users u ON u.id=s.actor WHERE s.actor IS NOT NULL
-    UNION ALL SELECT 'platform',native_id,NULL,NULL FROM platform_sessions
-    UNION ALL SELECT 'conflict',lower(hex(event_id)),NULL,NULL FROM codex_usage_conflicts WHERE account=@account`;
-  const lookup=new Map<string,string|null>(),platform=new Set<string>();
-  for(const row of dailyStatement(db,sql).iterate({account,start,end,receiptStart,receiptEnd,sessions}) as Iterable<{kind:string;id:string;username:string|null;day:string}>){
-    if(row.kind==='platform')platform.add(row.id);
-    else lookup.set(row.id,row.username);
-  }
-  return {
-    resolve:(event:string,session:string)=>({
-      sender:lookup.get(event)??null,allow_directory:Number(!lookup.has(event)&&!platform.has(session)),
-    }),
-  };
-}
-
-type Resolution=ReturnType<ReturnType<typeof attribution>['resolve']>;
-type SenderCache={
-  token:string;context:string;versions:Map<string,string>;answers:Map<string,Resolution>;
-  closed:unknown[][];sessions:Map<unknown,unknown[][]>;keys?:string[];labels:Map<string,string>;
-};
-// Keep evidence only with the expanded worker snapshot. Never serialize it
-// or use it after a failed commit, a changed prefix, or a different day.
-const closedSessions=new WeakMap<Orders,Set<string>>();
-const senderCaches=new WeakMap<RankingIndex,SenderCache>();
-function minuteAttribution(account:string,start:number,end:number,receiptStart:number,scope:{date:string;rows:unknown[][]},
-  context:string,manifest:NonNullable<ReturnType<typeof dailyManifest>>,previous?:RankingIndex){
-  const db=getDb(),{rows}=scope;
-  const last=previous&&senderCaches.get(previous);
-  const {end:closed,reuse}=sealedRows(rows,last?.closed);
-  const prior=reuse&&last&&last.token===manifest.preview?.parent&&last.context===context?last:undefined;
-  const offset=prior?.closed.length??0;
-  const grouped=new Map(prior?.sessions);
-  const touched=new Set<unknown>();
-  for(let i=offset;i<closed;i++){
-    const row=rows[i],id=row[7];
-    if(!touched.has(id))grouped.set(id,grouped.get(id)?.slice()??[]);
-    touched.add(id);
-    grouped.get(id)!.push(row);
-  }
-  const sessions=JSON.stringify([...new Set([...grouped.keys(),...rows.slice(closed).map(row=>row[7])])]);
-  const versions=new Map<string,string>();
-  for(const {id,version} of dailyStatement(db,accountSenderVersions(db)).iterate({account,start,end,sessions}) as Iterable<{id:string;version:string}>)
-    versions.set(id,version);
-  // Recheck old receipts only for sessions whose binding or source changed.
-  // A version bump alone (a new turn) need not invalidate old price sums.
-  const answers=new Map(prior?.answers);
-  const changed=rows.slice(offset);
-  if(prior)for(const [session,old] of prior.sessions){
-    if(prior.versions.get(String(session))!==versions.get(String(session)))
-      changed.push(...old);
-  }
-  let stable=!!prior;
-  if(changed.length){
-    const next=attribution(account,start,end,receiptStart,{date:scope.date,rows:changed});
-    for(const row of changed){
-      const id=String(row[11]),answer=next.resolve(id,String(row[7])),old=answers.get(id);
-      if(old&&(old.sender!==answer.sender||old.allow_directory!==answer.allow_directory))stable=false;
-      answers.set(id,answer);
-    }
-  }
-  const live=new Map<string,Resolution>();
-  for(let i=closed;i<rows.length;i++){
-    const id=String(rows[i][11]);
-    live.set(id,answers.get(id)!);
-    answers.delete(id);
-  }
-  const cache:SenderCache={token:manifest.digest,context,versions,answers,closed:rows.slice(0,closed),
-    sessions:grouped,labels:new Map(prior?.labels)};
-  return {cache,parents:stable?prior?.keys:undefined,resolve:(event:string)=>answers.get(event)??live.get(event)!};
-
-}
-
-function minuteReceipts(rows:unknown[][],sender:ReturnType<typeof attribution>,end:number,offset=0,closed=0,fold?:Fold){
-  const receipts:Receipt[]=[];
-  for(let i=offset;i<rows.length;i++){
-    const row=rows[i];
-    const [,,cwd,model,tier,tokens,,session,,hour,at,event]=row;
-    const time=Date.parse(String(at));
-    if(at!=null&&!(time<=end))continue;
-    receipts.push({...sender.resolve(String(event),String(session)),cwd,model,tier,hour,...tokens as object,
-      at_ms:at==null?null:time} as Receipt);
-    if(fold&&i>=closed)fold.live.add(receipts.at(-1)!);
-  }
-  return receipts;
-}
-
-// The worker owns all scans and pricing. Only compact, immutable trees and
-// partial-cycle sums cross the worker boundary. Reuse closed dates across ticks.
 export type RankingReceipt={cwd:string;at:number;hour:string;sender:string|null;requests:number;
   metrics:Pick<AccountRankingRow,'tokens'|'estimated_usd'|'usd_breakdown'|'usd_coverage'>;
   customerName?:string;customer_key_id?:string|null};
-export function buildRankingIndex(account:string,days:RankingDay[],previous?:RankingIndex,preview?:ReturnType<typeof dailyManifest>,
-  timings?:{senderMs:number;foldMs:number;reusedRows:number;inputRows:number;historyMs?:number;closedDays?:number;closedRows?:number},
+export function buildRankingIndex(account:string,days:RankingDay[],previous?:RankingIndex,
+  timings?:{historyMs:number},
   shared?:{receipts:(date:string)=>Iterable<RankingReceipt>;revisions?:Map<string,string>}):RankingIndex{
   const weekly=currentCycle(account),directory=usageDirectoryPresenter();
   const db=getDb(),dates:RankingIndex['dates']={};
   const cycleStart=weekly?.cycle.start_at;
   const start=Date.parse(cycleStart??''),end=Date.parse(weekly?.cycle.checked_at??'');
-  const cycleFacts:Fact[]=[];
   function sharedFacts(date:string):Fact[]{
     if(!shared)return [];
     const facts:Fact[]=[];
@@ -457,10 +345,7 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
     return facts;
   }
   const within=(f:Fact)=>f.metrics.last_active_ms!>=start&&f.metrics.last_active_ms!<=end;
-  let csv:ReturnType<typeof dailyManifest>=null;
   const sql=usesUsageDatabase(db);
-  try{if(!sql)csv=preview??dailyManifest(account);}catch{/* Ledger repair is pending. */}
-  if(csv&&(csv.source!==usageIdentity(getCodexEnvironment(account))||csv.checkpoint!==days[0]?.checked_at))csv=null;
   // The statistics index also receives delayed platform evidence. Invalidate
   // neighbouring local dates when a UTC receipt bucket changes.
   const evidence=new Map<number,string>();
@@ -511,7 +396,7 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
       .raw().iterate(account) as Iterable<[number,string]>)windows.set(utc,createHash('sha256').update(version).digest('hex'));
   }
   const reusableSql=sql&&!db.prepare('SELECT 1 FROM codex_usage_conflicts WHERE account=? LIMIT 1').get(account);
-  const context=createHash('sha256').update(JSON.stringify([rankingRulesVersion,usageRateVersion(),csv?.timezone??days[0]?.timezone,dayVersions.get('*'),
+  const context=createHash('sha256').update(JSON.stringify([rankingRulesVersion,usageRateVersion(),days[0]?.timezone,dayVersions.get('*'),
     db.prepare('SELECT name,path FROM projects ORDER BY id').all(),
     db.prepare('SELECT id,username FROM users ORDER BY id').all()])).digest('hex');
   // Preserve the full platform-session window even on small refreshes.
@@ -523,158 +408,25 @@ export function buildRankingIndex(account:string,days:RankingDay[],previous?:Ran
   // by a UTC day would reprice yesterday whenever a zero-use window slides.
   const cycleFirst=weekly&&latest?usageDay(start,latest.timezone):'';
   const cycleLast=weekly&&latest?usageDay(end,latest.timezone):'';
-  const firstRecent=Math.floor(cutoff/86400000)*86400000-2*86400000;
-  const localZone=latest?.timezone===usageTimezone();
-  // Closed days need no receipt scan on an ordinary minute tick. Check
-  // ownership of the sessions that contributed to each recent day instead.
-  const bindings=dailyStatement(db,`SELECT DISTINCT s.native_id,t.id,t.created_by_user_id,t.project_id
-    FROM (${schemas.map(schema=>`SELECT s.native_id,s.agent,s.environment
-      FROM ${schema}.statistics_daily d CROSS JOIN ${schema}.session_statistics_sources s USING(source)
-      WHERE s.agent='codex' AND s.environment=@account AND d.day BETWEEN @low AND @high
-        AND d.last_ms>=@first AND d.first_ms<@last`).join(' UNION ALL ')}) s
-    LEFT JOIN sessions t ON t.native_session_id=s.native_id AND t.agent_id=s.agent
-      AND coalesce(t.agent_environment_id,'native')=s.environment ORDER BY 1,2`);
   if(timings)timings.historyMs=performance.now()-historyStart;
-  let low=0,high=0;
-  let useLedger=!csv,cache:SenderCache|undefined;
   for(const day of days){
-    const date=day.date,midnight=Date.parse(date),file=csv?.dates[date]?.usage;
-    const inCycle=!!weekly&&date>=cycleFirst&&date<=cycleLast;
+    const date=day.date,utc=Date.parse(date)/86400000;
     const prior=previous?.dates[date];
-    const utc=midnight/86400000;
-    const recent=midnight>=firstRecent;
-    const nextDay=new Date(midnight+86400000).toISOString().slice(0,10);
-    const first=localZone?Date.parse(date+'T00:00:00'):midnight-86400000;
-    const last=localZone?Date.parse(nextDay+'T00:00:00'):midnight+2*86400000;
-    const recentBindings=!sql&&recent&&date<openDate?bindings.all({account,low:utc-1,high:utc+1,first,last}) as {native_id:string}[]:null;
-    // Only scoped v3 attribution has a verified list of native ids. Never
-    // use the old filter to sign a new file or a legacy ledger fallback.
-    function signatureFor(ids?:Set<string>){
-      const change=recent&&!sql
-        ?recentBindings?createHash('sha256').update(JSON.stringify(ids?recentBindings.filter(b=>ids.has(b.native_id)):recentBindings)).digest('hex'):null
-        :[evidence.get(utc-1),evidence.get(utc),evidence.get(utc+1)];
-      // Before gateway accounting the signature had no receipt revision.
-      // Preserve those immutable days until a shared request actually lands.
-      const revision=shared?.revisions?.get(date);
-      const fields=[date>=openDate,day.observed,day.accountUsd,day.partial,change];
-      if(sql)return JSON.stringify([context,dayVersions.get(date),revision,...fields,
-        windows.get(utc-1),windows.get(utc),windows.get(utc+1),day.quota_segments,reusableSql]);
-      if(revision==null&&prior?.signature===JSON.stringify([context,file,...fields]))return prior.signature;
-      return JSON.stringify([context,file,revision,...fields]);
-    }
-    let signature=signatureFor(prior&&closedSessions.get(prior.orders));
-    // Older snapshots lack activity times. Only rebuild closed dates contributing
-    // to this cycle, whose receipts necessarily have a known timestamp.
-    if((file||reusableSql)&&date<openDate&&prior?.signature===signature&&(!inCycle||
-       prior.cycleStart===cycleStart&&prior.cycleFacts.every(f=>f.metrics.last_active_ms!=null))){
+    const change=[evidence.get(utc-1),evidence.get(utc),evidence.get(utc+1)];
+    const signature=JSON.stringify([context,dayVersions.get(date),shared?.revisions?.get(date),
+      date>=openDate,day.observed,day.accountUsd,day.partial,change,
+      windows.get(utc-1),windows.get(utc),windows.get(utc+1),day.quota_segments,reusableSql]);
+    if(reusableSql&&date<openDate&&prior?.signature===signature){
       dates[date]={...prior,day};
-      if(inCycle)cycleFacts.push(...prior.cycleFacts);
       continue;
     }
-    signature=signatureFor();
-    const extra=sharedFacts(date);
-    const raw=csv&&file?readMinuteRows(account,date,csv,liveMinuteRows):null;
-    const rows=account==='native'&&raw?.some(row=>row[8]==='native')?raw.filter(row=>row[8]!=='native'):raw;
-    let orders!:Orders,part:Fact[]=[],hours:Fact[]|null=null;
-    if(rows?.length&&rows.every(row=>row.length===12)){
-      const senderStart=performance.now();
-      const scope=localZone&&csv?.version===3&&rows.length<=25000?{date,rows}:undefined;
-      let sender:ReturnType<typeof attribution>;
-      let fold:Fold|undefined,offset=0,closed=0;
-      if(scope&&csv?.preview&&date===openDate&&accountIndex(db.name)&&
-         !db.prepare('SELECT 1 FROM codex_usage_conflicts WHERE account=? LIMIT 1').get(account)){
-        const boundaries=JSON.stringify([context,date,day.quota_segments?.map(segment=>segment.start_ms),inCycle?start:null]);
-        const resolved=minuteAttribution(account,midnight-7*86400000,last,first-1,scope,boundaries,csv,previous);
-        cache=resolved.cache;
-        const old=previous&&senderCaches.get(previous);
-        closed=cache.closed.length;
-        offset=resolved.parents&&old?old.closed.length:0;
-        let valid=true;
-        for(const [path,label] of cache.labels){
-          const current=JSON.stringify(directory(path));
-          if(label!==current)valid=false;
-          cache.labels.set(path,current);
-        }
-        for(let i=offset;i<closed;i++){
-          const path=String(rows[i][2]);
-          if(!cache.labels.has(path))cache.labels.set(path,JSON.stringify(directory(path)));
-        }
-        // The sealed minute must be entirely inside the day cutoff. The
-        // current cycle uses its own fold when the reset bisects this day.
-        if(engine?.updateReceiptGroups&&cache.labels.size<=512&&
-          (!inCycle||end===cutoff)&&(day.quota_segments?.length??0)<=8&&
-          rows.slice(offset,closed).every(row=>Number.isFinite(Date.parse(String(row[10])))&&Date.parse(String(row[10]))<=cutoff)){
-          fold={keys:[],parents:valid?resolved.parents:undefined,live:new Set(),miss:false};
-        }
-        if(!fold?.parents)offset=0;
-        sender=resolved;
-      }else if(recent){
-        sender=attribution(account,midnight-7*86400000,last,first-1,scope);
-      }else{
-        // Keep the historical session evidence window, but probe the ledger
-        // only for this day. Interleaved sessions otherwise evict and decode
-        // the same partitions repeatedly during a cold rebuild.
-        if(!low||midnight-86400000<low||midnight+2*86400000>high){
-          low=midnight-7*86400000;
-          high=midnight+2*86400000;
-        }
-        sender=attribution(account,low,high,first-1,scope,last);
-      }
-      const foldStart=performance.now();
-      if(timings)timings.senderMs+=foldStart-senderStart;
-      const calculate=(skip:number,state?:Fold)=>{
-        const receipts=minuteReceipts(rows,sender,Date.parse(day.checked_at),skip,closed,state);
-        const daily=dailyOrders(account,day,receipts,directory,state,extra);
-        orders=daily.orders;
-        hours=hourlyFacts(daily.facts);
-        if(!inCycle)return;
-        if(daily.parts&&day.quota_segments?.at(-1)?.start_ms===start&&end===cutoff)
-          part=daily.parts.at(-1)!;
-        else if(state&&start<=first)part=daily.facts;
-        else{
-          const included=receipts.filter(({at_ms})=>at_ms!=null&&at_ms>=start&&at_ms<=end);
-          part=!state&&included.length===receipts.length&&extra.every(within)?daily.facts:summarize(included,directory,state).concat(extra.filter(within));
-        }
-      };
-      calculate(offset,fold);
-      if(fold?.miss)calculate(0);
-      else if(fold&&cache)cache.keys=fold.keys;
-      if(timings){
-        timings.foldMs+=performance.now()-foldStart;
-        const reused=fold?.miss?0:offset;
-        timings.reusedRows+=reused;
-        timings.inputRows+=rows.length-reused;
-      }
-      if(scope&&recentBindings){
-        const ids=new Set(rows.map(row=>String(row[7])));
-        if(ids.size<=4096){
-          closedSessions.set(orders,ids);
-          signature=signatureFor(ids);
-        }
-      }
-      if(timings&&date<openDate){
-        timings.closedDays=(timings.closedDays??0)+1;
-        timings.closedRows=(timings.closedRows??0)+rows.length;
-      }
-      if(inCycle)cycleFacts.push(...part);
-    }else{
-      const daily=dailyOrders(account,day,ledgerReceipts(account,day,null),directory,undefined,extra);
-      orders=daily.orders;
-      hours=hourlyFacts(daily.facts);
-      if(inCycle){
-        if(!file&&extra.length&&daily.facts.length===extra.length){
-          part=extra.filter(within);
-          cycleFacts.push(...part);
-        }else useLedger=true;
-      }
-    }
-    dates[date]={day,signature,orders,hours,cycleStart:inCycle?cycleStart:undefined,cycleFacts:part};
+    const daily=dailyOrders(account,day,ledgerReceipts(account,day,null),directory,sharedFacts(date));
+    dates[date]={day,signature,orders:daily.orders,hours:hourlyFacts(daily.facts)};
   }
-  const facts=weekly&&useLedger?summarize(ledgerReceipts(account,undefined,weekly),directory):cycleFacts;
-  if(weekly&&useLedger&&shared)for(const day of days)
+  const facts=weekly?summarize(ledgerReceipts(account,undefined,weekly),directory):[];
+  if(weekly&&shared)for(const day of days)
     if(day.date>=cycleFirst&&day.date<=cycleLast)facts.push(...sharedFacts(day.date).filter(within));
   const index={dates,cycle:permutations(account,undefined,weekly,facts)};
-  if(cache)senderCaches.set(index,cache);
   return index;
 }
 

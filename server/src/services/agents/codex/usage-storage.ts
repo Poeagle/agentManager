@@ -38,8 +38,8 @@ const digest = (k:string) => {
 };
 export const projectionTokens = `CASE WHEN expanded THEN json_set(${readMetadata},${tokenColumns.map(k=>`'$.${k}',${k}`)}) ELSE metadata END`;
 
-export function createUsageViews(db: Database.Database, staging = false, partitioned=false) {
-  const target=partitioned?'codex_usage_live':'codex_usage_records';
+export function createUsageViews(db: Database.Database, staging = false) {
+  const target='codex_usage_records';
   const ids = (staging?'stage_':'')+'codex_usage_event_ids';
   const events = (staging?'stage_':'')+'codex_usage_dedup_events';
   const fields = ['day','cwd','model','tier','provider','hour','at',...tokenColumns,'metadata','legacy_key','request_key','expanded'];
@@ -53,7 +53,7 @@ export function createUsageViews(db: Database.Database, staging = false, partiti
       CASE typeof(event_id) WHEN 'blob' THEN lower(hex(event_id)) ELSE event_id END AS event_key,
       day,cwd,model,tier,provider,
       ${projectionTokens} AS tokens,
-      hour,at FROM ${partitioned?'usage_dated':'codex_usage_records'} WHERE day IS NOT NULL;
+      hour,at FROM codex_usage_records WHERE day IS NOT NULL;
     CREATE TRIGGER IF NOT EXISTS ${ids}_insert INSTEAD OF INSERT ON ${ids} BEGIN
       SELECT RAISE(ABORT,'Duplicate usage identity') WHERE EXISTS(
         SELECT 1 FROM ${target} WHERE account=NEW.account AND event_id=NEW.event_id AND seen_day IS NOT NULL);

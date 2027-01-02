@@ -1,4 +1,3 @@
-import {accountIndexState} from '../../../db/account-index.js';
 import type { Worker } from 'node:worker_threads';
 import type { collectAccountUsage } from './account-usage.js';
 import { getDb } from '../../../db/index.js';
@@ -7,7 +6,7 @@ import { createCodexWorker } from './worker.js';
 
 export type UsageJob =
   | { kind: 'collect'; account: string; options?: Parameters<typeof collectAccountUsage>[1] }
-  | { kind: 'prepare' | 'persist' | 'publish' | 'publish-pending' | 'backfill'; account: string };
+  | { kind: 'publish' | 'publish-pending' | 'backfill'; account: string };
 export type UsageJobResult = { ok: true } | { ok: false; message: string; statusCode?: number };
 
 type CollectionWorker = {
@@ -44,7 +43,7 @@ export function runUsageJob(job: UsageJob): Promise<void> {
 }
 
 export function tryRunUsageJob(job: UsageJob): Promise<void> | undefined {
-  if (accountIndexState !== 'ready' || stopping || outstanding >= 32) return;
+  if (stopping || outstanding >= 32) return;
   outstanding++;
   const task = tail.then(async () => {
     if (stopping) throw new Error(unavailable.message);

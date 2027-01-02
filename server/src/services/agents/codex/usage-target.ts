@@ -1,5 +1,4 @@
 import {engine} from '../usage-native.js';
-import {accountIndex} from '../../../db/account-index.js';
 import type Database from 'better-sqlite3';
 import { tokenFields } from '../../conversation-usage.js';
 
@@ -36,28 +35,17 @@ export function resolveTargetUsage(db: Database.Database, account: string, candi
   }
   const known = new Set<string>();
   const prior=new Map<string,Tokens>();
-  const active=!!accountIndex(db.name);
-  if(active&&requested.size){
-    const days=new Set(candidates.flatMap(event=>event.previous_day?[event.day,event.previous_day]:[event.day]));
-    const select=db.prepare(`SELECT r.event_id,${tokenFields.map(k=>'r.'+k)}
-      FROM usage_partitions p CROSS JOIN usage_partition_rows(p.account,p.file) r
-      WHERE p.account=? AND p.day=? AND r.seen_day IS NOT NULL`);
-    for(const day of days)for(const entry of select.iterate(account,day) as Iterable<Tokens&{event_id:Buffer}>){
-      const key=entry.event_id.toString('hex');
-      if(requested.has(key)){known.add(key);prior.set(key,entry);}
-    }
-  }
   const ids = [...requested];
   for (let index = 0; index < ids.length; index += 500) {
     const chunk = ids.slice(index, index + 500);
-    const rows = db.prepare(`SELECT event_id FROM ${active?'codex_usage_live':'codex_usage_event_ids'} WHERE account=? ${active?'AND seen_day IS NOT NULL':''}
+    const rows = db.prepare(`SELECT event_id FROM codex_usage_event_ids WHERE account=?
       AND event_id IN (${chunk.map(() => '?').join(',')})`).all(account, ...chunk.map(key => Buffer.from(key, 'hex'))) as { event_id: Buffer }[];
     for (const row of rows) known.add(row.event_id.toString('hex'));
   }
 
   const added = new Map<string,Tokens>();
   const conflicts:Array<{key:string;tokens:Tokens}>=[];
-  const retained=db.prepare('SELECT '+tokenFields.join(',')+' FROM '+(active?'codex_usage_live':'codex_usage_records')+' WHERE account=? AND event_id=unhex(?) AND day IS NOT NULL');
+  const retained=db.prepare('SELECT '+tokenFields.join(',')+' FROM codex_usage_records WHERE account=? AND event_id=unhex(?) AND day IS NOT NULL');
   if(engine){
     if(!replay)for(const event of candidates){
       const key=event.request_key;

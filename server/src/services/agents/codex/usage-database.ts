@@ -1,13 +1,14 @@
 import Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, readdirSync, unlinkSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { getDb } from '../../../db/index.js';
 import { createUsageStorage, createUsageViews, usesUsageDatabase } from './usage-storage.js';
 import { initAccountStatus } from './account-status.js';
 import { initAccountUsage, initCollectorTables } from './account-usage.js';
-import { archiveTables } from './usage-archive-data.js';
+import { engine } from '../usage-native.js';
 import {
+  archiveTables,
   dailyManifest,
   decodeCsv,
   readPart,
@@ -230,8 +231,92 @@ export function startUsageDatabase() {
       }
     }
     console.info('Usage SQLite import verified');
-    return;
+  } else {
+    initAccountUsage();
+    initAccountStatus();
   }
-  initAccountUsage();
-  initAccountStatus();
+  try {
+    cleanLegacyUsage(db);
+  } catch {
+    console.warn('Legacy usage cleanup incomplete');
+  }
+}
+
+// A verified import owns its previous generation too. A changed file, a
+// link or an unrelated export must never be swept up by directory cleanup.
+function cleanLegacyUsage(db: Database.Database) {
+  const root = base();
+  if (!lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) return;
+  const empty = (path: string) => {
+    if (!readdirSync(path).length) rmdirSync(path);
+  };
+  const imported = db.prepare('SELECT account FROM usage_imports').pluck().all() as string[];
+  if (!imported.length) return;
+  for (const account of imported) {
+    try {
+      const dir = usageCsvDirectory(account);
+      if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() || existsSync(join(dir, 'manifest.json')))
+        continue;
+      const previous = join(dir, 'manifest.previous.json');
+      if (existsSync(previous)) {
+        regular(previous);
+        const digest = checksum(previous);
+        const manifest = dailyManifest(account, true);
+        if (manifest?.version !== 3 || !manifest.state || !statePattern.test(manifest.state)) continue;
+        const names = new Set([
+          manifest.state,
+          ...Object.values(manifest.dates).flatMap((pair) => [pair.usage, pair.quota]),
+        ]);
+        const validated = new Map<string, string>();
+        for (const name of names) {
+          const path = join(dir, name);
+          if (!existsSync(path)) continue;
+          regular(path);
+          if (checksum(path) !== name.slice(-68, -4)) throw Error('Modified legacy partition');
+          validated.set(path, name.slice(-68, -4));
+        }
+        if (checksum(previous) !== digest) continue;
+        for (const [path, expected] of validated) {
+          regular(path);
+          if (checksum(path) !== expected) throw Error('Modified legacy partition');
+          unlinkSync(path);
+        }
+        unlinkSync(previous);
+      }
+      empty(dir);
+    } catch {
+      console.warn('Retained unverified previous usage generation');
+    }
+  }
+  const reports = join(root, 'reports');
+  if (lstatSync(reports, { throwIfNoEntry: false })?.isDirectory()) {
+    for (const name of readdirSync(reports)) {
+      if (!/^[a-f0-9]{64}\.report$/.test(name)) continue;
+      try {
+        const path = join(reports, name);
+        regular(path);
+        if (lstatSync(path).size > 128 * 1024 * 1024) continue;
+        const text = engine?.readSnapshot(path) ?? readFileSync(path, 'utf8');
+        const header = /^octoally-usage-report-1[234]:\d+\n([a-f0-9]{64})\n/.exec(text);
+        if (!header) continue;
+        const body = text.slice(header[0].length);
+        const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+        if (hash(body) !== header[1]) continue;
+        const report = JSON.parse(body);
+        if (
+          typeof report.key === 'string' &&
+          name === hash(report.key) + '.report' &&
+          Array.isArray(report.day?.rows) &&
+          Array.isArray(report.hour?.rows)
+        )
+          unlinkSync(path);
+      } catch {
+        console.warn('Retained unreadable legacy usage report');
+      }
+    }
+    empty(reports);
+  }
+  const pending = join(root, 'pending');
+  if (lstatSync(pending, { throwIfNoEntry: false })?.isDirectory()) empty(pending);
+  empty(root);
 }

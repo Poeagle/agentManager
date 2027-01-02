@@ -1,3 +1,4 @@
+import {seedUsageLedger} from './helpers/usage-ledger.js';
 import {apiKeyProbe} from '../src/services/agents/provider-probe.js';
 import {registerStartupRoutes} from '../src/startup-routes.js';
 import Fastify from 'fastify';
@@ -26,7 +27,6 @@ import { receiveMessage } from '../src/services/platform-ai/store.js';
 import { revalidateUserConnections } from '../src/services/user-connections.js';
 import { createTestDatabase } from './helpers/database.js';
 import { getSession } from '../src/services/session-manager.js';
-import { publishUsageCsv } from '../src/services/agents/codex/usage-csv.js';
 import { usageDay, usageTimezone } from '../src/services/agents/codex/usage-time.js';
 import { refreshUsageReports, stopUsageReports } from '../src/services/agents/codex/usage-reports.js';
 import { factId } from '../src/services/agents/session-fact-values.js';
@@ -872,7 +872,7 @@ it('finds and pages account usage for a date range through MCP when full history
   getDb().prepare("INSERT INTO codex_usage_snapshots VALUES('native',1)").run();
   getDb().prepare("INSERT INTO codex_usage_dedup_status(account,ready) VALUES('native',1)").run();
   getDb().prepare("INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES('native',?,?)").run(day, timezone);
-  publishUsageCsv('native', {
+  seedUsageLedger('native', {
     day, timezone, checkpoint, quota: [],
     observed: [[`${earlier}T12:00:00+00:00`, 2], [`${day}T${hour}:00:00${offset}`, 4]],
     history: Array.from({ length: 5100 }, (_, i) => row(earlier, earlierAt, `/fixture/old-project-${i}`)),
@@ -1019,7 +1019,7 @@ print(f"Daily usage: {total} tokens, {quota}% quota")`;
     } finally { config.port = previous; }
 
     // A newly published disk generation is only visible after a background rebuild.
-    publishUsageCsv('native', { day, timezone, checkpoint, quota: [], observed: [],
+    seedUsageLedger('native', { day, timezone, checkpoint, quota: [], observed: [],
       history: [], current: [row(day, at, '/fixture/next-project')] });
     const unchanged = await call({ ...args, query });
     expect(unchanged.structuredContent).toEqual(first.structuredContent);

@@ -1,91 +1,182 @@
-import {execFileSync, spawn} from 'node:child_process';
-import {once} from 'node:events';
-import {closeSync, constants, rmSync, openSync, readFileSync, unlinkSync, writeFileSync} from 'node:fs';
-import {join} from 'node:path';
-import {expect, it, vi} from 'vitest';
-import {closeDb, getDb} from '../src/db/index.js';
-import {startUsageArchive, flushUsageArchive} from '../src/services/agents/codex/usage-archive.js';
-import {usageCsvDirectory} from '../src/services/agents/codex/usage-csv.js';
-import {createTestTempDirectory} from '../../scripts/test-temp-directory.mjs';
-import {createTestDatabase} from './helpers/database.js';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, writeFileSync, readFileSync, symlinkSync } from 'node:fs';
+import { join } from 'node:path';
+import { it, expect, vi } from 'vitest';
+import { createTestDatabase } from './helpers/database.js';
+import { getDb, closeDb, initDb } from '../src/db/index.js';
+import { startUsageDatabase } from '../src/services/agents/codex/usage-database.js';
+import { usageCsvDirectory } from '../src/services/agents/codex/usage-csv.js';
 
-// Hold the manifest read open. Native CSV readers reject non-regular files,
-// so the partition itself must remain a real, checksummed file.
-// This does not depend on machine speed, fixture size or an artificial production delay.
-it.skipIf(process.platform==='win32')('allows login and authorized reads while CSV restore is stalled, then publishes the report',async()=>{
-  const fixture=createTestDatabase();
-  const scratch=createTestTempDirectory('octoally-startup-');
-  let writer:number|undefined;
-  let stop: (()=>Promise<void>)|undefined;
+const hash = (body: string) => createHash('sha256').update(body).digest('hex');
+it('cleans verified previous generations only and reopens from SQLite without CSV', async () => {
+  const fixture = createTestDatabase();
   try {
-    startUsageArchive();
-    const day='2026-12-03';
-    // The registered account starts reading its manifest inside the restore transaction.
-    getDb().prepare("INSERT INTO codex_usage_file_checkpoints VALUES('native','file','{}')").run();
-    getDb().prepare("INSERT INTO codex_usage_event_ids VALUES('native',zeroblob(32),?,'UTC')").run(day);
-    flushUsageArchive('native');
-    const file=join(usageCsvDirectory('native'),'manifest.json');
+    startUsageDatabase();
+    const db = getDb(),
+      root = usageCsvDirectory('native');
+    mkdirSync(root, { recursive: true });
+    const state = `state-${hash('old')}.csv`,
+      previous = join(root, 'manifest.previous.json');
+    const body = { version: 3, account: 'native', dates: {}, state };
+    writeFileSync(join(root, state), 'old');
+    writeFileSync(previous, JSON.stringify({ ...body, digest: hash(JSON.stringify(body)) }));
+    const other = join(root, 'user.csv');
+    writeFileSync(other, 'export');
+    const link = join(root, `state-${hash('export')}.csv`);
+    symlinkSync(other, link);
+    startUsageDatabase();
+    expect(existsSync(previous)).toBe(true);
+    db.prepare('INSERT INTO usage_imports VALUES(?,?,0,0,0)').run('native', hash('current'));
+    db.prepare('INSERT INTO codex_usage_file_checkpoints VALUES(?,?,?)').run(
+      'native',
+      'file',
+      '{"offset":10}',
+    );
     closeDb();
-    const partition=readFileSync(file);
-    unlinkSync(file);
-    execFileSync('mkfifo',[file]);
-    const child=spawn(process.execPath,['--import','tsx','--input-type=module','--eval',
-      "globalThis.fetch=async()=>{throw Error('offline fixture')}; await import('./src/index.ts');"],{
-      env:{HOME:scratch,PATH:scratch,TMPDIR:scratch,HOST:'127.0.0.1',PORT:'0',NODE_ENV:'test',
-        CODEX_HOME:join(scratch,'codex'),AGENTMANAGER_MANAGE_CODEX_ENGINES:'false',
-        AGENTMANAGER_CODEX_STREAM_SOCKET:join(fixture.dir,'test.sock'),AGENTMANAGER_SKIP_UPDATE_CHECK:'1',
-        AGENTMANAGER_DB_PATH:fixture.path,AGENTMANAGER_ARCHIVE_KEY_FILE:'auto'},
-      stdio:['ignore','pipe','pipe'],
-    });
-    const exited=once(child,'close');
-    stop=async()=>{
-      if(child.exitCode===null&&child.signalCode===null)child.kill('SIGTERM');
-      const force=setTimeout(()=>child.kill('SIGKILL'),7000);
-      try {await exited;} finally {clearTimeout(force);}
-    };
-    let logs='';
-    for(const stream of [child.stdout,child.stderr])stream.on('data',chunk=>{logs=(logs+chunk).slice(-8000);});
-    await vi.waitFor(()=>{
-      if(child.exitCode!==null)throw Error(logs);
-      writer=openSync(file,constants.O_WRONLY|constants.O_NONBLOCK);
-    },{timeout:15000});
-    const url=await vi.waitFor(()=>{
-      const origin=logs.match(/Server listening at (http:\/\/127\.0\.0\.1:\d+)/)?.[1];
-      if(!origin)throw Error('API did not listen during CSV restore: '+logs);
-      return origin+'/api';
-    },{timeout:3000});
-    const request=(path:string,options:RequestInit={})=>fetch(url+path,{...options,signal:AbortSignal.timeout(3000)});
-    expect((await request('/health')).status).toBe(200);
-    const report='/codex/environments/native/insights';
-    expect((await request(report)).status).toBe(401);
-    const login={method:'POST',headers:{'content-type':'application/json'},
-      body:JSON.stringify({username:'isolated-admin',password:'test-password'})};
-    expect((await request('/auth/setup',login)).ok).toBe(true);
-    const auth=await request('/auth/login',login);
-    expect(auth.ok).toBe(true);
-    const headers={cookie:auth.headers.get('set-cookie')!.split(';')[0]};
-    for(const path of ['/projects','/sessions','/auth/me/daily-usage?timezone=UTC']){
-      expect((await request(path,{headers})).status,path).toBe(200);
-    }
-    for(const query of ['', '?view=periods', '?view=rankings', '?view=cycle']){
-      const response=await request(report+query,{headers});
-      expect((await response.json()).usage,query).toMatchObject({report_pending:true,rows:[]});
-    }
-    expect((await request(report+'/rebuild?background=true',{method:'POST',headers})).status).toBe(503);
-    unlinkSync(file);
-    writeFileSync(file,partition);
-    writeFileSync(writer!,partition);
-    closeSync(writer!);
-    writer=undefined;
-    await vi.waitFor(async()=>{
-      const {usage}=await (await request(report,{headers})).json();
-      expect(usage.report_generated_at).toBeTruthy();
-      expect(usage.report_pending).toBeUndefined();
-    },{timeout:15000,interval:200});
+    await initDb(startUsageDatabase);
+    expect(existsSync(join(root, state))).toBe(false);
+    expect(existsSync(previous)).toBe(false);
+    expect(readFileSync(link, 'utf8')).toBe('export');
+    closeDb();
+    await initDb(startUsageDatabase);
+    expect(getDb().prepare('SELECT checkpoint FROM codex_usage_file_checkpoints').pluck().get()).toBe(
+      '{"offset":10}',
+    );
+    expect(existsSync(join(root, 'manifest.json'))).toBe(false);
   } finally {
-    if(writer!==undefined)closeSync(writer);
-    await stop?.();
     fixture.cleanup();
-    rmSync(scratch,{recursive:true,force:true});
   }
-},45000);
+});
+
+it('revisits the closing day when a midnight quota interval becomes eligible on the following scan', async () => {
+  const fixture = createTestDatabase();
+  const { publishUsageIntervals } = await import('../src/services/agents/codex/usage-intervals.js');
+  vi.useFakeTimers();
+  vi.stubEnv('TZ', 'UTC');
+  vi.setSystemTime(new Date('2026-01-02T23:59:00Z'));
+  startUsageDatabase();
+  const db = getDb();
+  try {
+    const usage = (n: number) =>
+      JSON.stringify({
+        input_tokens: n,
+        cached_input_tokens: 0,
+        output_tokens: 0,
+        reasoning_output_tokens: 0,
+        total_tokens: n,
+        requests: 1,
+      });
+    const add = (day: string, at: string, n: number) => {
+      db.prepare(
+        'INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,model,tier,tokens,hour,at) VALUES(?,?,?,?,?,?,?,?,?)',
+      ).run(
+        'midnight',
+        day,
+        day,
+        '/p',
+        'gpt-6.1-sol',
+        null,
+        usage(n),
+        day + 'T' + (day.endsWith('02') ? '23' : '00') + ':00:00+00:00',
+        at,
+      );
+      db.prepare('INSERT INTO codex_usage_events VALUES(?,?,?,?,?,?,?)').run(
+        'midnight',
+        day,
+        day,
+        '/p',
+        'gpt-6.1-sol',
+        null,
+        usage(n),
+      );
+    };
+    const sample = (at: string, used: number) =>
+      db
+        .prepare('INSERT INTO codex_quota_samples VALUES(?,?,?,?,?,?)')
+        .run('midnight', 'identity', 'fixture@example.invalid', at, 2000000000, used);
+    db.prepare('INSERT INTO codex_account_status(account,identity) VALUES(?,?)').run('midnight', 'identity');
+    db.prepare('INSERT INTO codex_quota_samples VALUES(?,?,?,?,?,?)').run(
+      'midnight',
+      'old-identity',
+      'fixture@example.invalid',
+      '2026-01-02T23:55:00Z',
+      2000000000,
+      80,
+    );
+    sample('2026-01-02T23:53:00Z', 10);
+    sample('2026-01-02T23:58:00Z', 11);
+    add('2026-01-02', '2026-01-02T23:59:00Z', 100);
+    db.prepare('INSERT OR REPLACE INTO codex_usage_scan_boundary VALUES(?,?)').run(
+      'midnight',
+      '2026-01-02T23:59:00Z',
+    );
+    publishUsageIntervals('midnight');
+
+    vi.setSystemTime(new Date('2026-01-03T00:03:00Z'));
+    sample('2026-01-03T00:03:00Z', 15);
+    add('2026-01-03', '2026-01-03T00:01:00Z', 300);
+    db.prepare('INSERT OR REPLACE INTO codex_usage_scan_boundary VALUES(?,?)').run(
+      'midnight',
+      '2026-01-03T00:02:00Z',
+    );
+    publishUsageIntervals('midnight');
+    const { quotaSummary } = await import('../src/services/agents/codex/quota-ledger.js');
+    const summary = () => quotaSummary('midnight', 'UTC', 'identity', [], null);
+    expect(summary().range).toMatchObject({
+      observed: 5,
+      seconds: 600,
+      gaps: 0,
+      unallocated: 5,
+      unallocated_reasons: { no_receipt: 1, pending: 4 },
+    });
+    vi.setSystemTime(new Date('2026-01-03T00:08:00Z'));
+    db.prepare('INSERT OR REPLACE INTO codex_usage_scan_boundary VALUES(?,?)').run(
+      'midnight',
+      '2026-01-03T00:08:00Z',
+    );
+    closeDb();
+    await initDb(startUsageDatabase);
+    for (let i = 0; i < 2; i++) publishUsageIntervals('midnight');
+    expect(summary().range).toMatchObject({ observed: 5, unallocated: 1 });
+    expect(summary().hours.map((h) => h.quota)).toEqual([2, 3]);
+    vi.setSystemTime(new Date('2026-01-04T00:08:00Z'));
+    publishUsageIntervals('midnight');
+    expect(summary().hours.map((h) => h.quota)).toEqual([2, 3]);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    fixture.cleanup();
+  }
+});
+
+it('preserves the whole previous generation on a checksum failure and rejects a spoofed report', () => {
+  const fixture = createTestDatabase();
+  try {
+    startUsageDatabase();
+    const dir = usageCsvDirectory('native'),
+      reports = join(dir, '..', 'reports');
+    mkdirSync(dir, { recursive: true });
+    mkdirSync(reports);
+    const date = '2026-01-02',
+      state = `state-${hash('state')}.csv`;
+    const usage = `usage-${date}-${hash('usage')}.csv`,
+      quota = `quota-${date}-${hash('quota')}.csv`;
+    const body = { account: 'native', version: 3, state, dates: { [date]: { usage, quota } } };
+    writeFileSync(
+      join(dir, 'manifest.previous.json'),
+      JSON.stringify({ ...body, digest: hash(JSON.stringify(body)) }),
+    );
+    writeFileSync(join(dir, state), 'state');
+    writeFileSync(join(dir, usage), 'usage');
+    writeFileSync(join(dir, quota), 'changed');
+    const fake = join(reports, hash('fake') + '.report');
+    writeFileSync(fake, 'OCTO-R1\nuser-data\nOCTO-R1\n');
+    getDb().prepare('INSERT INTO usage_imports VALUES(?,?,0,0,0)').run('native', hash('current'));
+    startUsageDatabase();
+    for (const file of [state, usage, quota, 'manifest.previous.json'])
+      expect(existsSync(join(dir, file))).toBe(true);
+    expect(existsSync(fake)).toBe(true);
+  } finally {
+    fixture.cleanup();
+  }
+});

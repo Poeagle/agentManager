@@ -15,7 +15,7 @@
 | 项目文件管理器上传 | `attachments/<项目标识>/uploads/` | 按项目授权。通过 `AGENTMANAGER_ATTACHMENTS_DIR` 指定项目上传根目录。 |
 | 历史项目附件 | `attachments/<项目标识>/pastes/` | 启动时按已记录的 agent 关联迁移，并保留原绝对路径的读取兼容。 |
 | 内置与下载 Skill | `platform-skills/` | `builtin/.claude/skills/` 和 `personal/<账号 ID>/.claude/skills/` 下的独立文件。 |
-| 平台密钥、绑定与衍生文件 | 数据根目录下的受控密钥文件及 `shared-resource-keys/`、`codex-bindings/`、`account-history/`、`usage-csv/` 等 | 使用原服务管理的文件和权限。密钥与对应配置使用同一备份边界。 |
+| 平台密钥、绑定与衍生文件 | 数据根目录下的受控密钥文件及 `shared-resource-keys/`、`codex-bindings/`、`account-history/` 等，旧实例迁移验证完成前还包括 `usage-csv/` | 使用原服务管理的文件和权限。密钥与对应配置使用同一备份边界。 |
 | 本机运行态 | `codex-engine/`、`codex-providers/`、`account-tunnels/` 等运行目录 | Unix socket 等由服务创建，升级和迁移时核对其进程归属。 |
 | Codex、Claude 原生历史 | Codex 的 `$CODEX_HOME/sessions/`、`archived_sessions/`，Claude 的 `~/.claude/projects/` | Agent 原生格式，跟随各自的账号、Provider 或远程环境。平台通过适配器读取。 |
 | 项目源码、用户共享资料和外部凭据 | 项目登记路径及用户配置的授权目录 | 按项目和外部系统原有规则管理。 |

@@ -1,7 +1,6 @@
 import {changeApiBindings} from '../api-usage-history.js';
 import { onEnvironmentChange } from '../environment-access.js';
 import {isXaiResponsesHost} from '../responses-endpoint.js';
-import {accountIndexState} from '../../../db/account-index.js';
 import {assertEnvironmentIdle,assertEnvironmentUnused} from './environment-usage.js';
 import { existsSync, lstatSync, mkdirSync, unlinkSync, readFileSync, renameSync, statSync, writeFileSync } from 'fs';
 import { readFile, rm, writeFile } from 'fs/promises';
@@ -1280,7 +1279,7 @@ export async function removeManagedProviderStorage(providerId: string): Promise<
     deleteGrokCredential(providerId);
     deleteGeminiCredential(providerId);
     db.prepare('DELETE FROM agent_environment_user_access WHERE environment_id = ?').run('provider:'+providerId);
-    if(accountIndexState==='ready'&&db.prepare("SELECT 1 FROM pragma_table_list WHERE type='table' AND name='codex_usage_csv_pending'").get()){
+    if(db.prepare("SELECT 1 FROM pragma_table_list WHERE type='table' AND name='codex_usage_csv_pending'").get()){
       db.prepare('DELETE FROM codex_usage_csv_pending WHERE account=?').run('provider:'+providerId);
     }
     updateAgentManagement('codex', current => ({

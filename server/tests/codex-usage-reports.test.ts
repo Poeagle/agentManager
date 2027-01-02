@@ -1,3 +1,4 @@
+import {seedUsageLedger} from './helpers/usage-ledger.js';
 import { EventEmitter } from 'node:events';
 import { join } from 'node:path';
 import type { Worker } from 'node:worker_threads';
@@ -7,10 +8,9 @@ import { getDb } from '../src/db/index.js';
 import { subscribe } from '../src/services/event-store.js';
 import { initAccountUsage } from '../src/services/agents/codex/account-usage.js';
 import { initModelPricing } from '../src/services/agents/model-pricing.js';
-import { publishUsageCsv } from '../src/services/agents/codex/usage-csv.js';
 import { usageTimezone } from '../src/services/agents/codex/usage-time.js';
 import * as workers from '../src/services/agents/codex/worker.js';
-import { packReport, estimateDailyQuotaShare, readUsageReport, refreshUsageReports, restoreUsageReports, stopUsageReports, usageReportTarget } from '../src/services/agents/codex/usage-reports.js';
+import { packReport, estimateDailyQuotaShare, readUsageReport, refreshUsageReports, stopUsageReports, usageReportTarget } from '../src/services/agents/codex/usage-reports.js';
 
 it('allocates observed quota to personal usage using the matching local day or full hours', async () => {
   const fixture = createTestDatabase();
@@ -77,7 +77,6 @@ it('retries a failed startup report independently of usage collection', async ()
       queueMicrotask(() => {
         if (attempt === 1) child.emit('error', new Error('Report worker failed to start'));
         else {
-          child.emit('message',{key:target.key,day:report,hour:report,bytes:256,generatedAt:'2026-12-04T00:00:00Z',fromDisk:true});
           child.emit('message',{key:target.key,day:report,hour:report,bytes:256,generatedAt:'2026-12-05T00:00:00Z'});
         }
         child.emit('exit', attempt === 1 ? 1 : 0);
@@ -110,70 +109,6 @@ it('retries a failed startup report independently of usage collection', async ()
     fixture.cleanup();
   }
 });
-
-it('restores the exact prior report before recalculating after a process restart', async () => {
-  const fixture = createTestDatabase();
-  vi.stubEnv('CODEX_HOME', join(fixture.dir, 'fixture-codex'));
-  try {
-    initAccountUsage();
-    initModelPricing();
-    const db = getDb();
-    const timezone = usageTimezone();
-    const day = '2026-12-05';
-    const checkpoint = day + 'T00:00:00.000Z';
-    const tokens = {input_tokens:11,cached_input_tokens:1,reasoning_output_tokens:1,output_tokens:5,total_tokens:16};
-    db.prepare("INSERT INTO codex_usage_status VALUES('native',?,NULL,0)").run(checkpoint);
-    db.prepare("INSERT INTO codex_usage_snapshots VALUES('native',1)").run();
-    db.prepare("INSERT INTO codex_usage_dedup_status(account,ready) VALUES('native',1)").run();
-    db.prepare("INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES('native',?,?)").run(day, timezone);
-    publishUsageCsv('native', { day, timezone, checkpoint, quota:[], history:[], current:[[day,checkpoint,'/fixture','gpt-6.2-sol',null,tokens,1]] });
-
-    const target = usageReportTarget(['native'], false);
-    await refreshUsageReports();
-    const prior = await readUsageReport(target, 'day');
-    expect(prior.rows).toMatchObject([{date:day,cwd:'/fixture',tokens}]);
-    expect(prior).toHaveProperty('report_generated_at');
-    await stopUsageReports();
-
-    const checkRestore=async()=>{
-      await restoreUsageReports();
-      expect(await readUsageReport(target,'day')).toMatchObject({
-        report_generated_at:'report_generated_at' in prior ? prior.report_generated_at : undefined,
-        rows:JSON.parse(JSON.stringify(prior.rows)),checked_at:checkpoint,partial:prior.partial,
-      });
-      await stopUsageReports();
-    };
-    const {openUsageReportCache,serializeReport}=await import('../src/services/agents/codex/usage-report-cache.js');
-    const cache=openUsageReportCache(fixture.path,[target]);
-    const {bytes:_,...saved}=cache.read(target.key)!;
-    const later=day+'T00:01:00.000Z';
-    const save=(mismatch:boolean)=>{
-      const {body}=serializeReport(mismatch?{...saved,hour:{...saved.hour,checked_at:later}}:saved);
-      cache.write(target.key,body,Buffer.byteLength(body));
-    };
-    const rejectMixed=async()=>{
-      save(true);
-      await restoreUsageReports();
-      expect(await readUsageReport(target,'day')).toMatchObject({initialized:false,report_pending:true});
-      await stopUsageReports();
-      save(false);
-    };
-    await rejectMixed();
-    await checkRestore();
-    // The collector can commit before the previous report worker finishes.
-    // Serve the last exact generation, preserving its original checkpoint.
-    publishUsageCsv('native',{day,timezone,checkpoint:later,quota:[],history:[],current:[]});
-    await rejectMixed();
-    await checkRestore();
-    publishUsageCsv('native', {day,timezone,checkpoint,quota:[],history:[],current:[]});
-    await restoreUsageReports();
-    expect(await readUsageReport(target,'day')).toMatchObject({initialized:false,report_pending:true});
-  } finally {
-    await stopUsageReports();
-    vi.unstubAllEnvs();
-    fixture.cleanup();
-  }
-}, 30_000);
 
 it('pages the full selection beyond both former limits and rejects a stale revision',async()=>{
  const fixture=createTestDatabase();
@@ -275,74 +210,6 @@ it('counts same-name project directories once in calendars and rankings, retaini
  expect(report.day.rows).toHaveLength(2);
 });
 
-it('keeps only the derived report across disposal of the volatile index and rejects damaged snapshots', async () => {
-  const fixture = createTestDatabase();
-  const {createAccountIndex,releaseAccountIndex}=await import('../src/db/account-index.js');
-  const {openUsageReportCache,serializeReport,reportBytes}=await import('../src/services/agents/codex/usage-report-cache.js');
-  const {readdirSync,appendFileSync,writeFileSync}=await import('node:fs');
-  try {
-    const target={key:'fixture',group:false,ids:['fixture']};
-    const report={key:target.key,day:{initialized:true,rows:[]},hour:{initialized:true,rows:[]},generatedAt:new Date().toISOString()};
-    const tree={user:{rows:Array.from({length:150},(_,i)=>({name:'user'+i,requests:100}))}};
-    const hours=[{project:{key:'app',hour:'2026-12-01T08:00:00Z'},user:'alice',metrics:{requests:3}}];
-    const saved={...report,hierarchy:{dates:{'2026-12-01':{orders:tree,hours}}}};
-    const {body,bytes}=serializeReport(saved as never);
-    expect(reportBytes(saved as never)).toBe(bytes);
-    const daily={...saved,day:{rows:[{name:'目录'},{}]},periods:{hour:[{},{}]},
-      packed:{hour:{days:[],blocks:['YWJj','ZA=='],rawBytes:4}},
-      rankBuckets:{day:[{date:'2026-12-01',at:0,rows:[{name:'模型'}]}]}};
-    expect(reportBytes(daily as never)).toBe(Buffer.byteLength(JSON.stringify(daily)));
-    expect(bytes).toBe(Buffer.byteLength(JSON.stringify(saved)));
-    expect(Buffer.byteLength(body)).toBeLessThan(bytes);
-    expect(serializeReport(saved as never)).toEqual({body,bytes});
-    createAccountIndex(fixture.path);
-    openUsageReportCache(fixture.path,[target]).write(report.key,body,Buffer.byteLength(body));
-    releaseAccountIndex();
-    createAccountIndex(fixture.path);
-    const cache=openUsageReportCache(fixture.path,[target]);
-    expect(cache.read(target.key)).toEqual({...saved,bytes});
-    expect(cache.read('wrong-source')).toBeUndefined();
-    const dir=join(fixture.dir,'usage-csv','reports');
-    const files=readdirSync(dir);
-    expect(files).toHaveLength(1);
-    const {USAGE_RULE_VERSION}=await import('../src/services/agents/codex/usage-csv.js');
-    const {createHash}=await import('node:crypto');
-    const rows=[{name:'app',requests:3,children:[{name:'alice',requests:3,children:[{name:'m',requests:3}]}]}];
-    const orders={projectuser:{version:'old',rows,quota_segments:[{rows}]},userproject:{rows},modelproject:{rows}};
-    const ranks=[{kind:'model',amount:5},{kind:'project',amount:5}];
-    const legacy={...report,hierarchy:{dates:{day:{orders,cycleFacts:[{model:'m',user:'alice'}]}},cycle:orders},
-      rankings:{day:ranks},rankBuckets:{hour:[{rows:ranks}]}};
-    for(const version of [12,13]){
-      const raw=version===12?JSON.stringify(legacy):serializeReport(legacy as never).body;
-      const old='octoally-usage-report-'+version+':'+USAGE_RULE_VERSION+'\n'+createHash('sha256').update(raw).digest('hex')+'\n'+raw;
-      writeFileSync(join(dir,files[0]),old);
-      const restored=cache.read(target.key)!;
-      const view=restored.hierarchy!.dates.day.orders.projectuser;
-      expect(view.rows).toEqual([{name:'app',requests:3,children:[{name:'alice',requests:3}]}]);
-      expect(view.quota_segments![0].rows).toEqual(view.rows);
-      expect(view.version).not.toBe('old');
-      expect(Object.keys(restored.hierarchy!.cycle)).toEqual(['projectuser','userproject']);
-      expect(restored.hierarchy!.dates.day.cycleFacts).toEqual([{user:'alice'}]);
-      expect(restored.rankings!.day).toEqual([ranks[1]]);
-      expect(restored.rankBuckets!.hour![0].rows).toEqual([ranks[1]]);
-      const {bytes:upgradedBytes,...upgraded}=restored;
-      expect(reportBytes(upgraded)).toBe(upgradedBytes);
-      const converted=serializeReport(upgraded).body;
-      cache.write(report.key,converted,Buffer.byteLength(converted));
-      expect(cache.read(target.key)).toEqual(restored);
-    }
-    cache.write(report.key,body,Buffer.byteLength(body));
-    expect(cache.read(target.key)).toEqual({...saved,bytes});
-    appendFileSync(join(dir,files[0]),'damaged');
-    expect(cache.read(target.key)).toBeUndefined();
-    openUsageReportCache(fixture.path,[]);
-    expect(readdirSync(dir)).toEqual([]);
-  } finally {
-    releaseAccountIndex();
-    fixture.cleanup();
-  }
-});
-
 it('reuses the warm report worker, publishes changes and releases it on shutdown',async()=>{
  const fixture=createTestDatabase();
  vi.stubEnv('CODEX_HOME',join(fixture.dir,'fixture-codex'));
@@ -355,7 +222,7 @@ it('reuses the warm report worker, publishes changes and releases it on shutdown
    const checkpoint=day+'T00:0'+n+':00.000Z';
    const tokens={input_tokens:n,cached_input_tokens:0,reasoning_output_tokens:0,output_tokens:0,total_tokens:n};
    db.prepare("INSERT OR REPLACE INTO codex_usage_status VALUES('native',?,NULL,0)").run(checkpoint);
-   publishUsageCsv('native',{day,timezone,checkpoint,quota:[],history:[],current:[[day,checkpoint,'/fixture','gpt-6.2-sol',null,tokens,1]]});
+   seedUsageLedger('native',{day,timezone,checkpoint,quota:[],history:[],current:[[day,checkpoint,'/fixture','gpt-6.2-sol',null,tokens,1]]});
   };
   db.prepare("INSERT INTO codex_usage_snapshots VALUES('native',1)").run();
   db.prepare("INSERT INTO codex_usage_dedup_status(account,ready) VALUES('native',1)").run();
@@ -463,7 +330,7 @@ it('sends just changed local dates, including late corrections and deletions, fo
  }finally{await stopUsageReports();create.mockRestore();fixture.cleanup();}
 });
 
-it('notifies once when all accounts are readable without waiting for restart-cache IO',async()=>{
+it('notifies once when all accounts are readable',async()=>{
  const fixture=createTestDatabase();
  vi.stubEnv('CODEX_HOME',join(fixture.dir,'fixture-codex'));
  let notices=0;

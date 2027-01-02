@@ -3,7 +3,6 @@ import {attachStatistics,splitStatistics,splitVersion,shardVersion} from './stat
 import {registerStatisticsCodec} from './statistics-storage.js';
 import {migrationBackup} from './migration-backup.js';
 import {affectedChildren,validateReferences} from './migration-validation.js';
-import {attachAccountIndex,releaseAccountIndex} from './account-index.js';
 import {stageStatistics,statisticsAlreadyConverted} from './statistics-migration.js';
 import Database from 'better-sqlite3';
 import {dirname,join} from 'path';
@@ -852,7 +851,6 @@ export function mainWrite<T>(connection:Database.Database,work:()=>T):T {
 export function closeDb(): void {
   if (!db) return;
   db.close();
-  releaseAccountIndex();
   db = undefined as unknown as Database.Database;
 }
 
@@ -862,7 +860,7 @@ export function openWorkerDatabase(path: string, readonly: boolean): void {
   config.dbPath = path;
   db = new Database(path, { readonly, fileMustExist: true, timeout: 5000 });
   registerStatisticsCodec(db);
-  try{attachStatistics(db);attachAccountIndex(db);}catch(error){closeDb();throw error;}
+  try{attachStatistics(db);}catch(error){closeDb();throw error;}
   if (!readonly) {
     db.pragma('foreign_keys = ON');
     db.pragma('synchronous = NORMAL');
@@ -963,7 +961,6 @@ export async function initDb(initializeAccounts?:()=>void):Promise<MigrationRepo
     if(cutoverBackup)unlinkSync(cutoverBackup);
     return report;
   }catch(error){
-    releaseAccountIndex();
     return abortInitialization(conn,error);
   }
 }

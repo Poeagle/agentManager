@@ -1,5 +1,7 @@
 # 用量统计修复验证记录
 
+当前统计以 SQLite 为准，使用 `npm --prefix server run test:usage-native` 验证迁移、重启、账号报表及额度分摊。以下为旧版历史记录，其中 CSV 专项已退役。
+
 验证分支：`feat/usage-period-csv`。本轮验证同时包含主分支已有的附件、编辑器与批量输入修复，避免覆盖并行任务的改动。
 
 下文记录该分支当时的验证结果。当前账号报表按项目和用户展示，额度分摊使用同期预估 USD 金额，详见 [Codex 账号用量](codex-account-usage.md#观测额度的分配)。

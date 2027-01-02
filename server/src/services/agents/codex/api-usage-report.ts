@@ -1,6 +1,5 @@
 import {receiptDimensions,receiptCostBreakdown,tokenColumns} from '../../../db/statistics-storage.js';
 import {apiUsageHistory,type UsageWindow} from '../api-usage-history.js';
-import {receiptLookup} from './usage-partitions.js';
 import {registerUsageLedger,ledgerMatch} from './usage-sources.js';
 import {unindexedGatewayReceipt} from '../gateway-receipts.js';
 import {getDb} from '../../../db/index.js';
@@ -84,7 +83,7 @@ export function* windowReceipts(window:UsageWindow,agent:'codex'|'claude',onGap:
       ${codex?'l.cwd AS cwd, l.event_id IS NOT NULL':'NULL AS cwd, 1'} AS verified
     FROM session_statistics_sources s CROSS JOIN statistics_receipts r USING(source)
     JOIN statistics_templates t ON t.id=r.template
-    ${codex?`LEFT JOIN ${receiptLookup(db)} l ON ${ledgerMatch()} AND l.provider=@route`:''}
+    ${codex?`LEFT JOIN codex_usage_records l ON ${ledgerMatch()} AND l.provider=@route`:''}
     WHERE s.source=@source AND r.at_ms>=@from AND r.at_ms<@until AND r.inherited IS NOT 1
       AND t.shape->>'$.cost.basis'='api'`);
   for(const source of sources){

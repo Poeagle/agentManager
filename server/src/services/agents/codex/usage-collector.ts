@@ -1,5 +1,3 @@
-import {setTimeout as wait} from 'node:timers/promises';
-import {restoreUsageArchive} from './usage-archive.js';
 import { collectAccountStatus, isGrokSubscription, notifyAccountStatus, initAccountStatus, stopAccountStatus } from './account-status.js';
 import { initAccountUsage } from './account-usage.js';
 import { refreshCodexLaunchCatalogs } from './controls.js';
@@ -48,21 +46,7 @@ function scheduleCollection(signal: AbortSignal, collect: () => Promise<void | b
   };
 }
 
-async function restoreBeforeScanning(signal:AbortSignal) {
-  for(let attempt=1;!signal.aborted;attempt++){
-    try {
-      await restoreUsageArchive(signal);
-      return !signal.aborted;
-    } catch(error) {
-      console.warn('Account usage index unavailable',{attempt,code:(error as NodeJS.ErrnoException).code??'RESTORE_FAILED'});
-      if(attempt===4)return false;
-      await wait(30_000,undefined,{signal,ref:false}).catch(()=>{});
-    }
-  }
-  return false;
-}
-
-export type PublishedAccount={account:string;remaining:Promise<void>;persist?:()=>Promise<void>};
+export type PublishedAccount={account:string;remaining:Promise<void>};
 
 export function startAccountUsage(afterCollection?: (signal: AbortSignal, first?:PublishedAccount) => Promise<void>, inventory?: (signal:AbortSignal)=>Promise<Record<string,{limited:boolean}>>) {
   if (controller) return Promise.resolve(false);
@@ -95,28 +79,11 @@ export function startAccountUsage(afterCollection?: (signal: AbortSignal, first?
   let nextMaintenance = 0;
   // Start scanning at :01, independently of the :00 quota batch. Late
   // samples are reconciled once a scan covers their actual timestamp.
-  const beginScans = () => scheduleCollection(signal, async () => {
+  const stopUsage = scheduleCollection(signal, async () => {
     const environments = allCodexEnvironments();
     const minute = Math.floor(Date.now() / collectionInterval) * collectionInterval;
     const maintenanceDue = minute >= nextMaintenance;
     if (maintenanceDue) nextMaintenance = minute + maintenanceInterval;
-    const prepared:string[]=[];
-    let drain:Promise<void>|undefined;
-    const startedAt=performance.now();
-    const persist=()=>drain??=(async()=>{
-      const ready=performance.now();
-      for(const account of prepared){
-        for(let attempt=0;attempt<3&&!signal.aborted;attempt++){
-          try{await runUsageJob({kind:'persist',account});break;}
-          catch(error){
-            console.warn('Usage persistence failed',{attempt:attempt+1,code:(error as NodeJS.ErrnoException).code??'WRITE_FAILED'});
-            if(attempt<2)await wait(250*(attempt+1),undefined,{signal,ref:false}).catch(()=>{});
-          }
-        }
-      }
-      console.info('Usage collection batch (ms)',JSON.stringify({accounts:prepared.length,
-        ready:Math.round(ready-startedAt),persist:Math.round(performance.now()-ready)}));
-    })();
     let release:(()=>void)|undefined,started:Promise<void>|undefined;
     try {
       for (const { id, enabled } of environments) {
@@ -132,13 +99,12 @@ export function startAccountUsage(afterCollection?: (signal: AbortSignal, first?
         }
         if (signal.aborted) return;
         try {
-          await runUsageJob({ kind: afterCollection?'prepare':'publish', account: id });
-          if(afterCollection)prepared.push(id);
+          await runUsageJob({ kind: 'publish', account: id });
         } catch { continue; }
         if (!started && afterCollection && !signal.aborted) {
-          // Only the prepared account can be read while the writer advances.
+          // Read the first committed account while the writer advances.
           const remaining=new Promise<void>(resolve=>{release=resolve;});
-          started=afterCollection(signal,{account:id,remaining,persist}).catch(()=>{});
+          started=afterCollection(signal,{account:id,remaining}).catch(()=>{});
         }
       }
     } finally {
@@ -148,7 +114,6 @@ export function startAccountUsage(afterCollection?: (signal: AbortSignal, first?
     try {
       if (!signal.aborted) await (started??afterCollection?.(signal));
     } finally {
-      if(prepared.length)await persist();
       if (maintenanceDue) {
         for (const { id, enabled } of environments) {
           if (signal.aborted) break;
@@ -157,16 +122,10 @@ export function startAccountUsage(afterCollection?: (signal: AbortSignal, first?
       }
     }
   }, 1_000);
-  let stopUsage: (()=>Promise<void>)|undefined;
-  const ready=restoreBeforeScanning(signal).then(restored=>{
-    if(!restored||signal.aborted)return false;
-    stopUsage=beginScans();
-    return true;
-  });
   stopCollections = async () => {
-    await Promise.all([stopQuota(), ready, stopUsage?.(), stopInventory?.(), stopCatalog()]);
+    await Promise.all([stopQuota(), stopUsage(), stopInventory?.(), stopCatalog()]);
   };
-  return ready;
+  return Promise.resolve(true);
 }
 
 export async function stopAccountUsage(): Promise<void> {

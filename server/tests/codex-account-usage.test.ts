@@ -13,15 +13,13 @@ import {cachedAccountStatus} from '../src/services/agents/codex/account-status.j
 import * as environments from '../src/services/agents/codex/environments.js';
 import {currentCodexEngine} from '../src/services/agents/codex/engine-context.js';
 const backfillChecks=vi.fn();
-const writeAttempt=vi.fn();
 vi.mock('../src/services/agents/codex/usage-collection-jobs.js', async () => {
  const usage = await import('../src/services/agents/codex/account-usage.js');
- const csv = await import('../src/services/agents/codex/usage-csv-export.js');
+ const intervals = await import('../src/services/agents/codex/usage-intervals.js');
  return {
   runUsageJob: async (job: import('../src/services/agents/codex/usage-collection-jobs.js').UsageJob) => {
    if(job.kind==='collect')await usage.collectAccountUsage(job.account,job.options);
-   if(job.kind==='publish'||job.kind==='prepare'){await usage.refreshUsageRules(job.account);csv.exportUsageCsv(job.account,{defer:job.kind==='prepare'});}
-   if(job.kind==='persist'){writeAttempt();csv.persistUsageCsv(job.account);}
+   if(job.kind==='publish'){await usage.refreshUsageRules(job.account);intervals.publishUsageIntervals(job.account);}
    if(job.kind==='backfill'){backfillChecks(job);await usage.backfillUsageHours(job.account);}
   },
   stopUsageJobs: usage.stopUsageScans,
@@ -32,8 +30,7 @@ vi.mock('../src/services/agents/codex/account-transport.js',async original=>({..
 import {updateAgentManagement} from '../src/services/agents/management-store.js';
 import * as engineBalance from '../src/services/agents/codex/engine-balance.js';
 import {initModelPricing,pricingSources,refreshModelPricing} from '../src/services/agents/model-pricing.js';
-import {exportUsageCsv,usageCsvPending} from '../src/services/agents/codex/usage-csv-export.js';
-import {readUsageCsv,usageCsvDirectory} from '../src/services/agents/codex/usage-csv.js';
+import {publishUsageIntervals,pendingIntervals} from '../src/services/agents/codex/usage-intervals.js';
 import {resolveTargetUsage} from '../src/services/agents/codex/usage-target.js';
 import {nativeScanner,USAGE_SCAN} from '../src/services/agents/codex/usage-scanner.js';
 let fixture:ReturnType<typeof createTestDatabase>;
@@ -121,7 +118,7 @@ it('matches full-scan deduplication for old aliases, repeated copies, native rec
  expect(optimized?.rows).toMatchObject([{ tier: 'default', requests: 1 }, { tier: 'priority', requests: 1, tokens: { cached_input_tokens: null } }]);
 });
 
-it('preserves late historical usage across an export failure and restart', async () => {
+it('preserves late historical usage across a restart before quota publication', async () => {
  vi.useFakeTimers();
  vi.setSystemTime(new Date('2026-01-05T12:00:00Z'));
  const nativeId = '019ff001-0000-7000-8000-000000000002';
@@ -135,39 +132,26 @@ it('preserves late historical usage across an export failure and restart', async
   +receipt('old','2026-01-01T12:05:00Z',15)+receipt('today','2026-01-05T12:01:00Z',20));
  vi.mocked(localCommandInput).mockImplementation(runUsageScanner);
  await collectAccountUsage('native');
- const originalCsv = readUsageCsv('native');
- expect(usageCsvPending('native')).toBeUndefined();
+ expect(pendingIntervals('native')).toBeUndefined();
  await collectAccountUsage('native', { nativeId });
  expect(JSON.parse(vi.mocked(localCommandInput).mock.calls.at(-1)![1])).toMatchObject({ target_candidates: true });
  expect(JSON.parse(vi.mocked(localCommandInput).mock.calls.at(-1)![1])).not.toHaveProperty('known_events');
- expect(usageCsvPending('native')).toBeUndefined();
+ expect(pendingIntervals('native')).toBeUndefined();
  await appendFile(path, receipt('late', '2026-01-01T18:05:00Z', 30));
  await collectAccountUsage('native', { nativeId });
- expect(usageCsvPending('native')).toMatchObject({ from_day: '2026-01-01' });
- expect(readUsageCsv('native')).toEqual(originalCsv);
+ expect(pendingIntervals('native')).toMatchObject({ from_day: '2026-01-01' });
  const daily = cachedAccountUsage('native').rows;
  const hourly = cachedGroupUsage(['native'], 'hour', true).rows;
  expect(daily.map(row => [row.date, row.tokens.total_tokens])).toEqual([['2026-01-05', 20], ['2026-01-01', 45]]);
  expect(hourly.map(row => row.tokens.total_tokens)).toEqual([20, 30, 15]);
- const root = usageCsvDirectory('native');
- const { rename } = await import('node:fs/promises');
- await rename(root, `${root}.saved`);
- await writeFile(root, 'unavailable destination');
- try {
-  expect(() => exportUsageCsv('native')).toThrow();
-  expect(usageCsvPending('native')).toMatchObject({ from_day: '2026-01-01' });
- } finally {
-  await rm(root);
-  await rename(`${root}.saved`, root);
- }
  await rm(path);
  closeDb();
  await initDb();
  initAccountUsage();
- expect(usageCsvPending('native')).toMatchObject({ from_day: '2026-01-01' });
+ expect(pendingIntervals('native')).toMatchObject({ from_day: '2026-01-01' });
  expect(cachedAccountUsage('native').rows).toEqual(daily);
  await collectAccountUsage('native');
- expect(usageCsvPending('native')).toBeUndefined();
+ expect(pendingIntervals('native')).toBeUndefined();
  expect(cachedAccountUsage('native').rows).toEqual(daily);
  expect(cachedGroupUsage(['native'], 'hour', true).rows).toEqual(hourly);
 });
@@ -222,7 +206,6 @@ it('repairs only an empty unsampled provider baseline without requiring native s
  await collectAccountUsage(account);
  const source=()=>db.prepare('SELECT identity FROM codex_usage_sources WHERE account=?').pluck().get(account);
  expect(source()).not.toBe(old);
- expect(readUsageCsv(account)?.source).toBe(source());
  db.prepare('UPDATE codex_usage_sources SET identity=? WHERE account=?').run(old,account);
  db.prepare('INSERT INTO codex_usage_unassigned VALUES(?,?,?,?,?,?,?,?)').run(account,'item','UTC','2026-01-01','/project',null,null,JSON.stringify({...tokens,requests:1}));
  await expect(collectAccountUsage(account,{nativeId:'target'})).rejects.toThrow('账号历史来源已变化');
@@ -258,7 +241,7 @@ it('uses the original deduplication scan when the target response exceeds its bo
  expect(JSON.parse(scanner.mock.calls[0][1])).toMatchObject({ target_candidates: true });
  expect(JSON.parse(scanner.mock.calls[1][1])).toMatchObject({ known_events: known.event_id.toString('base64') });
  expect(cachedAccountUsage('native').rows[0].tokens.total_tokens).toBe(10);
- expect(usageCsvPending('native')).toBeUndefined();
+ expect(pendingIntervals('native')).toBeUndefined();
 });
 
 it('reprocesses old Fast metadata on a rule upgrade and preserves data if history is missing',async()=>{
@@ -270,7 +253,7 @@ it('reprocesses old Fast metadata on a rule upgrade and preserves data if histor
   await mkdir(join(home,'sessions'));const body=entry('session_meta',{cwd:'/project'})+entry('turn_context',{model:'gpt-6.1-sol'})+entry('event_msg',{type:'thread_settings_applied',thread_settings:{service_tier:'priority'}})+entry('event_msg',{type:'token_count',info:{total_token_usage:tokens,last_token_usage:tokens}},'2026-01-02T11:59:00Z');await writeFile(path,body);
   vi.mocked(localCommandInput).mockImplementation((script,input)=>new Promise((resolve,reject)=>{const child=execFile(nativeScanner??'python3',nativeScanner?[]:['-c',script],{maxBuffer:1024*1024},(error,out)=>error?reject(error):resolve(out));child.stdin!.end(input);}));
   await collectAccountUsage('native');const db=getDb();db.prepare('UPDATE codex_usage_events SET tier=NULL').run();db.prepare('UPDATE codex_usage_dedup_events SET tier=NULL').run();db.prepare('DELETE FROM codex_usage_rule_versions').run();
-  const {exportUsageCsv}=await import('../src/services/agents/codex/usage-csv-export.js');exportUsageCsv('native',{rebuild:true});
+  const {publishUsageIntervals}=await import('../src/services/agents/codex/usage-intervals.js');publishUsageIntervals('native',{rebuild:true});
   const before=cachedAccountUsage('native');expect(before.partial).toBe(true);const old=before.rows[0].estimated_credits!;
   await appendFile(path,'{broken}\n');
   await refreshUsageRules('native');const updated=cachedAccountUsage('native');expect(updated.rows[0].estimated_credits).toBeCloseTo(old*2.5);expect(updated.rows[0].tokens.total_tokens).toBe(110);expect(updated.partial).toBe(true);expect(updated.error).toContain('部分记录不可读取');expect(db.prepare('SELECT version,state FROM codex_usage_rule_versions').get()).toEqual({version:USAGE_RULE_VERSION,state:'ready_partial'});await writeFile(path,body);await utimes(path,new Date('2026-01-02T12:00:00Z'),new Date('2026-01-02T12:00:00Z'));await collectAccountUsage('native');expect(db.prepare('SELECT partial FROM codex_usage_status').get()).toEqual({partial:0});expect(cachedAccountUsage('native').partial).toBe(true);
@@ -389,7 +372,7 @@ it('aligns quota and usage to natural minute boundaries across midnight after a 
  expect(localCommandInput).not.toHaveBeenCalled();
  await vi.advanceTimersByTimeAsync(1);
  expect(localCommandInput).toHaveBeenCalledTimes(1);
- expect(readUsageCsv('native')?.checkpoint).toBe('2026-01-02T00:00:01.000Z');
+ expect(getDb().prepare("SELECT checked_at FROM codex_usage_status WHERE account='native'").pluck().get()).toBe('2026-01-02T00:00:01.000Z');
  await vi.advanceTimersByTimeAsync(59999);
  expect(localCommandInput).toHaveBeenCalledTimes(1);
  await vi.advanceTimersByTimeAsync(1);
@@ -402,28 +385,7 @@ it('aligns quota and usage to natural minute boundaries across midnight after a 
  expect(backfillChecks).toHaveBeenCalledTimes(2);
  expect(published.mock.invocationCallOrder[0]).toBeLessThan(backfillChecks.mock.invocationCallOrder[0]);
  expect(inventory).toHaveBeenCalledTimes(2);
- expect(readUsageCsv('native')?.quota).toHaveLength(6);
-});
-
-it('drains once after publication, retries failed writes and does not resubmit the scan',async()=>{
- vi.useFakeTimers();vi.setSystemTime(new Date('2026-01-01T12:00:59Z'));
- respond([]);
- vi.spyOn(stream,'withCodexConnection').mockImplementation(async callback=>callback(async()=>({})));
- writeAttempt.mockClear();
- writeAttempt.mockImplementationOnce(()=>{throw Error('disk busy');});
- const published=vi.fn(async (_:AbortSignal,first?:import('../src/services/agents/codex/usage-collector.js').PublishedAccount)=>{
-  await first!.remaining;
-  await first!.persist!();
- });
- await startAccountUsage(published);
- await vi.advanceTimersByTimeAsync(2000);
- expect(writeAttempt).toHaveBeenCalledTimes(1);
- expect(published.mock.invocationCallOrder[0]).toBeLessThan(writeAttempt.mock.invocationCallOrder[0]);
- // timers/promises uses the native clock even when the scheduler is faked.
- await published.mock.results[0].value;
- expect(writeAttempt).toHaveBeenCalledTimes(2);
- expect(localCommandInput).toHaveBeenCalledTimes(1);
- expect(published).toHaveBeenCalledTimes(1);
+ expect(getDb().prepare("SELECT checked_at FROM codex_quota_samples WHERE account='native'").all()).toHaveLength(6);
 });
 
 it('skips occupied minute slots and realigns the next scan without delaying quota',async()=>{
@@ -442,7 +404,7 @@ it('skips occupied minute slots and realigns the next scan without delaying quot
  expect(quota).toHaveBeenCalledTimes(3);
  await vi.advanceTimersByTimeAsync(1);
  expect(published).toHaveBeenCalledTimes(2);
- expect(readUsageCsv('native')?.checkpoint).toBe('2026-01-01T12:03:01.000Z');
+ expect(getDb().prepare("SELECT checked_at FROM codex_usage_status WHERE account='native'").pluck().get()).toBe('2026-01-01T12:03:01.000Z');
 });
 
 it('scans on the first second even if the quota reply arrives later and retains its real timestamp',async()=>{
@@ -456,12 +418,12 @@ it('scans on the first second even if the quota reply arrives later and retains 
  }));
  await startAccountUsage();
  await vi.advanceTimersByTimeAsync(1_100);
- expect(readUsageCsv('native')?.checkpoint).toBe('2026-01-01T12:01:01.000Z');
- expect(readUsageCsv('native')?.quota).toEqual([]);
+ expect(getDb().prepare("SELECT checked_at FROM codex_usage_status WHERE account='native'").pluck().get()).toBe('2026-01-01T12:01:01.000Z');
+ expect(getDb().prepare("SELECT checked_at FROM codex_quota_samples WHERE account='native'").all()).toEqual([]);
  await vi.advanceTimersByTimeAsync(1_500);
  expect(cachedAccountStatus('native').checked_at).toBe('2026-01-01T12:01:02.500Z');
  await vi.advanceTimersByTimeAsync(58_500);
- expect(readUsageCsv('native')?.quota.map(r=>r[0])).toEqual(['2026-01-01T12:01:02.500Z']);
+ expect(getDb().prepare("SELECT checked_at FROM codex_quota_samples WHERE account='native'").pluck().all()).toEqual(['2026-01-01T12:01:02.500Z']);
  await vi.advanceTimersByTimeAsync(1_500);
 });
 
@@ -567,7 +529,7 @@ it('collects a distinct provider history but refuses a shared directory and inva
 it('preserves provider consumption when unrelated Engines are added and upgrades the old source signature without clearing history',async()=>{
  vi.useFakeTimers();vi.setSystemTime(new Date('2026-01-01T12:00:00Z'));const provider=(id:string)=>({id,name:id,kind:'responses',enabled:true,fields:{codexHome:'/tmp/usage-isolated-'+id,models:['m'],baseUrl:'https://example.invalid/v1'}});
  updateAgentManagement('codex',()=>({defaults:{},providers:[provider('a')]}));await collectAccountUsage('provider:a');
- getDb().prepare('UPDATE codex_usage_sources SET identity=? WHERE account=?').run(JSON.stringify(['provider','/tmp/usage-isolated-a',[['provider:a','/tmp/usage-isolated-a',null]]]),'provider:a');
+ getDb().prepare('UPDATE codex_usage_sources SET identity=? WHERE account=?').run(JSON.stringify(['provider','/tmp/usage-isolated-a',[['provider:a','/tmp/usage-isolated-a',JSON.parse(getDb().prepare("SELECT identity FROM codex_usage_sources WHERE account='provider:a'").pluck().get() as string)[2]]]]),'provider:a');
  updateAgentManagement('codex',()=>({defaults:{},providers:[provider('a'),provider('b')]}));respond([]);await collectAccountUsage('provider:a');expect(JSON.parse(vi.mocked(localCommandInput).mock.calls.at(-1)![1]).mode).toBe('daily');expect(cachedAccountUsage('provider:a').rows[0].tokens.total_tokens).toBe(10);
 });
 it('merges distinct provider histories while counting a copied session event only once',async()=>{
@@ -650,7 +612,7 @@ Long context: >272K input tokens.`;
  const combined={input_tokens:500000,cached_input_tokens:470000,output_tokens:3000,reasoning_output_tokens:600,total_tokens:503000};
  respond([{day:'2026-11-22',cwd,model:'gpt-6.2-sol',tier:'standard',requests:2,tokens:combined}],{events});
  await collectAccountUsage('native');
- const result=cachedAccountUsage('native').rows[0],model=result.models[0];
+ const result=cachedAccountUsage('native').rows.find(row=>row.cwd==='/project')!,model=result.models[0];
  expect(result.tokens).toMatchObject({input_tokens:500000,cached_input_tokens:470000,output_tokens:3000});
  expect(model.estimated_usd).toBeCloseTo(0.215,10);
  const hours=cachedGroupUsage(['native'],'hour',true);
@@ -660,11 +622,13 @@ Long context: >272K input tokens.`;
  if(cwd==='/project'){
    expect(hours.rows).toHaveLength(2);
    getDb().prepare("DELETE FROM codex_usage_dedup_events WHERE account='native'").run();
-   expect(cachedAccountUsage('native').rows[0].estimated_usd).toBeCloseTo(0.215,10);
+   // Context pricing requires per-request evidence. A stale file must not supply it.
+   expect(cachedAccountUsage('native').rows[0].estimated_usd).toBeNull();
  }else{
    // A different legacy directory has counters but no matching raw requests.
    expect(hours.partial).toBe(true);
-   expect(hours.rows.find(row=>row.cwd===cwd)).toMatchObject({estimated_usd:null,hour:null});
+   expect(hours.rows.find(row=>row.cwd===cwd)).toBeUndefined();
+   expect(cachedAccountUsage('native').rows.find(row=>row.cwd===cwd)?.estimated_usd).toBeNull();
  }
  expect(model).toMatchObject({usd_coverage:{covered:2,total:2},usd_breakdown:{input:0.1,cache:0.075,output:0.04,reasoning:0.0085}});
 });
@@ -873,7 +837,7 @@ it.each(['deepseek-v4.1-flash','deepseek-v4.1-flash-1214-uncensored'])('prices %
  respond([],{events:[event]});
  await collectAccountUsage('provider:xindu');
  if(id.endsWith('-uncensored'))vi.setSystemTime(new Date('2026-11-23T12:30:00Z'));
- exportUsageCsv('provider:xindu');
+ publishUsageIntervals('provider:xindu');
  const {buildAccountUsageReports}=await import('../src/services/agents/codex/account-usage.js');
  const {appendApiUsage}=await import('../src/services/agents/codex/api-usage-report.js');
  const {recordApiReceipt}=await import('../src/services/agents/gateway-receipts.js');
@@ -951,26 +915,6 @@ it('keeps the old generation through interruption, resumes a replay, and rejects
  expect(cachedAccountUsage('native').rows[0].tokens.total_tokens).toBe(30);
 });
 
-it('rolls the scheduled checkpoint forward and repairs corrupt CSV even on an empty scan',async()=>{
- const account='native';
- await collectAccountUsage(account,{deferExport:true});
- expect(usageCsvPending(account)).toBeDefined();
- exportUsageCsv(account,{scheduled:true});
- const snapshot=readUsageCsv(account)!;
- const {readFileSync,writeFileSync}=await import('node:fs');
- const root=usageCsvDirectory(account),manifest=()=>JSON.parse(readFileSync(join(root,'manifest.json'),'utf8'));
- const before=manifest();
- expect(before.projection).toBeTruthy();
- const stamp=new Date(Date.now()+1000).toISOString();
- getDb().prepare('UPDATE codex_usage_status SET checked_at=? WHERE account=?').run(stamp,account);
- exportUsageCsv(account,{scheduled:true});
- expect(readUsageCsv(account)).toEqual({...snapshot,checkpoint:stamp});
- expect(manifest().dates).toEqual(before.dates);
- writeFileSync(join(root,Object.values<{usage:string}>(manifest().dates)[0].usage),'corrupt');
- exportUsageCsv(account,{scheduled:true});
- expect(readUsageCsv(account)).toEqual({...snapshot,checkpoint:stamp});
-});
-
 it('retires only removed provider publications on startup with a valid catalog',()=>{
  const db=getDb();
  const save=db.prepare('INSERT INTO codex_usage_csv_pending VALUES(?,?,1)');
@@ -1035,7 +979,7 @@ it('distinguishes archival gaps and isolated model differences from actual token
  expect(before()).toEqual(old);
 });
 
-it('keeps shared Claude writes unpriced in daily and hourly usage after CSV publication', async () => {
+it('keeps shared Claude writes unpriced in daily and hourly usage after quota publication', async () => {
   vi.stubEnv('HOME',fixture.dir);
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-12-24T08:00:00Z'));
@@ -1052,7 +996,7 @@ it('keeps shared Claude writes unpriced in daily and hourly usage after CSV publ
     tokens:{input_tokens:10000,cached_input_tokens:9000,output_tokens:40,reasoning_output_tokens:0,total_tokens:10040,cache_write_input_tokens:i*100}}));
   respond([],{events});
   await collectAccountUsage(account);
-  exportUsageCsv(account);
+  publishUsageIntervals(account);
   const expected={coverage:{covered:1,total:2},amount:expect.closeTo(0.0033,8)};
   expect(cachedAccountUsage(account).rows[0].models[0].api_cost).toMatchObject(expected);
   expect(cachedGroupUsage([account],'hour',true).rows[0].api_cost).toMatchObject(expected);
@@ -1105,8 +1049,8 @@ it.each(['legacy','sqlite'])('reuses unchanged dates and refreshes only the dirt
  vi.mocked(localCommandInput).mockImplementation(runUsageScanner);
  await writeFile(path,line(1,'2026-01-01')+line(2,'2026-01-02'));
  const report=async(previous?:any)=>{
-  await collectAccountUsage('native',{deferExport:true});
-  exportUsageCsv('native',{scheduled:true});
+  await collectAccountUsage('native',{deferIntervals:true});
+  publishUsageIntervals('native');
   return buildAccountUsageReports('native',20000,previous);
  };
  const initial=await report(),again=await report(initial);
@@ -1145,23 +1089,6 @@ it.each(['legacy','sqlite'])('reuses unchanged dates and refreshes only the dirt
  expect(repaired.day).toMatchObject({partial:false,error:null});
 });
 
-it('does not restore stale token totals from the previous generation after quota-only export corruption',async()=>{
- const account='native';
- const day=new Date().toISOString().slice(0,10);
- respond([{...row,day}]);
- await collectAccountUsage(account,{deferExport:true});
- exportUsageCsv(account,{scheduled:true});
- respond([{...row,day,cwd:'/late'}]);
- await collectAccountUsage(account,{deferExport:true});
- exportUsageCsv(account,{scheduled:true});
- expect(readUsageCsv(account)?.current).toHaveLength(2);
- const {readFileSync,writeFileSync}=await import('node:fs');
- const root=usageCsvDirectory(account),manifest=JSON.parse(readFileSync(join(root,'manifest.json'),'utf8'));
- writeFileSync(join(root,manifest.dates[manifest.day].usage),'corrupt');
- exportUsageCsv(account,{scheduled:true});
- expect(readUsageCsv(account)?.current).toHaveLength(2);
-});
-
 it('labels channel workspaces without changing request paths, totals or interval shares',async()=>{
  const {buildAccountUsageReports}=await import('../src/services/agents/codex/account-usage.js');
  const db=getDb(),root=join(fixture.dir,'custom-tabs');
@@ -1187,8 +1114,8 @@ it('labels channel workspaces without changing request paths, totals or interval
    ?new Response('### Standard pricing data\n| gpt-6.1-sol | $2 | $10 | $0.10 |')
    :new Response(null,{status:404}));
  respond(paths.map(cwd=>({...row,tokens:{...tokens,cached_input_tokens:0},model:'gpt-6.1-sol',cwd,hour,at:'2026-01-01T10:00:10Z'})));
- await collectAccountUsage('native',{deferExport:true});
- exportUsageCsv('native',{scheduled:true});
+ await collectAccountUsage('native',{deferIntervals:true});
+ publishUsageIntervals('native');
  const source=db.prepare("SELECT identity FROM codex_usage_sources WHERE account='native'").pluck().get();
  const start='2026-01-01T09:59:00Z',end='2026-01-01T10:04:00Z';
  db.prepare('INSERT INTO codex_usage_intervals VALUES(?,?,?,?,?)').run('native',source,end,start,JSON.stringify({
@@ -1223,8 +1150,8 @@ it('reuses verified dates on upgraded retained ledgers, rejecting truncated and 
  vi.mocked(localCommandInput).mockImplementation(runUsageScanner);
  await writeFile(path,line(1,'2026-01-01')+line(2,'2026-01-02')+'{invalid\n');
  const collect=async()=>{
-  await collectAccountUsage(id,{deferExport:true});
-  exportUsageCsv(id,{scheduled:true});
+  await collectAccountUsage(id,{deferIntervals:true});
+  publishUsageIntervals(id);
  };
  await collect();
  db.prepare("DELETE FROM codex_usage_day_versions WHERE account=?").run(id);

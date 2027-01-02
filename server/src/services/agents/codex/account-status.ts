@@ -1,6 +1,4 @@
 import {initSubscriptionUsage} from './subscription-usage.js';
-import {stageQuotaSample} from './usage-archive-data.js';
-import {accountIndex,accountIndexState} from '../../../db/account-index.js';
 import {getDb} from '../../../db/index.js';
 import {broadcastEphemeral,codexAccountStatusUpdatedEvent} from '../../event-store.js';
 import {allCodexEnvironments,getCodexEnvironment,engineForEnvironment,sessionEnvironmentId,type CodexEnvironment} from './environments.js';
@@ -62,7 +60,7 @@ export function initAccountStatus(){
  const db=getDb();
  initSubscriptionUsage(db);
  db.exec('CREATE TABLE IF NOT EXISTS codex_account_status(account TEXT PRIMARY KEY,identity TEXT NOT NULL,data TEXT,checked_at TEXT,error TEXT)');
- if(!accountIndex(db.name))initSampleTable(db);
+ initSampleTable(db);
 }
 export function initSampleTable(db:ReturnType<typeof getDb>){db.exec(`CREATE TABLE IF NOT EXISTS codex_quota_samples(account TEXT NOT NULL,identity TEXT NOT NULL,email TEXT NOT NULL,checked_at TEXT NOT NULL,reset_at REAL NOT NULL,used REAL NOT NULL,PRIMARY KEY(account,checked_at)); CREATE INDEX IF NOT EXISTS codex_quota_samples_account ON codex_quota_samples(account,identity,checked_at);`);}
 export function notifyAccountStatus(){
@@ -97,10 +95,7 @@ export async function collectAccountStatus(id:string,collectionStartedAt=new Dat
     if(data.account.email&&weekly&&weekly.resetsAt!=null&&weekly.resetsAt*1000>Date.parse(checkedAt)&&weekly.usedPercent>=0&&weekly.usedPercent<=100)
     {
      const sample=[id,source,data.account.email,checkedAt,weekly.resetsAt,weekly.usedPercent];
-     if(accountIndex(db.name))stageQuotaSample(sample);
-     // The restore worker owns the index writer. Its replay or the next
-     // publication consumes this durable sample even if startup is interrupted.
-     if(accountIndexState==='ready')db.prepare('INSERT OR IGNORE INTO codex_quota_samples VALUES(?,?,?,?,?,?)').run(...sample);
+     db.prepare('INSERT OR IGNORE INTO codex_quota_samples VALUES(?,?,?,?,?,?)').run(...sample);
     }
    })();
   }catch{

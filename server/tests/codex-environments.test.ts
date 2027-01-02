@@ -1,3 +1,4 @@
+import {seedUsageLedger} from './helpers/usage-ledger.js';
 import {engineAccessRoutes} from '../src/routes/engine-access.js';
 import {sessionEnvironmentRoutes} from '../src/routes/session-environments.js';
 import * as stream from '../src/services/agents/codex/stream.js';
@@ -426,7 +427,6 @@ describe('Codex account environments and platform ACLs',()=>{
   const {saveGrokCredential,grokCliBaseUrl}=await import('../src/services/agents/codex/grok-subscription.js');
   const {getCodexEnvironment}=await import('../src/services/agents/codex/environments.js');
   const {usageDay,usageTimezone}=await import('../src/services/agents/codex/usage-time.js');
-  const {publishUsageCsv}=await import('../src/services/agents/codex/usage-csv.js');
   initAccountUsage();initAccountStatus();
   (await import('../src/services/agents/model-pricing.js')).initModelPricing();
   const id='provider:fixture',now=Date.now(),timezone=usageTimezone();
@@ -446,7 +446,7 @@ describe('Codex account environments and platform ACLs',()=>{
   const tokens={input_tokens:100,cached_input_tokens:50,reasoning_output_tokens:0,output_tokens:20,total_tokens:120};
   for(const amount of [3,1])store.prepare(`INSERT INTO subscription_receipts(account,identity,event,at,cwd,actor,model,requests,tokens,estimate)
     VALUES(?,'api',?,?,?,?,'grok-4.7',1,?,?)`).run(id,String(amount),now,'/tmp/project-'+amount,owner.id,JSON.stringify(tokens),JSON.stringify({unit:'USD',amount}));
-  publishUsageCsv(id,{day,timezone,source,checkpoint,quota:[],history:[],current:[]});
+  seedUsageLedger(id,{day,timezone,source,checkpoint,quota:[],history:[],current:[]});
   const upstream=vi.fn(async()=>Response.json({config:{creditUsagePercent:14,currentPeriod:{type:'USAGE_PERIOD_TYPE_WEEKLY',start,end}}}));
   vi.stubGlobal('fetch',upstream);
   await collectAccountStatus(id);
@@ -483,7 +483,6 @@ describe('Codex account environments and platform ACLs',()=>{
   const {initAccountUsage,usageIdentity}=await import('../src/services/agents/codex/account-usage.js');
   const {getCodexEnvironment}=await import('../src/services/agents/codex/environments.js');
   const {usageTimezone}=await import('../src/services/agents/codex/usage-time.js');
-  const {publishUsageCsv}=await import('../src/services/agents/codex/usage-csv.js');
   initAccountUsage();
   (await import('../src/services/agents/codex/account-status.js')).initAccountStatus();
   (await import('../src/services/agents/model-pricing.js')).initModelPricing();
@@ -504,7 +503,7 @@ describe('Codex account environments and platform ACLs',()=>{
     db.prepare("INSERT INTO codex_quota_samples VALUES('native',?,'fixture@example.invalid',?,?,?)")
       .run(source,at(s),s<=60?reset:deadline,used);
   }
-  publishUsageCsv('native',{day,timezone,source,checkpoint,quota:[],history:[],current:[48,49,50].map(s=>
+  seedUsageLedger('native',{day,timezone,source,checkpoint,quota:[],history:[],current:[48,49,50].map(s=>
     [day,at(0),'/data/test/work','gpt-6-astra',s===49?'priority':'default',tokens,1,null,s===48?'native':'openai',at(-660),at(s),String(s)])});
   const url='/api/codex/environments/native/insights?from='+day+'&to='+day;
   try{
@@ -537,7 +536,6 @@ describe('Codex account environments and platform ACLs',()=>{
   const {getCodexEnvironment}=await import('../src/services/agents/codex/environments.js');
   const {usageTimezone}=await import('../src/services/agents/codex/usage-time.js');
   const {localHour}=await import('../src/services/agents/codex/quota-ledger.js');
-  const {publishUsageCsv}=await import('../src/services/agents/codex/usage-csv.js');
   initAccountUsage();
   (await import('../src/services/agents/codex/account-status.js')).initAccountStatus();
   (await import('../src/services/agents/model-pricing.js')).initModelPricing();
@@ -558,7 +556,7 @@ describe('Codex account environments and platform ACLs',()=>{
   const receipt=(sec:number,path:string,model='gpt-6-astra')=>[day,at(sec),'/data/'+path,model,'default',
    {input_tokens:100,cached_input_tokens:50,reasoning_output_tokens:0,output_tokens:20,total_tokens:120},
    1,null,null,hour(start+sec*1000),at(sec),String(sec)];
-  publishUsageCsv('native',{day,timezone,source,checkpoint,quota:[],history:[],current:[
+  seedUsageLedger('native',{day,timezone,source,checkpoint,quota:[],history:[],current:[
     receipt(0,'alice/app'),receipt(20,'bob/app'),receipt(3599,'alice/docs'),receipt(3600,'alice/app'),receipt(7200,'alice/app','unpriced'),
   ]});
   const url='/api/codex/environments/native/insights?from='+day+'&to='+day;
@@ -1141,7 +1139,7 @@ describe('Codex account environments and platform ACLs',()=>{
   expect((await app.inject({method:'POST',url:path,headers:{cookie:cookies.admin}})).statusCode).toBe(200);
   const key='amk_'+Buffer.alloc(32,9).toString('base64url');getDb().prepare('INSERT INTO api_keys(id,user_id,name,token_hash,grants,created_at,expires_at) VALUES(?,?,?,?,?,?,?)').run('fixture-key',admin.id,'fixture',hashApiKey(key),JSON.stringify({settings:'write',agent_api:'write'}),new Date().toISOString(),new Date(Date.now()+3600000).toISOString());
   expect((await app.inject({method:'POST',url:path,headers:{authorization:`Bearer ${key}`}})).statusCode).toBe(200);
-  const hourly=await app.inject({url:'/api/codex/environments/native/insights?granularity=hour',headers:{cookie:cookies.admin}});expect(hourly.statusCode).toBe(200);expect(hourly.json().usage.rows).toEqual([]);expect(hourly.json().sources).toEqual([expect.objectContaining({history:[expect.stringMatching(/\/sessions$/),expect.stringMatching(/\/archived_sessions$/)],cache:expect.stringContaining('/usage-csv/')})]);
+  const hourly=await app.inject({url:'/api/codex/environments/native/insights?granularity=hour',headers:{cookie:cookies.admin}});expect(hourly.statusCode).toBe(200);expect(hourly.json().usage.rows).toEqual([]);expect(hourly.json().sources).toEqual([expect.objectContaining({history:[expect.stringMatching(/\/sessions$/),expect.stringMatching(/\/archived_sessions$/)],cache:expect.stringContaining('agentmanager.db')})]);
  });
  it('returns empty status caches without contacting Codex even on repeated or forced HTTP reads',async()=>{
   const e=await create(),read=vi.spyOn(stream,'withCodexConnection');

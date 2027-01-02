@@ -1,4 +1,3 @@
-import {receiptLookup} from './usage-partitions.js';
 import type Database from 'better-sqlite3';
 import {statisticsSchema,statisticsSchemas} from '../../../db/statistics-database.js';
 import {quotaShare} from '../../../shared/account-metrics.js';
@@ -37,7 +36,7 @@ export function accountSources(account:string,total:number,subscription=true){
       ${statisticsSchemas(db).map(schema=>`SELECT l.event_id,l.total_tokens
       FROM proven p JOIN today s USING(source)
       CROSS JOIN ${schema}.statistics_receipts r ON r.source=p.source AND r.input_id=p.message AND r.inherited IS NOT 1
-      JOIN ${receiptLookup(db)} l ON ${ledgerMatch()}
+      JOIN codex_usage_records l ON ${ledgerMatch()}
         ${subscription&&account==='native'?"AND l.provider IS NOT 'native'":''}
         AND (l.metadata->>'$._turn' IS NULL OR l.metadata->>'$._turn'=p.turn)
       `).join(' UNION ALL ')}
@@ -80,7 +79,7 @@ export function prepareQuotaMatch(db:Database.Database,scope:{bindings:string;vi
       ${project} project
     FROM eligible s CROSS JOIN ${receipts} r USING(source)
     ${daily?dailyAttribution:''}
-    CROSS JOIN ${receiptLookup(db)} l ON ${ledgerMatch()}
+    CROSS JOIN codex_usage_records l ON ${ledgerMatch()}
       AND (@account<>'native' OR l.provider IS NOT 'native')
     WHERE r.inherited IS NOT 1 AND r.at_ms>=@start AND r.at_ms<@end
       AND ${daily?`(${dailyActor('s')})=@owner

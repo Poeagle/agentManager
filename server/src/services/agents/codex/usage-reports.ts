@@ -4,7 +4,6 @@ import {keyInventory} from '../api-keys.js';
 import {localHour} from './quota-ledger.js';
 import {engine} from '../usage-native.js';
 import {getDb} from '../../../db/index.js';
-import {accountIndexState} from '../../../db/account-index.js';
 import {rankingPage,rankingRulesVersion,type RankingIndex,type CycleQuery} from './account-cycle.js';
 import {createServiceReader} from '../../service-reader.js';
 import type {BlockQuery,BlockReply} from './usage-block-worker.js';
@@ -26,7 +25,7 @@ import { matchedQuota, type QuotaScope } from './usage-sources.js';
 import { immutableBytes, usageReportCacheLimit } from './usage-report-cache.js';
 
 export type UsageReport = ReturnType<typeof cachedAccountUsage> | ReturnType<typeof cachedGroupUsage>;
-export type ReportTarget = { key: string; ids: string[]; group: boolean; previousGeneration?:string; waitForCollection?:boolean; deferCache?:boolean };
+export type ReportTarget = { key: string; ids: string[]; group: boolean; previousGeneration?:string; waitForCollection?:boolean };
 type PackedRows = { firstCount?:number; days: [string,{count:number;tokens:number|null}][]; blocks: string[]; rawBytes?:number };
 export type ReportResult = {
   partialHours?:string[];
@@ -36,7 +35,6 @@ export type ReportResult = {
   source_tokens?:ReturnType<typeof import('./usage-sources.js').accountSources>;
   revisions?:Record<string,string>;
   priceVersion?:string;
-  restoreContext?:string;
   rankBuckets?:Partial<Record<'day'|'hour',RankBucket[]>>;
   rankings?:Partial<Record<'day'|'hour',UsageRank[]>>;
   periods?:Partial<Record<'day'|'hour',Period[]>>;
@@ -104,7 +102,7 @@ export function reportTransfer(report:ReportResult, base?:ReportResult,expanded?
   return message;
 }
 
-type PublishedReport=ReportResult & {fromDisk?:true;reuse?:string[];base?:string;compact?:true};
+type PublishedReport=ReportResult & {reuse?:string[];base?:string;compact?:true};
 function completeReport(report:PublishedReport, previous?:ReportResult) {
   if(report.delta&&report.delta.base!==previous?.generatedAt)delete report.delta;
   if(!report.reuse?.length)return true;
@@ -146,7 +144,7 @@ function completeReport(report:PublishedReport, previous?:ReportResult) {
 // readable pages, including in the persistent restart snapshot.
 const snapshots = new Map<string, ReportResult>();
 const unavailable = new Set<string>();
-const reportFailed = (target:ReportTarget) => accountIndexState==='failed'||unavailable.has(target.key);
+const reportFailed = (target:ReportTarget) => unavailable.has(target.key);
 let snapshotBytes = 0;
 let active: Promise<void> | undefined;
 let worker: Worker | undefined;
@@ -287,25 +285,12 @@ function discard(key: string) {
   revision++;
 }
 
-// Capture display settings in the caller. The restore worker only needs
-// the manifest and report files, never the receipt index or agent adapters.
-export function reportRules(){
-  const db=getDb(),zone=usageTimezone();
-  return {zone,inputs:[rankingRulesVersion,usageDay(Date.now(),zone),usageRateVersion(),
-    process.env.AGENTMANAGER_TAB_STORAGE_DIR,
-    db.prepare("SELECT id,name FROM customer_model_keys WHERE binding GLOB 'provider:_sub_*' ORDER BY id").all(),
-    db.prepare('SELECT id,name,path FROM projects ORDER BY id').all(),
-    db.prepare('SELECT id,username FROM users ORDER BY id').all(),
-  ]};
-}
-
-async function buildReports(runGeneration: number, restoreOnly=false, first?:PublishedAccount) {
+async function buildReports(runGeneration: number, first?:PublishedAccount) {
   const started=performance.now();
   const targets:ReportTarget[] = reportTargets().map(target=>({...target,previousGeneration:snapshots.get(target.key)?.generatedAt}));
   if(first){
     for(const target of targets){
       target.waitForCollection=target.group||target.ids.length>1||target.ids[0]!==first.account;
-      target.deferCache=!!first.persist;
     }
     targets.sort((a,b)=>Number(a.waitForCollection)-Number(b.waitForCollection));
   }
@@ -314,16 +299,14 @@ async function buildReports(runGeneration: number, restoreOnly=false, first?:Pub
   for (const key of snapshots.keys()) if (!retainedKeys.has(key)) discard(key);
   for (const key of unavailable) if (!retainedKeys.has(key)) unavailable.delete(key);
   // Run once at startup even with no accounts to prune removed sources.
-  const reuse = !restoreOnly && targets.length ? idleWorker : undefined;
+  const reuse = targets.length ? idleWorker : undefined;
   if (!reuse && idleWorker) await idleWorker.terminate();
   idleWorker = undefined;
-  if (!targets.length&&!restoreOnly) return;
+  if (!targets.length) return;
 
-  const child = reuse ?? (restoreOnly
-    ?createCodexWorker('usage-report-restore-worker',{targets,rules:reportRules()},384)
-    :createCodexWorker('usage-report-worker',{targets},384));
+  const child = reuse ?? createCodexWorker('usage-report-worker',{targets},384);
   worker = child;
-  if(!reuse && !restoreOnly){
+  if(!reuse){
     // Also handle a worker failing between two scheduled collections.
     const forget=()=>{ if(idleWorker===child)idleWorker=undefined; };
     child.once('error',forget);
@@ -344,29 +327,21 @@ async function buildReports(runGeneration: number, restoreOnly=false, first?:Pub
   try {
     await new Promise<void>((resolve, reject) => {
       timeout = setTimeout(() => reject(Object.assign(new Error('Usage report generation timed out'), {code:'USAGE_REPORT_TIMEOUT'})), 240000).unref();
-      const receive = (result: PublishedReport | { key: string } | {done:true} | {ready:true}) => {
-        if('ready' in result){
-          if(first?.persist)void first.remaining.then(first.persist).then(()=>{
-            if(worker===child&&generation===runGeneration&&!done)child.postMessage('persisted');
-          }).catch(reject);
-          return;
-        }
+      const receive = (result: PublishedReport | { key: string } | {done:true}) => {
         if ('done' in result) { done=true; resolve(); return; }
         if (runGeneration !== generation || !retainedKeys.has(result.key)) return;
-        if (!('day' in result) || !result.fromDisk) pendingKeys.delete(result.key);
+        pendingKeys.delete(result.key);
         if (!('day' in result) || !completeReport(result,snapshots.get(result.key)) || snapshotBytes - (snapshots.get(result.key)?.bytes ?? 0) + result.bytes > usageReportCacheLimit) {
           unavailable.add(result.key);
           if(!pendingKeys.size)notify();
           return;
         }
-        if (result.fromDisk && snapshots.has(result.key)) return;
         discard(result.key);
         unavailable.delete(result.key);
         snapshots.set(result.key, result);
         revision++;
         snapshotBytes += result.bytes;
         changed=true;
-        // The worker still drains the restart cache before it becomes idle.
         if(!pendingKeys.size)notify();
       };
       const exit=(code:number)=>code===0 ? resolve() : reject(new Error('Usage report worker stopped'));
@@ -383,25 +358,18 @@ async function buildReports(runGeneration: number, restoreOnly=false, first?:Pub
     });
   } catch (error) {
     if (runGeneration !== generation) return;
-    if(!restoreOnly)for (const key of pendingKeys) unavailable.add(key);
+    for (const key of pendingKeys) unavailable.add(key);
     throw error;
   } finally {
     clearTimeout(timeout);
-    if(restoreOnly&&changed)console.info('Restored usage reports (ms)',Math.round(performance.now()-started));
     notify();
     detach?.();
-    if(done && !restoreOnly && runGeneration===generation && child.threadId!==-1){
+    if(done && runGeneration===generation && child.threadId!==-1){
       idleWorker=child;
       child.unref();
     }else await child.terminate();
     if (worker === child) worker = undefined;
   }
-}
-
-// Bootstrap can run while the raw receipt index is still being rebuilt.
-// Coalesce a concurrent collection into a normal refresh after the restore.
-export function restoreUsageReports(): Promise<void> {
-  return active??refreshReports(3,true);
 }
 
 export function refreshUsageReports(first?:PublishedAccount): Promise<void> {
@@ -410,10 +378,10 @@ export function refreshUsageReports(first?:PublishedAccount): Promise<void> {
     return Promise.all([active.catch(()=>{}),first.remaining]).then(()=>
       epoch===generation?refreshUsageReports(first):undefined);
   }
-  return refreshReports(3,false,first);
+  return refreshReports(3,first);
 }
 
-function refreshReports(retriesRemaining: number,restoreOnly=false,first?:PublishedAccount): Promise<void> {
+function refreshReports(retriesRemaining: number,first?:PublishedAccount): Promise<void> {
   if (active) {
     refreshQueued = true;
     return active;
@@ -424,13 +392,8 @@ function refreshReports(retriesRemaining: number,restoreOnly=false,first?:Publis
   active = (async () => {
     do {
       refreshQueued = false;
-      if(restoreOnly){
-        await buildReports(runGeneration,true).catch(()=>{}); // optional cache, never block collection
-        restoreOnly=false;
-      }else {
-        await buildReports(runGeneration,false,first);
-        first=undefined;
-      }
+      await buildReports(runGeneration,first);
+      first=undefined;
     } while (refreshQueued && generation === runGeneration);
   })().catch(error => {
     failed = true;
@@ -810,7 +773,7 @@ export async function readUsageReport(target: ReportTarget, granularity: 'day' |
   if(options.version&&(!snapshot||version!==options.version))throw Object.assign(Error('报表已更新，请从首页重新查询'),{statusCode:409});
   if (!snapshot) return {
     initialized: false, checked_at: null, report_pending: !failed, partial: true, timezone: usageTimezone(), rows: [],
-    error: accountIndexState==='failed' ? '统计数据加载失败，请检查账号用量归档' : failed ? '用量报表生成失败，等待后台重试' : null,
+    error: failed ? '用量报表生成失败，等待后台重试' : null,
     // Keep the same selectable keys during a cold start. A null version
     // means there is no snapshot to page through yet.
     ...(options.view === 'periods'

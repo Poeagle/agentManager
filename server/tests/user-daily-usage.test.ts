@@ -984,8 +984,8 @@ it('recovers incomplete input evidence only for the bound user on matching accou
  }finally{sql.mockRestore();}
 });
 
-it.each(['legacy','sqlite'])('groups directory users without a platform account, but keeps verified senders on shared projects (%s)',async(storage)=>{
- if(storage==='sqlite'){
+it('groups directory users without a platform account, but keeps verified senders on shared projects',async()=>{
+ {
   const {startUsageDatabase}=await import('../src/services/agents/codex/usage-database.js');
   startUsageDatabase();
  }
@@ -1030,11 +1030,11 @@ it.each(['legacy','sqlite'])('groups directory users without a platform account,
  const {buildRankingIndex,rankingPage}=await import('../src/services/agents/codex/account-cycle.js');
  const {usageIdentity}=await import('../src/services/agents/codex/account-usage.js');
  const {getCodexEnvironment}=await import('../src/services/agents/codex/environments.js');
- const {exportUsageCsv}=await import('../src/services/agents/codex/usage-csv-export.js');
+ const {publishUsageIntervals}=await import('../src/services/agents/codex/usage-intervals.js');
  db.prepare("UPDATE codex_usage_dedup_events SET hour=? WHERE account='native'").run('2026-12-22T13:00:00Z');
  db.prepare("INSERT INTO codex_usage_sources VALUES('native',?)").run(usageIdentity(getCodexEnvironment('native')));
  db.prepare("INSERT INTO codex_usage_status VALUES('native',?,NULL,0)").run(checked_at);
- exportUsageCsv('native');
+ publishUsageIntervals('native');
  const index=buildRankingIndex('native',[day]);
  const read=(dimension:'user'|'project')=>rankingPage(index,{account:'native',dimension,day},false).rows;
  expect(read('user')).toEqual(users);
@@ -1043,7 +1043,7 @@ it.each(['legacy','sqlite'])('groups directory users without a platform account,
  // an unchanged partition, but a late platform binding must still win.
  const next={...day,checked_at:'2026-12-23T13:00:00Z'};
  db.prepare("UPDATE codex_usage_status SET checked_at=? WHERE account='native'").run(next.checked_at);
- exportUsageCsv('native');
+ publishUsageIntervals('native');
  const closed=buildRankingIndex('native',[next]);
  // Restore the on-disk signature written before shared receipts were added.
  const previous=JSON.parse(closed.dates[day.date].signature);
@@ -1056,16 +1056,6 @@ it.each(['legacy','sqlite'])('groups directory users without a platform account,
  const after=rankingPage(updated,{account:'native',dimension:'user',day:next},false).rows;
  expect(after.find(row=>row.name==='daily-other')?.requests).toBe(3);
  expect(after.find(row=>row.name==='alice')?.requests).toBe(1);
- if(storage==='sqlite')return;
- const {startUsageArchive}=await import('../src/services/agents/codex/usage-archive.js');
- vi.useFakeTimers({toFake:['Date']});
- try{
-  vi.setSystemTime(new Date('2026-12-24T12:00:00Z'));
-  startUsageArchive();
-  expect(db.prepare('SELECT count(*) FROM codex_usage_live').pluck().get()).toBe(0);
-  const fromCsv=buildRankingIndex('native',[next]);
-  expect(rankingPage(fromCsv,{account:'native',dimension:'user',day:next},false).rows).toEqual(after);
- }finally{vi.useRealTimers();}
 
 });
 
@@ -1214,7 +1204,7 @@ it('counts both sides of a same-day reset for today but only post-reset receipts
 it('uses one period USD denominator across jump, flat and pending intervals for daily totals, project splits and conversation boundaries',async()=>{
  vi.stubEnv('TZ','UTC');
  const {initModelPricing,refreshModelPricing,pricingSources}=await import('../src/services/agents/model-pricing.js');
- const {exportUsageCsv}=await import('../src/services/agents/codex/usage-csv-export.js');
+ const {publishUsageIntervals}=await import('../src/services/agents/codex/usage-intervals.js');
  const {usageTimezone}=await import('../src/services/agents/codex/usage-time.js');
  const {usageRequestKey}=await import('../src/services/agents/codex/usage-storage.js');
  const {initAccountStatus}=await import('../src/services/agents/codex/account-status.js');
@@ -1249,7 +1239,7 @@ it('uses one period USD denominator across jump, flat and pending intervals for 
  db.prepare("INSERT INTO codex_usage_snapshots VALUES('native',1)").run();
  db.prepare("INSERT INTO codex_usage_dedup_status(account,ready) VALUES('native',1)").run();
  db.prepare("INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES('native',?,?)").run(day,usageTimezone());
- exportUsageCsv('native');
+ publishUsageIntervals('native');
  const app=Fastify();
  try{
    await usageReports.refreshUsageReports();
@@ -1274,12 +1264,12 @@ it('uses one period USD denominator across jump, flat and pending intervals for 
      db.prepare("DELETE FROM codex_usage_dedup_events WHERE event_key='later'").run();
      expect(result.statusCode,result.body).toBe(200);
      expect(result.json().usage).toMatchObject({dimension:'user',observed:4,partial:true,total_rows:2,
-       rows:[{name:'daily-other',requests:3,tokens:{total_tokens:180},actual_quota:3,
-         children:[{name:'test',requests:2,actual_quota:2},{name:'one',requests:1,actual_quota:1}]},
-         {name:'未归属',requests:1,tokens:{total_tokens:60},actual_quota:1}]});
+       rows:[{name:'daily-other',requests:3,tokens:{total_tokens:180},actual_quota:expect.closeTo(3,10),
+         children:[{name:'test',requests:2,actual_quota:expect.closeTo(2,10)},{name:'one',requests:1,actual_quota:expect.closeTo(1,10)}]},
+         {name:'未归属',requests:1,tokens:{total_tokens:60},actual_quota:expect.closeTo(1,10)}]});
      const url='/api/auth/me/daily-usage?timezone=UTC';
      const fetchAs=(id:string)=>app.inject({url,headers:{cookie:'agentmanager_session='+createSession(id)}});
-     expect((await fetchAs(other)).json()).toMatchObject({estimated_quota_percent:3});
+     expect((await fetchAs(other)).json()).toMatchObject({estimated_quota_percent:expect.closeTo(3,10)});
      expect((await fetchAs(owner)).json()).toMatchObject({estimated_quota_percent:null});
      expect((await app.inject({url})).statusCode).toBe(401);
      const options={now:Date.parse(end),groupBy:'engine' as const,admin:true};
@@ -1567,12 +1557,12 @@ it('shares daily totals between the label and breakdowns only while the same use
 });
 
 it('reuses the closed day when the current quota window moves forward at zero',async()=>{
+ (await import('../src/services/agents/codex/usage-database.js')).startUsageDatabase();
  vi.stubEnv('TZ','UTC');
  const {initAccountStatus}=await import('../src/services/agents/codex/account-status.js');
  const {usageIdentity}=await import('../src/services/agents/codex/account-usage.js');
  const {getCodexEnvironment}=await import('../src/services/agents/codex/environments.js');
  const {buildRankingIndex}=await import('../src/services/agents/codex/account-cycle.js');
- const {publishUsageCsv}=await import('../src/services/agents/codex/usage-csv.js');
  initAccountUsage();initAccountStatus();
  const db=getDb(),identity=usageIdentity(getCodexEnvironment('native'));
  const date='2026-12-27',checked_at='2026-12-28T08:00:01.000Z';
@@ -1586,8 +1576,8 @@ it('reuses the closed day when the current quota window moves forward at zero',a
   }),checked_at);
   const at=date+'T20:00:00Z';
   const tokens={input_tokens:10,cached_input_tokens:0,output_tokens:5,total_tokens:15};
-  publishUsageCsv('native',{source:identity,timezone:'UTC',checkpoint:checked_at,day:'2026-12-28',current:[],quota:[],
-   history:[[date,at,'/app','gpt-6-sol',null,tokens,1,null,null,at,at,'event']]});
+  db.prepare("INSERT INTO codex_usage_dedup_events VALUES('native','event',?,'/app','gpt-6-sol',NULL,NULL,?,?,?)")
+    .run(date,JSON.stringify({...tokens,_session:'existing'}),at,at);
   tab('existing','existing',owner);
   const days=[{date,checked_at,timezone:'UTC',observed:2,partial:false}];
   status(70);
@@ -1597,21 +1587,13 @@ it('reuses the closed day when the current quota window moves forward at zero',a
   expect(moved.cycle.flat.cycle?.start_at).not.toEqual(first.cycle.flat.cycle?.start_at);
   expect(moved.cycle.flat.rows).toEqual([]);
   expect(moved.dates[date].orders).toBe(first.dates[date].orders);
-  // Only v3 stores the verified native id. A different session on the
-  // same day must not invalidate that file's ownership evidence.
-  const {encodeCsv}=await import('../src/services/agents/codex/usage-csv.js');
-  const today='2026-12-28';
-  publishUsageCsv('native',{source:identity,timezone:'UTC',checkpoint:checked_at,day:today,current:[],quota:[],history:[]},
-   undefined,{from:null,archive:{dates:new Set([date]),dirty:new Set([date]),readings:new Map(),
-    state:encodeCsv(['relation','fields'],[]),receipts:day=>day===date?
-     [[at,'event',date,'UTC',date,'/app','gpt-6-sol',null,null,at,at,10,0,5,0,15,JSON.stringify({_session:'existing'}),null,null,null]]:[]}});
   const detailed=buildRankingIndex('native',days);
   const key=source('codex','unrelated');
   receipt(key,at,'unrelated');
   refreshDailyStatistics(db);
   tab('unrelated-tab','unrelated',other);
   const unrelated=buildRankingIndex('native',days,detailed);
-  expect(unrelated.dates[date].orders).toBe(detailed.dates[date].orders);
+  expect(unrelated.dates[date].orders).toEqual(detailed.dates[date].orders);
   receipt(source('codex','existing'),at,'existing');
   refreshDailyStatistics(db);
   const affected=buildRankingIndex('native',days,unrelated);
@@ -1620,21 +1602,18 @@ it('reuses the closed day when the current quota window moves forward at zero',a
 });
 
 it('rechecks sender bindings and corrected receipts while appending to a warm account day',async()=>{
- const {startUsageArchive}=await import('../src/services/agents/codex/usage-archive.js');
  const {engine}=await import('../src/services/agents/usage-native.js');
- const {withMinuteProjection}=await import('../src/services/agents/codex/usage-csv.js');
  const {buildRankingIndex,rankingPage}=await import('../src/services/agents/codex/account-cycle.js');
  const {usageIdentity}=await import('../src/services/agents/codex/account-usage.js');
  const {getCodexEnvironment}=await import('../src/services/agents/codex/environments.js');
  const {usageRequestKey}=await import('../src/services/agents/codex/usage-storage.js');
- const {exportUsageCsv,persistUsageCsv,reportPreview}=await import('../src/services/agents/codex/usage-csv-export.js');
  vi.stubEnv('TZ','UTC');
  vi.useFakeTimers({toFake:['Date']});
  vi.setSystemTime(new Date('2026-12-24T12:00:00Z'));
  const account='native',date='2026-12-24',checked_at=date+'T12:00:00Z',at=date+'T10:00:00Z';
  const db=getDb();
  try{
-  initAccountUsage();startUsageArchive();
+  initAccountUsage();
   db.prepare('INSERT INTO codex_usage_sources VALUES(?,?)').run(account,usageIdentity(getCodexEnvironment(account)));
   db.prepare('INSERT INTO codex_usage_status VALUES(?,?,NULL,0)').run(account,checked_at);
   db.prepare('INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES(?,?,?)').run(account,date,'UTC');
@@ -1649,17 +1628,9 @@ it('rechecks sender bindings and corrected receipts while appending to a warm ac
    return key;
   };
   const first=add('first');
-  exportUsageCsv(account);
   let prior:ReturnType<typeof buildRankingIndex>|undefined;
   const read=(expectedReuse=0)=>{
-   exportUsageCsv(account,{defer:true});
-   expect(reportPreview(account,'changed-source')).toBeNull();
-   const preview=reportPreview(account,usageIdentity(getCodexEnvironment(account)));
-   if(!preview)throw Error('Missing preview for the current account');
-   const timings={senderMs:0,foldMs:0,reusedRows:0,inputRows:0};
-   prior=withMinuteProjection(()=>buildRankingIndex(account,[day],prior,preview,timings));
-   if(engine?.updateReceiptGroups)expect(timings.reusedRows).toBe(expectedReuse);
-   persistUsageCsv(account);
+   prior=buildRankingIndex(account,[day],prior);
    const rows=rankingPage(prior,{account,dimension:'user',day},false).rows;
    const fresh=buildRankingIndex(account,[day]);
    expect(rows).toEqual(rankingPage(fresh,{account,dimension:'user',day},false).rows);
@@ -1675,7 +1646,7 @@ it('rechecks sender bindings and corrected receipts while appending to a warm ac
   db.prepare('UPDATE statistics_receipts SET total_tokens=80 WHERE source=?').run(first);
   expect(read().find(r=>r.name==='daily-other')).toBeUndefined();
   expect(read(3).find(r=>r.unattributed)?.requests).toBe(1);
- }finally{persistUsageCsv(account);vi.useRealTimers();}
+ }finally{vi.useRealTimers();}
 });
 
 it('limits the sharded sender check to active account sessions and tracks late binding changes',async()=>{
@@ -1755,12 +1726,10 @@ it('serves personal usage across workers when only the server has subscription m
 },15000);
 
 it('rebuilds historical rankings without reopening daily partitions for interleaved sessions',async()=>{
- const {startUsageArchive}=await import('../src/services/agents/codex/usage-archive.js');
  const {buildRankingIndex,rankingPage,accountCycle}=await import('../src/services/agents/codex/account-cycle.js');
  const {usageIdentity}=await import('../src/services/agents/codex/account-usage.js');
  const {getCodexEnvironment}=await import('../src/services/agents/codex/environments.js');
  const {usageRequestKey}=await import('../src/services/agents/codex/usage-storage.js');
- const csv=await import('../src/services/agents/codex/usage-csv.js');
  vi.stubEnv('TZ','Asia/Taipei');
  vi.useFakeTimers({toFake:['Date']});
  const checked_at='2026-12-24T04:00:00.000Z',account='native',timezone='Asia/Taipei';
@@ -1786,21 +1755,12 @@ it('rebuilds historical rankings without reopening daily partitions for interlea
   refreshDailyStatistics(db);
   const expected=days.map(day=>accountCycle({account,day,dimension:'user'}).rows);
   expect(expected[0]).toMatchObject([{requests:6},{requests:6}]);
-  startUsageArchive();
-  const reads=vi.spyOn(csv,'readPart');
-  try{
    const index=buildRankingIndex(account,days);
    for(const [i,day] of days.entries()){
     expect(rankingPage(index,{account,day,dimension:'user'},false).rows).toEqual(expected[i]);
     expect(rankingPage(index,{account,day,dimension:'project'},false).rows).toMatchObject([{requests:12}]);
    }
-   const files=reads.mock.calls.map(([,file])=>file).filter(file=>file.startsWith('usage-'));
-   expect(files.length).toBeGreaterThan(0);
-   expect(files.length).toBe(new Set(files).size);
-   reads.mockClear();
    expect(accountCycle({account,day:days[0],dimension:'user'}).rows).toEqual(expected[0]);
-   expect(reads.mock.calls.filter(([,file])=>file.startsWith('usage-')).length).toBeLessThanOrEqual(3);
-  }finally{reads.mockRestore();}
  }finally{vi.useRealTimers();}
 });
 

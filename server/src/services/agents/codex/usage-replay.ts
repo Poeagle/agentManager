@@ -1,5 +1,4 @@
 import {join} from 'node:path';
-import {accountIndex} from '../../../db/account-index.js';
 import Database from 'better-sqlite3';
 import {createHash} from 'node:crypto';
 import {closeSync, constants, fstatSync, openSync, unlinkSync} from 'node:fs';
@@ -21,8 +20,7 @@ type Receipt = {
 // their byte cursors are durable. Never attach it while waiting for remote IO.
 export function openUsageReplay(db:Database.Database, account:string, signature:string, timezone:string) {
   const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
-  const ram=accountIndex(db.name);
-  const path=ram?join(ram,'replay-'+digest(account)):db.name+'.usage-replay-'+digest(account);
+  const path=db.name+'.usage-replay-'+digest(account);
   const fd=openSync(path,constants.O_CREAT|constants.O_RDWR|constants.O_NOFOLLOW,0o600);
   try {
     const stat=fstatSync(fd);
@@ -97,7 +95,7 @@ export function openUsageReplay(db:Database.Database, account:string, signature:
         return (stage.prepare('SELECT data FROM matches').pluck().all() as string[]).map(data=>JSON.parse(data));
       },
       publish(){
-        db.prepare('INSERT OR REPLACE INTO '+(ram?'codex_usage_live':'codex_usage_records')+' SELECT * FROM usage_stage.codex_usage_records WHERE account=?').run(account);
+        db.prepare('INSERT OR REPLACE INTO codex_usage_records SELECT * FROM usage_stage.codex_usage_records WHERE account=?').run(account);
       },
       close(discard:boolean){
         try {if(attached)db.exec('DETACH DATABASE usage_stage');}

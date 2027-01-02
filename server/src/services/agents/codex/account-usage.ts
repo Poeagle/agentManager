@@ -1,7 +1,6 @@
+import {publishUsageIntervals,markPendingIntervals} from './usage-intervals.js';
 import {apiUsageHistory} from '../api-usage-history.js';
 import {engine as usageEngine} from '../usage-native.js';
-import {reopenDates,writableRecords} from './usage-partitions.js';
-import {accountIndex,accountIndexState} from '../../../db/account-index.js';
 import {recordActivity,type UsageActivity,usageProjectName,assignPeriodQuota,type QuotaHour,type Metrics} from '../../../shared/account-metrics.js';
 import {superAgentChannelNames,superAgentChannelSql} from '../../super-agent-usage.js';
 import {accountSources} from './usage-sources.js';
@@ -10,15 +9,14 @@ import {usesUsageDatabase,needsUsageHourBackfill} from './usage-storage.js';
 import {UsageIndex} from './usage-index.js';
 import {config} from '../../../config.js';
 import {usageAggregates} from './usage-aggregates.js';
-import {dailyManifest,usageCsvDirectory,USAGE_RULE_VERSION} from './usage-csv.js';
+
 import {getDb} from '../../../db/index.js';
 import {openUsageReplay,ReplayFailure} from './usage-replay.js';
 import {annotateUsageIssues,assertUsageRebuildPreserves,RetainedUsage} from './usage-rule-guard.js';
-export {USAGE_RULE_VERSION} from './usage-csv.js';
+// Increment when persisted interpretation of native usage records changes.
+export const USAGE_RULE_VERSION=8;
 import {quotaSamples} from './account-status.js';
 import {initQuotaLedger,quotaSummary} from './quota-ledger.js';
-import {liveMinuteRows,exportUsageCsv,markUsageCsvPending,projectUsageCsv,usageCsvPending} from './usage-csv-export.js';
-import {readDaily,type Manifest,csvPriceWindow,sealedRows,csvPriceEvents,readUsageCsv,csvUsageBreakdown,csvHourlyEvents,type UsageCsvSnapshot} from './usage-csv.js';
 import {allCodexEnvironments,environmentConnection,getCodexEnvironment} from './environments.js';
 import {localHome} from './account-files.js';
 import {accountCommandInput,localCommandInput} from './account-transport.js';
@@ -48,13 +46,6 @@ const pending=new Map<string,Promise<void>>();
 const hourlyPending=new Map<string,Promise<void>>();
 const controllers=new Map<string,AbortController>();
 const databaseStorage=()=>({kind:'database' as const,path:config.dbPath});
-const csvStorage=(id:string)=>({kind:'csv' as const,path:usageCsvDirectory(id)});
-function safeUsageCsv(id:string,days?:ReadonlySet<string>){try{return readUsageCsv(id,false,days,liveMinuteRows,days!==undefined);}catch{try{return readUsageCsv(id,true);}catch{return null;}}}
-function pendingUsageProjection(id:string):UsageCsvSnapshot|null|undefined {
- const pending=usageCsvPending(id);
- if(!pending)return undefined;
- try{return projectUsageCsv(id,{fromDay:pending.from_day,timezone:usageStoredTimezone(id)});}catch{return null;}
-}
 function usageHome(environment:ReturnType<typeof getCodexEnvironment>) {
  if(environment.kind!=='provider')return localHome(environment);
  const provider=runtimeProviders('codex').find(item=>item.id===environment.provider);
@@ -102,7 +93,7 @@ export function accountUsageSources(account:string|ReturnType<typeof getCodexEnv
  const environment=typeof account==='string'?getCodexEnvironment(account):account;
  const id=environment.id;
  const home=environment.kind==='account'?(environment.connection?.codexHome||'~/.codex'):usageHome(environment);
- return {environment:environment.name,history:home?[`${home.replace(/\/$/,'')}/sessions`,`${home.replace(/\/$/,'')}/archived_sessions`]:[],cache:usesUsageDatabase(getDb())?config.dbPath:usageCsvDirectory(id)};
+ return {environment:environment.name,history:home?[`${home.replace(/\/$/,'')}/sessions`,`${home.replace(/\/$/,'')}/archived_sessions`]:[],cache:config.dbPath};
 }
 const balanceGroup=(id:string)=>{try{return cachedEngineBalance(id,'upstream').groupKey??null;}catch{return null;}};
 export function usageIdentity(e:ReturnType<typeof getCodexEnvironment>){
@@ -129,8 +120,7 @@ export function initAccountUsage(){
  WHEN NEW.agent_id='codex' AND (OLD.config IS NOT NEW.config OR OLD.enabled<>NEW.enabled)
  BEGIN INSERT INTO codex_usage_config_versions VALUES(NEW.id,1) ON CONFLICT(account) DO UPDATE SET revision=revision+1; END;
  `);
- if(accountIndexState!=='ready')return;
- if(!accountIndex(db.name))initCollectorTables(db);
+ initCollectorTables(db);
  // Accounts collected before day versions have no generation marker. Seed
  // exactly once. A rebuild or a source replacement still rotates the marker.
  db.exec(`INSERT OR IGNORE INTO codex_usage_day_versions(account,day,revision)
@@ -178,8 +168,8 @@ function matchesLegacyProviderSource(id:string,stored:string,identity:string):bo
   if(old[0]!==current[0]||!current[1]||old[1]!==current[1])return false;
   if(Array.isArray(old[2])){
    const entry=old[2].find((row:unknown)=>Array.isArray(row)&&row[0]===id&&row[1]===current[1]);
-   // A verified publication can disambiguate the old multi-engine signature.
-   return !!entry&&(entry[2]===current[2]||entry[2]===null&&!usesUsageDatabase(getDb())&&dailyManifest(id)?.source===identity);
+   // Require the stored endpoint to agree before reusing the old ledger.
+   return !!entry&&entry[2]===current[2];
   }
   if(old[2]!==null||!current[2])return false;
   // Before wallet discovery a provider could publish an empty ledger with
@@ -190,7 +180,7 @@ function matchesLegacyProviderSource(id:string,stored:string,identity:string):bo
  } catch {return false;}
 }
 
-export async function collectAccountUsage(id:string,options:{rebuild?:boolean;preserveExisting?:boolean;nativeId?:string;deferExport?:boolean;resident?:boolean}={}):Promise<void>{
+export async function collectAccountUsage(id:string,options:{rebuild?:boolean;preserveExisting?:boolean;nativeId?:string;deferIntervals?:boolean;resident?:boolean}={}):Promise<void>{
  if(!options.rebuild&&!options.nativeId&&pending.has(id))return pending.get(id)!;
  while(pending.has(id))await pending.get(id)!.catch(()=>{});
  if(options.rebuild&&hourlyPending.has(id)){controllers.get('hourly:'+id)?.abort();await hourlyPending.get(id);}
@@ -246,15 +236,9 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
    const days=mode==='daily'&&lastDay&&lastDay<day?[yesterday,day]:[day];
    const repairProjection=initialized&&dedupStatus?.ready!==1&&!options.nativeId&&!rebin;
    const incremental=!options.rebuild&&!rebin&&!options.nativeId;
-   // Every cursor mutation clears this volatile generation in its transaction.
-   // A miss (including scanner restart) seeds from SQLite before any scan.
-   const bank=options.resident&&usageEngine&&incremental&&!repairProjection&&
-     mode==='daily'&&accountIndex(db.name);
-   const generationOf=()=>bank?db.prepare('SELECT token FROM account_ram.scan_generation WHERE account=?').pluck().get(id) as string|undefined:undefined;
-   let parent=generationOf();
    const readCursors=()=>db.prepare('SELECT file_id,checkpoint FROM codex_usage_file_checkpoints WHERE account=? LIMIT 20000')
     .all(id) as Array<{file_id:string;checkpoint:string}>;
-   let checkpointRows=incremental&&!repairProjection&&!parent?readCursors():[];
+   let checkpointRows=incremental&&!repairProjection?readCursors():[];
    const decode=()=>Object.fromEntries(checkpointRows.map(row=>[row.file_id,JSON.parse(row.checkpoint)]));
    let checkpoints=incremental?decode():undefined;
    const knownEvents=()=>{
@@ -292,7 +276,6 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
    if(controller.signal.aborted)throw Error('Stopped');
    phase='扫描';stageNumber++;
    let result;
-   const cursorGeneration=bank?randomUUID():undefined;
    if(targeted){
     result=await scan({target_candidates:true,target_checkpoints:Object.fromEntries(targetCheckpoints.map(row=>[row.file_id,JSON.parse(row.checkpoint)]))});
     if(result.candidates_truncated)result=await scan({known_events:knownEvents()});
@@ -306,20 +289,7 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
      result=await scan({candidate_page:true,checkpoints:replay?.checkpoints??checkpoints,replay:!!replay});
     }else{
      const page={candidate_page:true,replay:false};
-     if(parent){
-      result=await scan({...page,cursor_parent:parent,cursor_generation:cursorGeneration});
-      if(result.cursor_miss||result.more||result.inventory_ids){
-       checkpointRows=readCursors();
-       checkpoints=decode();
-       if(result.cursor_miss)result=undefined;
-      }
-     }
-     if(!result){
-      const seed=cursorGeneration&&checkpointRows.reduce((n,row)=>n+row.checkpoint.length+70,0)<=4*1024*1024;
-      result=await scan(seed?{...page,checkpoints,cursor_generation:cursorGeneration}:{...page,...scanCheckpoints(checkpoints)});
-     }
-     if(parent&&parent!==generationOf())throw Error('Stale usage scan');
-     parent=undefined;
+     result=await scan({...page,...scanCheckpoints(checkpoints)});
      if(result.changed_buckets!==undefined){
       const changed=result.changed_buckets;
       if(!Array.isArray(changed)||!changed.length||changed.length>256||
@@ -435,19 +405,16 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
    phase='提交';
    db.transaction(()=>{
     if(configVersion()!==generation)throw Error('Environment changed');
-    const writable=writableRecords(db);
     if(rotating){
-     reopenDates(db,id);
      const archive='archived:'+randomUUID();
      db.prepare('INSERT INTO codex_usage_archives VALUES(?,?,?,?)').run(id,source!.identity,archive,new Date().toISOString());
      for(const suffix of ['records','snapshots','archived_aggregates','events','status','scan_boundary','progress','ledger','dedup_status','unassigned','file_checkpoints','origins','sources','rule_versions','csv_pending','conflicts','intervals','day_versions']){
-      db.prepare('UPDATE '+(suffix==='records'?writable:'codex_usage_'+suffix)+' SET account=? WHERE account=?').run(archive,id);
+      db.prepare('UPDATE codex_usage_'+suffix+' SET account=? WHERE account=?').run(archive,id);
      }
     }
     if(!source||rotating)db.prepare('INSERT OR REPLACE INTO codex_usage_sources VALUES(?,?)').run(id,identity);
     if(options.rebuild){
-     if(accountIndex(db.name))db.prepare('DELETE FROM usage_partitions WHERE account=?').run(id);
-     db.prepare('DELETE FROM '+writable+' WHERE account=?').run(id);
+     db.prepare('DELETE FROM codex_usage_records WHERE account=?').run(id);
      for(const table of ['codex_usage_snapshots','codex_usage_archived_aggregates','codex_usage_events','codex_usage_status','codex_usage_scan_boundary','codex_usage_progress','codex_usage_ledger','codex_usage_dedup_status','codex_usage_unassigned','codex_usage_file_checkpoints'])db.prepare(`DELETE FROM ${table} WHERE account=?`).run(id);
      db.prepare('INSERT OR REPLACE INTO codex_usage_sources VALUES(?,?)').run(id,identity);
     }
@@ -459,10 +426,8 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
      db.prepare('DELETE FROM codex_usage_archived_aggregates WHERE account=?').run(id);
      db.prepare('DELETE FROM codex_usage_events WHERE account=?').run(id);
     }
-    if(rebin)reopenDates(db,id);
-    else if(repairProjection)reopenDates(db,id,new Set(result.events.map((event:{day:string})=>event.day)));
     replay?.publish();
-    const record=db.prepare(rebin?'INSERT INTO '+writable+'(account,event_id,seen_day,timezone) VALUES(?,?,?,?) ON CONFLICT(account,event_id) DO UPDATE SET seen_day=excluded.seen_day,timezone=excluded.timezone':'INSERT INTO codex_usage_event_ids(account,event_id,day,timezone) VALUES(?,?,?,?)');
+    const record=db.prepare(rebin?'INSERT INTO codex_usage_records(account,event_id,seen_day,timezone) VALUES(?,?,?,?) ON CONFLICT(account,event_id) DO UPDATE SET seen_day=excluded.seen_day,timezone=excluded.timezone':'INSERT INTO codex_usage_event_ids(account,event_id,day,timezone) VALUES(?,?,?,?)');
     for(const event of events)for(let i=0;i<event.keys.length;i+=32)record.run(id,event.keys.subarray(i,i+32),event.day,timezone);
     const insert=db.prepare('INSERT OR REPLACE INTO codex_usage_events VALUES(?,?,?,?,?,?,?)');
     for(const row of result.rows){
@@ -491,8 +456,6 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
      const save=db.prepare('INSERT OR REPLACE INTO codex_usage_file_checkpoints VALUES(?,?,?)');
      for(const [key,value] of nextCheckpoints)save.run(id,key,JSON.stringify(value));
     }
-    if(cursorGeneration&&result.cursor_generation===cursorGeneration&&!more&&!result.events_truncated)
-     db.prepare('INSERT OR REPLACE INTO account_ram.scan_generation VALUES(?,?)').run(id,cursorGeneration);
     if(result.conflicts?.length){
      const save=db.prepare('INSERT OR IGNORE INTO codex_usage_conflicts VALUES(?,unhex(?),?,?)');
      for(const {key,tokens} of result.conflicts)save.run(id,key,JSON.stringify(tokens),new Date().toISOString());
@@ -501,8 +464,8 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
     if(options.rebuild||rebin||repairProjection||!initialized)invalidate.run(id,'*',randomUUID());
     else for(const day of requestsPerDay.keys())invalidate.run(id,day,randomUUID());
     const firstChangedDay=events.map(event=>event.day).sort()[0];
-    if(options.deferExport&&(options.rebuild||rebin||missedDays||mode==='full'))markUsageCsvPending(id,'0001-01-01');
-    else if(firstChangedDay&&(options.deferExport||options.nativeId||more||firstChangedDay<previousDay))markUsageCsvPending(id,firstChangedDay);
+    if(options.deferIntervals&&(options.rebuild||rebin||missedDays||mode==='full'))markPendingIntervals(id,'0001-01-01');
+    else if(firstChangedDay&&(options.deferIntervals||options.nativeId||more||firstChangedDay<previousDay))markPendingIntervals(id,firstChangedDay);
     if(options.nativeId)return;
     db.prepare('INSERT INTO codex_usage_dedup_status(account,ready) VALUES(?,?) ON CONFLICT(account) DO UPDATE SET ready=excluded.ready').run(id,!result.events_truncated&&(!repairProjection||!more)&&(mode==='full'||dedupStatus?.ready===1)?1:0);
     if(options.rebuild)db.prepare('UPDATE codex_usage_dedup_status SET hour_backfilled=1 WHERE account=?').run(id);
@@ -529,8 +492,8 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
    })();
    if(more&&incremental){Object.assign(checkpoints!,result.checkpoints);continue;}
    const rebuild=!!options.rebuild||rebin||missedDays||mode==='full';
-   phase='发布 CSV';
-   if(!options.nativeId&&!options.deferExport)exportUsageCsv(id,{rebuild});
+   phase='更新额度区间';
+   if(!options.nativeId&&!options.deferIntervals)publishUsageIntervals(id,{rebuild});
    if(options.nativeId&&(result.errors||result.partial||result.events_truncated))throw Error('最后的账号用量不完整，原始历史已保留');
    break;
    }
@@ -654,13 +617,7 @@ function referencePrice(model:string|null,tier:string|null,tokens:Record<string,
  return {...cost,usd_references:[{model:reference,reason,amount:cost.amount,requests:1}]};
 }
 // Only the closed part of a verified append can seed tiered pricing.
-// Each entry is owned by the same bounded CSV prefix as the hourly fold.
-type PriceFold={
- token:string;closed:unknown[][];tariffs:string;paths:Map<string,string>;
- daily:Map<string,OfficialApiEstimate>;hourly:Map<string,OfficialApiEstimate>;
-};
-const priceFolds=new WeakMap<object,PriceFold>();
-function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string,any>>,directoryFor:(path:string)=>{cwd:string},csv?:UsageCsvSnapshot){
+function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string,any>>,directoryFor:(path:string)=>{cwd:string}){
  const hourly=new Map<string,OfficialApiEstimate>();
  const estimates=new Map<string,OfficialApiEstimate>(),tieredModels=new Map<string,Set<string|null>>();
  const now=Date.now(),rateAt=new Date(now).toISOString();
@@ -693,40 +650,9 @@ function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string
   const models=[...tieredModels.keys()],placeholders=models.map(()=>'?').join(',');
   const query=getDb().prepare(`SELECT day,hour,cwd,model,tier,tokens,at FROM codex_usage_dedup_events WHERE account=? ${subscription?"AND provider IS NOT 'native'":''} AND model IN (${placeholders}) AND day IN (SELECT value FROM json_each(?))`);
   const dates=new Set<string>(rows.map(r=>r.day));
-  // Mixed flat and tiered speeds have a pre-priced daily subtotal. Keep
-  // those, provider pricing and historical imports on the exact full pass.
-  const candidate=csv&&dates.size===1&&dates.has(csv.day)&&!pricing&&models.every(model=>officialApiCatalog(model)==='openai')&&
-   rows.every(row=>!tieredModels.has(row.model)||tieredModels.get(row.model)!.has(row.tier))
-    ?csvPriceWindow(csv,id,liveMinuteRows):undefined;
-  // A filtered stream cannot reuse offsets from the unfiltered minute list.
-  const window=subscription&&candidate?.rows.some(row=>row[8]==='native')?undefined:candidate;
-  const tariffs=window?JSON.stringify([...tieredModels].map(([model,tiers])=>
-    [model,[...tiers].map(tier=>[tier,officialApiBands('openai',model,tier,now)])])):'';
-  const last=window&&priceFolds.get(window.owner);
-  const prior=window&&last&&last.token===window.parent&&last.tariffs===tariffs&&
-    sealedRows(window.rows,last.closed).reuse&&[...last.paths].every(([path,cwd])=>directoryFor(path).cwd===cwd)?last:undefined;
-  let position=prior?.closed.length??0;
-  const paths=new Map(prior?.paths);
-  const daily=new Map<string,OfficialApiEstimate>();
-  if(prior){
-   for(const [k,v] of prior.daily){
-    const copy={...v,coverage:{...v.coverage,total:estimates.get(k)!.coverage.total}};
-    daily.set(k,copy);
-    estimates.set(k,copy);
-   }
-   for(const [k,v] of prior.hourly)hourly.set(k,{...v,coverage:{...v.coverage}});
-  }
-  function seal(){
-   if(!window||paths.size>512||daily.size+hourly.size>2048||tariffs.length>65536)return;
-   const copy=(source:Map<string,OfficialApiEstimate>)=>new Map([...source].map(([k,v])=>
-    [k,{...v,coverage:{...v.coverage}}] as const));
-   priceFolds.set(window.owner,{token:window.token,closed:window.rows.slice(0,window.closed),
-    tariffs,paths,daily:copy(daily),hourly:copy(hourly)});
-  }
-  const events=csv&&csvPriceEvents(csv,id,dates,liveMinuteRows,position,subscription)||query.iterate(id,...models,JSON.stringify([...dates])) as Iterable<{
+  const events=query.iterate(id,...models,JSON.stringify([...dates])) as Iterable<{
     day:string;hour:string|null;cwd:string;model:string;tier:string|null;tokens:string;at:string|null}>;
   for(const event of events){
-   if(window&&position++===window.closed)seal();
    if(!event.model||!tieredModels.has(event.model))continue;
    const needsDailyPrice=tieredModels.get(event.model)?.has(event.tier);
    const tokens=typeof event.tokens==='string'?JSON.parse(event.tokens):event.tokens;
@@ -735,14 +661,9 @@ function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string
    const catalog=officialApiCatalog(event.model);
    const dailyKey=key(event.day,cwd,event.model);
    const estimate=estimates.get(dailyKey);
-   if(window&&position<=window.closed){
-    paths.set(event.cwd,cwd);
-    if(estimate)daily.set(dailyKey,estimate);
-   }
    const at=catalog==='deepseek'?event.at:rateAt;
    const model=catalog==='deepseek'&&at?referenceModel(event.model,at):event.model;
    const cost=catalog&&at?officialApiCost(catalog,model,at,tokens,event.tier):null;
-   // Historical CSV rows may combine many short requests in one hour.
    // Reuse the same raw receipt pass as the daily context-band estimates.
    const bucket=JSON.stringify([event.day,event.hour,cwd,event.model]);
    const period=hourly.get(bucket)??blank();
@@ -753,9 +674,8 @@ function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string
    if(estimate&&cost)addOfficialApiEstimate(estimate,cost,1);
    else if(estimate)estimate.breakdown.reasoning=null;
   }
-  if(window&&position===window.closed)seal();
  }
- // Reprice only affected account-days. The request counters, not a CSV
+ // Reprice only affected account-days. The request counters, not a daily
  // subtotal, determine the long-context band. Never change the recorded model.
  const referenceDays=new Set<string>();
  if(getCodexEnvironment(id).kind!=='provider'&&!pricing&&
@@ -772,7 +692,7 @@ function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string
    const sql=getDb().prepare(`SELECT day,hour,cwd,model,tier,tokens FROM codex_usage_dedup_events
     WHERE account=? ${subscription?"AND provider IS NOT 'native'":''} AND day IN (SELECT value FROM json_each(?)) AND (model IS NULL OR model='' OR model=?)`);
    const spark=apiTariffAt('openai',sparkModel,now)?'':sparkModel;
-   const events=csv&&csvPriceEvents(csv,id,referenceDays,liveMinuteRows,0,subscription)||sql.iterate(id,JSON.stringify([...referenceDays]),spark) as Iterable<{
+   const events=sql.iterate(id,JSON.stringify([...referenceDays]),spark) as Iterable<{
      day:string;hour:string|null;cwd:string;model:string|null;tier:string|null;tokens:string}>;
    for(const event of events){
     if(event.model&&event.model!==spark)continue;
@@ -843,20 +763,7 @@ const inUsageDateRange = (day: string, { from, to }: UsageDateRange) =>
  (!from || day >= from) && (!to || day <= to);
 
 export const usageResponseRowLimit = 5000;
-function readUsageInput(id: string,days?:ReadonlySet<string>,preview?:Manifest) {
- if(usesUsageDatabase(getDb()))return {csv:null,published:true,sqlDays:days};
- const projected=preview?undefined:pendingUsageProjection(id);
- const csv=preview?readDaily(preview,days,liveMinuteRows,days!==undefined):
-   projected===undefined?safeUsageCsv(id,days):projected;
- // The native home survives a switch from managed API credentials to ChatGPT.
- // Keep API receipts in storage for historical key reconciliation only.
- if(csv&&id==='native'&&cachedEngineBalance(id).auth_mode!=='api'){
-  csv.history=csv.history.filter(row=>row[8]!=='native');
-  csv.current=csv.current.filter(row=>row[8]!=='native');
- }
- return {csv,published:projected===undefined};
-}
-type UsageInput = ReturnType<typeof readUsageInput> & {deferQuota?:boolean};
+type UsageInput = {sqlDays?:ReadonlySet<string>;deferQuota?:boolean};
 
 export function unavailableUsage(timezone=usageTimezone()){
  return {storage:databaseStorage(),initialized:false,checked_at:null,error:null,partial:true,progress:null,timezone,credit_rate_date:creditRateDate(),rows:[]};
@@ -870,8 +777,6 @@ export function cachedAccountUsage(id:string,input?:UsageInput,range:UsageDateRa
  const status=db.prepare('SELECT checked_at,error,partial FROM codex_usage_status WHERE account=?').get(id) as {checked_at:string|null;error:string|null;partial:number}|undefined;
  const rule=db.prepare('SELECT version,state,reason FROM codex_usage_rule_versions WHERE account=?').get(id) as {version:number;state:string;reason:string|null}|undefined;
  const ruleWarning=!rule||rule.version!==USAGE_RULE_VERSION?'统计规则已更新，历史缓存等待校验':rule.state==='retained'?`已保留旧账（${rule.reason}）`:rule.state==='blocked'?`历史缓存无法完整核对（${rule.reason||'原因未知'}），已保留旧数据；部分估算可能使用旧规则`:rule.state==='ready_partial'?'历史部分记录不可读取；已核对的数据已按新规则更新':rule.state==='pending'?'正在校验统计规则和历史缓存':null;
- const {csv,published}=input??readUsageInput(id);
- const fileBreakdown=status?.checked_at?csvUsageBreakdown(id,status.checked_at,timezone,csv):null;
  const directoryFor=usageDirectoryPresenter();
  const subscription=id==='native'&&cachedEngineBalance(id).auth_mode!=='api';
  // Only the collector can advance a day revision. Bound both the aggregate
@@ -879,9 +784,9 @@ export function cachedAccountUsage(id:string,input?:UsageInput,range:UsageDateRa
  const aggregates=()=>input?.sqlDays?[...input.sqlDays].flatMap(date=>
    usageAggregates(id,date,new Date(Date.parse(date+'T00:00:00Z')+86400000).toISOString().slice(0,10),subscription)
  ):usageAggregates(id,null,null,subscription);
- const breakdown=(fileBreakdown??aggregates().map(row=>{const tokens=JSON.parse(row.tokens);return {...row,...tokens,requests:tokens.requests??1};}))
+ const breakdown=(aggregates().map(row=>{const tokens=JSON.parse(row.tokens);return {...row,...tokens,requests:tokens.requests??1};}))
   .filter(row=>inUsageDateRange(row.day,range)).map(row=>({...row,cwd:directoryFor(row.cwd).cwd}));
- const officialApi=officialApiEstimates(id,timezone,breakdown,directoryFor,fileBreakdown&&csv?csv:undefined);
+ const officialApi=officialApiEstimates(id,timezone,breakdown,directoryFor);
  const groups=new Map<string,Record<string,any>>();for(const row of breakdown){const key=JSON.stringify([row.day,row.cwd]);let group=groups.get(key);if(!group){group={day:row.day,cwd:row.cwd,...Object.fromEntries(tokenFields.map(k=>[k,row[k]??null]))};groups.set(key,group);}else for(const k of tokenFields)group[k]=group[k]==null||row[k]==null?null:group[k]+row[k];}
  const dayRows=[...groups.values()].sort((a,b)=>b.day.localeCompare(a.day)||a.cwd.localeCompare(b.cwd)).slice(0,rowLimit+1);
  const apiRows=accountRequestEventEstimates(id,new Set(dayRows.map(row=>row.day)),directoryFor);
@@ -909,14 +814,13 @@ export function cachedAccountUsage(id:string,input?:UsageInput,range:UsageDateRa
   }
  }
  const boundary=db.prepare('SELECT started_at FROM codex_usage_scan_boundary WHERE account=?').pluck().get(id) as string|undefined;
- const meter=fileBreakdown&&published&&csv?.source===usageIdentity(environment)?csv.meter:undefined;
- const observed=usesUsageDatabase(db)?db.prepare('SELECT hour,value FROM usage_legacy_hours WHERE account=? AND source IS ? AND timezone=? ORDER BY hour').raw().all(id,source?.identity??null,timezone) as unknown[][]:csv?.observed;
- const summary=meter??quotaSummary(id,timezone,usageIdentity(environment),()=>quotaSamples(id),boundary??null,observed,status?.checked_at);
+ const observed=usesUsageDatabase(db)?db.prepare('SELECT hour,value FROM usage_legacy_hours WHERE account=? AND source IS ? AND timezone=? ORDER BY hour').raw().all(id,source?.identity??null,timezone) as unknown[][]:undefined;
+ const summary=quotaSummary(id,timezone,usageIdentity(environment),()=>quotaSamples(id),boundary??null,observed,status?.checked_at);
  const {range:quota_range}=summary;
  const quota_hours=summary.hours.filter(sample=>inUsageDateRange(sample.hour.slice(0,10),range));
  const progress=db.prepare('SELECT data FROM codex_usage_progress WHERE account=?').get(id) as {data:string}|undefined;
  const initialized=!!db.prepare('SELECT account FROM codex_usage_snapshots WHERE account=? AND initialized=1').get(id);
- const report={quota_basis:"period",quota_segments:summary.segments,storage:fileBreakdown!==null&&published?csvStorage(id):databaseStorage(),initialized,checked_at:status?.checked_at??null,quota_range,quota_hours,error:ruleWarning??(quota_range.identity_changes?'历史目录存在多个登录身份，按来源保留用量，停止项目额度分摊':null)??status?.error??(timezone_pending?'正在按本地时间重建历史统计':unassigned?'部分历史原始日志缺失，已保留用量但无法按本地日期归属':null),partial:!!quota_range.identity_changes||!!ruleWarning||status?.partial!==0||dayRows.length>rowLimit||!!timezone_pending||!!unassigned,timezone_pending,unassigned,progress:progress?{...JSON.parse(progress.data),history_state:rule?.state??'pending',history_error:rule?.reason??null,collection_error:status?.error??null}:null,timezone,credit_rate_date:creditRateDate(),usd_rate_date:officialApi.rateDate??'未提供',rows:dayRows.slice(0,rowLimit).map(row=>{
+ const report={quota_basis:"period",quota_segments:summary.segments,storage:databaseStorage(),initialized,checked_at:status?.checked_at??null,quota_range,quota_hours,error:ruleWarning??(quota_range.identity_changes?'历史目录存在多个登录身份，按来源保留用量，停止项目额度分摊':null)??status?.error??(timezone_pending?'正在按本地时间重建历史统计':unassigned?'部分历史原始日志缺失，已保留用量但无法按本地日期归属':null),partial:!!quota_range.identity_changes||!!ruleWarning||status?.partial!==0||dayRows.length>rowLimit||!!timezone_pending||!!unassigned,timezone_pending,unassigned,progress:progress?{...JSON.parse(progress.data),history_state:rule?.state??'pending',history_error:rule?.reason??null,collection_error:status?.error??null}:null,timezone,credit_rate_date:creditRateDate(),usd_rate_date:officialApi.rateDate??'未提供',rows:dayRows.slice(0,rowLimit).map(row=>{
 
   const key=JSON.stringify([row.day,row.cwd]);
   const estimate=estimates.get(key);
@@ -961,14 +865,13 @@ export async function backfillUsageHours(id:string):Promise<void>{
     if(usageIdentity(getCodexEnvironment(id))!==identity)return;
     db.transaction(()=>{
      db.prepare("INSERT OR REPLACE INTO codex_usage_day_versions VALUES(?,'*',?)").run(id,randomUUID());
-     reopenDates(db,id,new Set(resolved.events.map(event=>event.day)));
-     const update=db.prepare('UPDATE '+writableRecords(db)+' SET hour=? WHERE account=? AND event_id=unhex(?) AND day=? AND hour IS NULL');
+     const update=db.prepare('UPDATE codex_usage_records SET hour=? WHERE account=? AND event_id=unhex(?) AND day=? AND hour IS NULL');
      for(const event of resolved.events){if(typeof event.key==='string'&&/^[a-f0-9]{64}$/.test(event.key)&&typeof event.day==='string'&&typeof event.hour==='string'&&/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):00:00(?:Z|[+-]\d{2}:\d{2})$/.test(event.hour)&&event.hour.startsWith(event.day))update.run(event.hour,id,event.key,event.day);}
      if(!data.more&&data.inventory_complete)db.prepare('UPDATE codex_usage_dedup_status SET hour_backfilled=1 WHERE account=?').run(id);
     })();
     if(!data.more)break;
    }
-   exportUsageCsv(id,{rebuild:true});
+   publishUsageIntervals(id,{rebuild:true});
   }catch{/* Keep original totals; a later scheduled pass may retry. */}
   finally{controllers.delete('hourly:'+id);}
  })();hourlyPending.set(id,task);try{await task;}finally{hourlyPending.delete(id);}
@@ -1004,7 +907,7 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sam
  const billingDay=(at:number)=>official?deepseekDay(at):usageDay(at,timezone);
  const today=emptyApiCost(),todayDate=billingDay(Date.now()),ambiguousTimes=new Set<string>();
  const basis=single&&getCodexEnvironment(ids[0]).kind!=='provider'?'subscription':'credits';
- let storage:ReturnType<typeof databaseStorage>|ReturnType<typeof csvStorage>=databaseStorage();
+ const storage=databaseStorage();
  let singleAccountUsage:ReturnType<typeof cachedAccountUsage>|undefined;
  const db=getDb(),events=new UsageIndex<GroupEvent|null>(),legacy=new UsageIndex<{key:string;event:GroupEvent;unassigned?:boolean}>(),aliases=new UsageIndex<string|null>();
  let partial=false,index=0;const checked:string[]=[],unassignedEvents=new UsageIndex<GroupEvent|null>();
@@ -1029,17 +932,13 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sam
   const environment=getCodexEnvironment(id),home=homeFor(environment),group=balanceGroup(id),providerId=wallet?cachedEngineBalance(id).providerId:undefined;
   if(wallet&&!providerId){partial=true;continue;}
   if(wallet&&(!home||all.some(other=>{const otherHome=homeFor(other);return other.id!==id&&!!otherHome&&canonical(otherHome)===canonical(home)&&(!group||balanceGroup(other.id)!==group);}))){partial=true;continue;}
-  const input=single?(prepared?.input??readUsageInput(id)):undefined;
+  const input=single?prepared?.input:undefined;
   const snapshot=single&&prepared?prepared.day:cachedAccountUsage(id,input,range,rowLimit);
   if(single)singleAccountUsage=snapshot;
   const ready=db.prepare('SELECT ready FROM codex_usage_dedup_status WHERE account=?').get(id) as {ready:number}|undefined;
   if(!snapshot.initialized||!ready?.ready||snapshot.timezone!==timezone){partial=true;continue;}if(snapshot.partial)partial=true;if(snapshot.checked_at)checked.push(snapshot.checked_at);
-  // CSV buckets lose provider, exact time and per-request pricing bands. API
-  // reports need the same individual receipts as accountRequestEventEstimates.
-  const fileRows=input&&snapshot.checked_at&&!currency?csvHourlyEvents(id,snapshot.checked_at,timezone,input.csv):null;
-  if(fileRows!==null&&input?.published)storage=csvStorage(id);
   const dates=input?.sqlDays;
-  const rows=fileRows??db.prepare('SELECT event_key,day,hour,at,cwd,model,tier,provider,tokens FROM codex_usage_dedup_events WHERE account=?'+
+  const rows=db.prepare('SELECT event_key,day,hour,at,cwd,model,tier,provider,tokens FROM codex_usage_dedup_events WHERE account=?'+
    (dates?' AND day IN (SELECT value FROM json_each(?))':'')).iterate(id,...(dates?[JSON.stringify([...dates])]:[])) as Iterable<GroupEvent&{event_key:string}>;
   const route=environment.provider??id;
   for(const {event_key,...raw} of rows){
@@ -1130,7 +1029,7 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sam
 const quotaGaps=new WeakMap<object,Set<string>>();
 // Only reuse rows from the exact source, pricing rules, project map and
 // local day. A generation change invalidates all dates, including deletions.
-export function buildAccountUsageReports(id:string,rowLimit:number,previous?:import('./usage-reports.js').ReportResult,preview?:Manifest,
+export function buildAccountUsageReports(id:string,rowLimit:number,previous?:import('./usage-reports.js').ReportResult,
  shared?:import('./subscription-report.js').SubscriptionReport){
  const db=getDb(),timezone=usageStoredTimezone(id);
  const versions=db.prepare('SELECT day,revision FROM codex_usage_day_versions WHERE account=?').all(id) as {day:string;revision:string}[];
@@ -1166,24 +1065,14 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
  if(state?.checked_at)changed.add(usageDay(Date.parse(state.checked_at),timezone));
  const dates=[...changed].filter(d=>/^\d{4}-\d{2}-\d{2}$/.test(d));
  const partialRead=reuse&&dates.length<=32;
- let input=readUsageInput(id,partialRead?new Set(dates):undefined,preview);
- const sql=usesUsageDatabase(db);
- const published=!!(stable&&input.published&&(sql||input.csv&&input.csv.timezone===timezone&&
-   input.csv.checkpoint===state.checked_at&&input.csv.source===usageIdentity(getCodexEnvironment(id))));
- // A failed validation after selecting days must fall back to unfiltered input.
- if(partialRead&&!published)input=readUsageInput(id,undefined,preview);
+ const published=!!stable;
  const incremental=partialRead&&published;
- if(incremental&&input.csv){
-   const dirty=(row:unknown[])=>changed.has(String(row[0]));
-   input.csv.history=input.csv.history.filter(dirty);
-   input.csv.current=input.csv.current.filter(dirty);
- }
- const deferred={...input,deferQuota:true};
+ const deferred={sqlDays:incremental?new Set(dates):undefined,deferQuota:true};
  const day=cachedAccountUsage(id,deferred,{},rowLimit);
  const prepared={input:deferred,day,filtered:false};
  const hour=cachedGroupUsage([id],'hour',true,{},rowLimit,prepared);
  if(prepared.filtered){
-   // Daily CSV aggregates lose both provider identity and exact rotation time.
+   // Daily aggregates lose both provider identity and exact rotation time.
    const filtered=cachedGroupUsage([id],'day',true,{},rowLimit,prepared);
    return {day:{...day,...filtered,api_pricing:filtered.api_pricing},hour,revisions:undefined,source_tokens:undefined};
  }
@@ -1240,7 +1129,7 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
  const total=day.rows.reduce((n,r)=>n+(r.tokens.total_tokens??NaN),0);
  // Check the final merged rows, including reused dates. Never redistribute
  // a mismatch across the visible projects to force the totals to agree.
- const storage=sql?'database':'csv';
+ const storage='database';
  const reusable=published&&day.initialized&&hour.initialized&&day.storage.kind===storage&&hour.storage.kind===storage&&
    day.rows.length<rowLimit&&hour.rows.length<rowLimit&&!('unassigned' in day&&day.unassigned)&&
    'quota_range' in day&&!day.quota_range.identity_changes&&Number.isSafeInteger(total)&&
@@ -1287,7 +1176,7 @@ export function buildAccountUsageReports(id:string,rowLimit:number,previous?:imp
 
 /** Re-read with the current rule version, replacing only a proven superset of
  * the existing cache. A failed check retains all old data and retries later. */
-export async function refreshUsageRules(id:string,deferExport=false):Promise<void>{
+export async function refreshUsageRules(id:string,deferIntervals=false):Promise<void>{
  const db=getDb();
  const current=db.prepare('SELECT version,state,retry_at,reason FROM codex_usage_rule_versions WHERE account=?').get(id) as {version:number;state:string;retry_at:string|null;reason:string|null}|undefined;
  // Re-evaluate pre-diagnostic blocks once. New failures carry a phase or
@@ -1295,7 +1184,7 @@ export async function refreshUsageRules(id:string,deferExport=false):Promise<voi
  const legacy=current?.state==='blocked'&&['无法完整扫描或验证原始历史','历史请求的归属或 Token 与缓存不一致'].includes(current.reason??'');
  if(!legacy&&current?.version===USAGE_RULE_VERSION&&(current.state==='ready'||['blocked','ready_partial','retained'].includes(current.state)&&current.retry_at&&Date.parse(current.retry_at)>Date.now()))return;
  db.prepare("INSERT OR REPLACE INTO codex_usage_rule_versions(account,version,state,retry_at,reason) VALUES(?,?,'pending',NULL,NULL)").run(id,USAGE_RULE_VERSION);
- try{await collectAccountUsage(id,{rebuild:true,preserveExisting:true,deferExport});}
+ try{await collectAccountUsage(id,{rebuild:true,preserveExisting:true,deferIntervals});}
  catch(error){
   const reason=error instanceof Error?error.message:'历史校验中断';
   db.prepare('INSERT OR REPLACE INTO codex_usage_rule_versions(account,version,state,retry_at,reason) VALUES(?,?,?,?,?)')

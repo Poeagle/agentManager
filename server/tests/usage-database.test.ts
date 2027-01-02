@@ -1,3 +1,12 @@
+import { createHash } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import {
+  encodeCsv,
+  usageCsvDirectory,
+  receiptColumns,
+  archiveTables,
+} from '../src/services/agents/codex/usage-csv.js';
+import { publishUsageIntervals } from '../src/services/agents/codex/usage-intervals.js';
 import { splitStatistics } from '../src/db/statistics-database.js';
 import { afterEach, expect, it } from 'vitest';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -6,10 +15,6 @@ import { createTestDatabase } from './helpers/database.js';
 import { closeDb, getDb, initDb } from '../src/db/index.js';
 import { initAccountUsage } from '../src/services/agents/codex/account-usage.js';
 import { initAccountStatus } from '../src/services/agents/codex/account-status.js';
-import { startUsageArchive } from '../src/services/agents/codex/usage-archive.js';
-import { dailyManifest, usageCsvDirectory } from '../src/services/agents/codex/usage-csv.js';
-import { stageQuotaSample } from '../src/services/agents/codex/usage-archive-data.js';
-import { exportUsageCsv } from '../src/services/agents/codex/usage-csv-export.js';
 let fixture: ReturnType<typeof createTestDatabase>;
 afterEach(() => fixture?.cleanup());
 const day = '2025-01-03',
@@ -57,35 +62,87 @@ function legacy(shards = 0) {
   );
   db.prepare('INSERT INTO codex_usage_file_checkpoints VALUES(?,?,?)').run(account, 'f', '{"offset":10}');
   const before = db.prepare('SELECT * FROM codex_usage_records').all();
-  startUsageArchive();
-  const root = usageCsvDirectory(account),
-    part = join(root, dailyManifest(account)!.dates[day].usage);
-  stageQuotaSample([account, 'i', 'fixture@example.invalid', day + 'T12:02:00.000Z', 1900000000, 16]);
+  // Construct a v3 source independently of the current SQLite writer.
+  const root = usageCsvDirectory(account);
+  mkdirSync(root, { recursive: true });
+  const hash = (data: string) => createHash('sha256').update(data).digest('hex');
+  const partFile = (prefix: string, columns: string[], rows: unknown[][]) => {
+    const body = encodeCsv(columns, rows),
+      name = prefix + '-' + hash(body) + '.csv';
+    writeFileSync(join(root, name), body);
+    return name;
+  };
+  const state = partFile(
+    'state',
+    ['relation', 'fields'],
+    [['codex_usage_file_checkpoints', ['f', '{"offset":10}']]],
+  );
+  const rows = db
+    .prepare('SELECT ' + receiptColumns.slice(1).join(',') + ' FROM codex_usage_records')
+    .raw()
+    .all() as unknown[][];
+  const usage = partFile(
+    'usage-' + day,
+    receiptColumns,
+    rows.map((row) => [at, ...row.map((v) => (Buffer.isBuffer(v) ? { hex: v.toString('hex') } : v))]),
+  );
+  const quota = partFile(
+    'quota-' + day,
+    ['kind', 'at', 'used', 'reset', 'email', 'identity'],
+    [['sample', at, 15, 1900000000, 'fixture@example.invalid', 'i']],
+  );
+  const manifest = {
+    account,
+    version: 3,
+    state,
+    source: 'i',
+    timezone: 'UTC',
+    day,
+    dates: { [day]: { usage, quota } },
+  };
+  writeFileSync(
+    join(root, 'manifest.json'),
+    JSON.stringify({ ...manifest, digest: hash(JSON.stringify(manifest)) }),
+  );
+  const inbox = join(root, '..', 'pending');
+  mkdirSync(inbox);
+  const pending = encodeCsv(
+    ['account', 'identity', 'email', 'at', 'reset', 'used'],
+    [[account, 'i', 'fixture@example.invalid', day + 'T12:02:00.000Z', 1900000000, 16]],
+  );
+  writeFileSync(join(inbox, hash(pending) + '.csv'), pending);
+  const part = join(root, usage);
+  db.exec(`CREATE TABLE codex_csv_accounts(account TEXT PRIMARY KEY); INSERT INTO codex_csv_accounts VALUES('native');
+    DROP VIEW codex_usage_event_ids; DROP VIEW codex_usage_dedup_events;`);
+  for (const table of archiveTables) db.exec('DROP TABLE ' + table);
   closeDb();
   return { root, part, before };
 }
-it.each([0, 2])('imports the committed ledger and pending minute and resumes from SQLite alone (%i shards)', async (shards) => {
-  const { root, part, before } = legacy(shards);
-  const { startUsageDatabase } = await import('../src/services/agents/codex/usage-database.js');
-  await initDb(startUsageDatabase);
-  expect(existsSync(part)).toBe(false);
-  const assertSql = () => {
-    const db = getDb();
-    expect(db.prepare('SELECT * FROM codex_usage_records WHERE at=?').all(at)).toEqual(before);
-    expect(db.prepare('SELECT used FROM codex_quota_samples ORDER BY checked_at').pluck().all()).toEqual([
-      15, 16,
-    ]);
-    expect(db.prepare('SELECT checkpoint FROM codex_usage_file_checkpoints').pluck().get()).toBe(
-      '{"offset":10}',
-    );
-  };
-  assertSql();
-  exportUsageCsv('native', { scheduled: true });
-  expect(existsSync(join(root, 'manifest.json'))).toBe(false);
-  closeDb();
-  await initDb(startUsageDatabase);
-  assertSql();
-});
+it.each([0, 2])(
+  'imports the committed ledger and pending minute and resumes from SQLite alone (%i shards)',
+  async (shards) => {
+    const { root, part, before } = legacy(shards);
+    const { startUsageDatabase } = await import('../src/services/agents/codex/usage-database.js');
+    await initDb(startUsageDatabase);
+    expect(existsSync(part)).toBe(false);
+    const assertSql = () => {
+      const db = getDb();
+      expect(db.prepare('SELECT * FROM codex_usage_records WHERE at=?').all(at)).toEqual(before);
+      expect(db.prepare('SELECT used FROM codex_quota_samples ORDER BY checked_at').pluck().all()).toEqual([
+        15, 16,
+      ]);
+      expect(db.prepare('SELECT checkpoint FROM codex_usage_file_checkpoints').pluck().get()).toBe(
+        '{"offset":10}',
+      );
+    };
+    assertSql();
+    publishUsageIntervals('native');
+    expect(existsSync(join(root, 'manifest.json'))).toBe(false);
+    closeDb();
+    await initDb(startUsageDatabase);
+    assertSql();
+  },
+);
 it('rejects corrupt historical input atomically and retries without losing files', async () => {
   const { part } = legacy(),
     data = readFileSync(part);
