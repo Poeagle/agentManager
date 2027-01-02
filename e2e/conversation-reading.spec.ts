@@ -476,7 +476,7 @@ test('conversation controls share the project toolbar and rich content remains n
     await expect(report.locator('p').first()).toHaveCSS('font-weight', '400');
     const tableFont = await report.locator('td').first().evaluate(el => getComputedStyle(el).fontFamily);
     for (const text of [
-      report.locator('p').first(), report.locator('blockquote p'), report.locator('h2'),
+      report.locator('p').first(), report.locator('blockquote p'), report.locator('h2'), report.locator('th').first(),
       area.locator('[data-chat-message-id="phone-list"] li').first(),
       mine.locator('.session-chat-user-text'), editor.locator('.session-chat-editor'),
     ]) {
@@ -645,7 +645,8 @@ test('conversation controls share the project toolbar and rich content remains n
     context.fillRect(0, 0, 1, 1);
     return Array.from(context.getImageData(0, 0, 1, 1).data);
   })).toEqual([0, 0, 0, 0]);
-  await expect(tableHeader).toHaveCSS('font-family', await tableCell.evaluate(el => getComputedStyle(el).fontFamily));
+  await expect(tableHeader).toHaveCSS('font-family', await prose.evaluate(el => getComputedStyle(el).fontFamily));
+  await expect(tableHeader).toHaveCSS('line-height', '24px');
   await expect(tableCell).toHaveCSS('font-family', /Inter Variable/);
   await expect(prose).toHaveCSS('font-kerning', 'normal');
   const editor = chat.locator('.session-chat-editor');
@@ -663,11 +664,11 @@ test('conversation controls share the project toolbar and rich content remains n
   const emphasis = feed.locator('.conversation-markdown p strong').filter({hasText:'重点说明'}).first();
   const emphasizedNumber = feed.locator('table td strong').filter({hasText:'76'}).first();
   await setFont('人文阅读');
-  for (const bold of [emphasis,emphasizedNumber]) {
+  for (const bold of [emphasis,emphasizedNumber,tableHeader]) {
     await expect(bold).toHaveCSS('font-family', /Newsreader Variable.*Noto Serif SC Variable/);
     await expect(bold).toHaveCSS('font-weight', '600');
   }
-  await expect(tableHeader).toHaveCSS('font-family', /Inter Variable.*Noto Sans SC Variable/);
+  await expect(tableCell).toHaveCSS('font-family', /Inter Variable.*Noto Sans SC Variable/);
   await expect(firstHeading).toHaveCSS('font-family', /Newsreader Variable.*Noto Serif SC Variable/);
   for (const text of [prose, feed.locator('.session-chat-user-text').first(), editor]) {
     await expect(text).toHaveCSS('font-family', /Inter Variable.*, "Noto Sans SC Variable", sans-serif/);
@@ -678,6 +679,7 @@ test('conversation controls share the project toolbar and rich content remains n
   await expect(feed.locator('pre code').first()).toHaveCSS('font-family', /JetBrains Mono Variable/);
   await setFont('Arial');
   await expect(emphasis).toHaveCSS('font-family', await prose.evaluate(el=>getComputedStyle(el).fontFamily));
+  await expect(tableHeader).toHaveCSS('font-family', /^"?Arial"?,/);
   await expect(firstHeading).toHaveCSS('font-family', /^"?Arial"?,/);
   await expect(prose).toHaveCSS('font-family', /^"?Arial"?,/);
   await setFont('');
@@ -719,7 +721,8 @@ test('conversation controls share the project toolbar and rich content remains n
   const uiFont = /Inter Variable.*Noto Sans SC Variable/;
   const readingFont = /Source Serif 4 Variable.*Noto Serif SC Variable/;
   await expect(prose).toHaveCSS('font-family', readingFont);
-  for (const text of [tableHeader, tableCell, feed.locator('.session-chat-user-text').first(), chat.locator('.session-chat-editor')]) {
+  await expect(tableHeader).toHaveCSS('font-family', readingFont);
+  for (const text of [tableCell, feed.locator('.session-chat-user-text').first(), chat.locator('.session-chat-editor')]) {
     await expect(text).toHaveCSS('font-family', uiFont);
   }
   await expect(prose).toHaveCSS('font-size', '17px');

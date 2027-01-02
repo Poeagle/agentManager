@@ -851,7 +851,9 @@
 }
 .session-chat .conversation-table-scroll :is(th,td) code {font-size: var(--code-font-size);}
 .session-chat .conversation-table-scroll tr > :first-child {padding-inline-start:0;}
+.session-chat .conversation-table-scroll td {font-family: var(--app-font-family);}
 .session-chat .conversation-table-scroll th {
+  font-family: var(--reading-heading-font, inherit);
   background: var(--bg-primary);
   font-size: max(15px, var(--type-table-heading));
   font-weight: var(--type-strong);
@@ -861,7 +863,6 @@
 .session-chat .conversation-table-scroll tbody tr:hover:not(.document-line-target) {background: var(--bg-secondary);}
 .session-chat .conversation-markdown table {
   width: 100%;
-  font-family: var(--app-font-family);
   font-size: max(13px, var(--type-content));
   font-variant-numeric: tabular-nums;
 }
