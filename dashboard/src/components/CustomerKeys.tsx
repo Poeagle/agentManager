@@ -15,7 +15,7 @@ import {
   RefreshCw,
   Search,
 } from 'lucide-react';
-import { ApiError, fetchJSON } from '../lib/api';
+import { fetchJSON } from '../lib/api';
 import { copyConversationText } from '../lib/conversation-clipboard';
 import {
   beijingDateTimeInput,
@@ -28,61 +28,7 @@ import './CustomerKeys.css';
 import { TableFrame, TableSpanningCell } from './table/DataTable';
 import { CustomerCalls } from './CustomerCalls';
 import { cacheRate } from './CustomerCallTable';
-const path = '/agent-management/customer-keys';
-type Forwarding = 'direct' | 'sdk';
-type Account = {
-  sdk?: {
-    forwarding: Forwarding;
-    concurrency: number;
-    instances: number;
-    idle_seconds: number;
-    prewarm?: boolean;
-    state?: 'idle' | 'warming' | 'ready';
-  };
-  id: string;
-  name: string;
-  kind: string;
-  base_url: string;
-  enabled: boolean;
-  models: { model: string; protocol: string }[];
-};
-type Key = {
-  forwarding?: Forwarding;
-  id: string;
-  name: string;
-  account: string;
-  models: string[];
-  agents?: { agent_id: string; name?: string; model: string; label?: string }[];
-  base_url?: string;
-  concurrency_limit: number | null;
-  created_at?: number;
-  can_edit?: boolean;
-  daily_token_limit?: number | null;
-  daily_usd_limit?: number | null;
-  today_tokens?: number | null;
-  today_usd?: number | null;
-  pending?: number;
-  can_reveal?: boolean;
-  masked_key?: string | null;
-  can_restore?: boolean;
-  daily_limit: number | null;
-  today: number;
-  requests: number;
-  receipts: number;
-  input_tokens: number | null;
-  output_tokens: number | null;
-  cached_tokens: number | null;
-  expires_at: number | null;
-  revoked_at: number | null;
-  last_used_at: number | null;
-};
-type Catalog = {
-  accounts: Account[];
-  keys: Key[];
-  internal_keys?: Omit<Key, 'name' | 'expires_at' | 'revoked_at' | 'daily_limit' | 'concurrency_limit'>[];
-  local_only: boolean;
-  network?: 'local' | 'lan' | 'https';
-};
+import { customerPath as path, useCustomerCatalog, type Account, type Catalog, type Key, type Forwarding } from './customer-model-catalog';
 const button = 'agent-management-button';
 const primary = button + ' agent-management-button--primary';
 const count = (n: number | null) => n?.toLocaleString() ?? '—';
@@ -166,7 +112,7 @@ function KeyAccess({
       setBusy(false);
     }
   }
-  const local = item.agents || network === 'local';
+  const local = network === 'local';
   return (
     <div className="ck-access">
       <div>
@@ -174,64 +120,62 @@ function KeyAccess({
         <code>{base || '地址不可用'}</code>
         {base && <CopyAddress url={base} name="Base URL" />}
       </div>
-      {!item.agents && (
-        <div>
-          <span>API Key</span>
-          {available ? (
-            <code>{secret || item.masked_key || 'sk-octo-••••••••'}</code>
-          ) : (
-            <span className="ck-muted">
-              {item.revoked_at
-                ? '已作废'
-                : item.expires_at && item.expires_at <= estimatedServerNow()
-                  ? '已过期'
-                  : item.can_restore
-                    ? '旧版未保存原文，原 Key 仍可使用。'
-                    : '仅签发管理员可查看'}
-            </span>
-          )}
-          {item.can_restore && (
+      <div>
+        <span>API Key</span>
+        {available ? (
+          <code>{secret || item.masked_key || 'sk-octo-••••••••'}</code>
+        ) : (
+          <span className="ck-muted">
+            {item.revoked_at
+              ? '已作废'
+              : item.expires_at && item.expires_at <= estimatedServerNow()
+                ? '已过期'
+                : item.can_restore
+                  ? '旧版未保存原文，原 Key 仍可使用。'
+                  : '仅签发管理员可查看'}
+          </span>
+        )}
+        {item.can_restore && (
+          <button
+            className="ck-link"
+            onClick={() => {
+              setRestoring(!restoring);
+              setNotice('');
+            }}
+          >
+            {restoring ? '取消' : '补录原 Key'}
+          </button>
+        )}
+        {available && (
+          <div className="ck-row-actions">
             <button
-              className="ck-link"
+              className="ck-copy"
+              type="button"
+              aria-label={secret ? '隐藏 API Key' : '显示 API Key'}
+              title={secret ? '隐藏 API Key' : '显示 API Key'}
+              aria-disabled={busy}
               onClick={() => {
-                setRestoring(!restoring);
-                setNotice('');
+                if (secret) {
+                  setSecret('');
+                  setNotice('');
+                } else void access(false);
               }}
             >
-              {restoring ? '取消' : '补录原 Key'}
+              {secret ? <EyeOff size={16} /> : <Eye size={16} />}
             </button>
-          )}
-          {available && (
-            <div className="ck-row-actions">
-              <button
-                className="ck-copy"
-                type="button"
-                aria-label={secret ? '隐藏 API Key' : '显示 API Key'}
-                title={secret ? '隐藏 API Key' : '显示 API Key'}
-                aria-disabled={busy}
-                onClick={() => {
-                  if (secret) {
-                    setSecret('');
-                    setNotice('');
-                  } else void access(false);
-                }}
-              >
-                {secret ? <EyeOff size={16} /> : <Eye size={16} />}
-              </button>
-              <button
-                className="ck-copy"
-                type="button"
-                aria-label="复制 API Key"
-                title="复制 API Key"
-                aria-disabled={busy}
-                onClick={() => void access(true)}
-              >
-                <Copy size={15} />
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+            <button
+              className="ck-copy"
+              type="button"
+              aria-label="复制 API Key"
+              title="复制 API Key"
+              aria-disabled={busy}
+              onClick={() => void access(true)}
+            >
+              <Copy size={15} />
+            </button>
+          </div>
+        )}
+      </div>
       {restoring && item.can_restore && (
         <form className="ck-restore" onSubmit={restore}>
           <input
@@ -249,13 +193,11 @@ function KeyAccess({
       )}
       {notice && <p role="status">{notice}</p>}
       <p className="ck-muted">
-        {item.agents
-          ? '内部共享 Key 由平台管理，仅限本机已授权的 agent 使用。'
-          : local
-            ? '仅本机可用。其他机器需使用已配置的局域网或 HTTPS 入口。'
-            : network === 'lan'
-              ? '局域网 · 仅在可信内网使用 HTTP，请复制完整地址。'
-              : 'HTTPS 代理 · 使用完整地址和 API Key 连接。'}
+        {local
+          ? '仅本机可用。其他机器需使用已配置的局域网或 HTTPS 入口。'
+          : network === 'lan'
+            ? '局域网 · 仅在可信内网使用 HTTP，请复制完整地址。'
+            : 'HTTPS 代理 · 使用完整地址和 API Key 连接。'}
       </p>
     </div>
   );
@@ -438,57 +380,37 @@ function KeyDetails({
             <dt>缓存率</dt>
             <dd>{cacheRate(item)}</dd>
           </div>
-          {!item.agents && (
-            <>
-              <div>
-                <dt>今日 Token / 上限</dt>
-                <dd>
-                  {usageCount(item.today_tokens ?? null, 'tokens')} /{' '}
-                  {item.daily_token_limit ? count(item.daily_token_limit) : '不限'}
-                </dd>
-              </div>
-              <div>
-                <dt>今日预估 USD / 上限</dt>
-                <dd>
-                  {usd(item.today_usd)} / {item.daily_usd_limit ? usd(item.daily_usd_limit, true) : '不限'}
-                </dd>
-              </div>
-              <div>
-                <dt>创建时间</dt>
-                <dd>{time(item.created_at)}</dd>
-              </div>
-              <div>
-                <dt>到期时间</dt>
-                <dd>{time(item.expires_at)}</dd>
-              </div>
-            </>
-          )}
+          <div>
+            <dt>今日 Token / 上限</dt>
+            <dd>
+              {usageCount(item.today_tokens ?? null, 'tokens')} /{' '}
+              {item.daily_token_limit ? count(item.daily_token_limit) : '不限'}
+            </dd>
+          </div>
+          <div>
+            <dt>今日预估 USD / 上限</dt>
+            <dd>
+              {usd(item.today_usd)} / {item.daily_usd_limit ? usd(item.daily_usd_limit, true) : '不限'}
+            </dd>
+          </div>
+          <div>
+            <dt>创建时间</dt>
+            <dd>{time(item.created_at)}</dd>
+          </div>
+          <div>
+            <dt>到期时间</dt>
+            <dd>{time(item.expires_at)}</dd>
+          </div>
           <div>
             <dt>最近调用</dt>
             <dd>{time(item.last_used_at)}</dd>
           </div>
         </dl>
-        {item.agents ? (
-          <section>
-            <strong>连接的 agent</strong>
-            {item.agents.length ? (
-              item.agents.map((a, i) => (
-                <p key={i}>
-                  {a.name ? a.name + ' · ' : ''}
-                  {a.label || a.agent_id} · {a.model}
-                </p>
-              ))
-            ) : (
-              <p>暂无连接</p>
-            )}
-          </section>
-        ) : (
-          <footer className="ck-call-link">
-            <button className={button} onClick={openCalls}>
-              调用记录 <ChevronRight size={14} />
-            </button>
-          </footer>
-        )}
+        <footer className="ck-call-link">
+          <button className={button} onClick={openCalls}>
+            调用记录 <ChevronRight size={14} />
+          </button>
+        </footer>
       </div>
     </Dialog>
   );
@@ -594,8 +516,8 @@ function ModelPicker({ models, initial }: { models: Account['models']; initial?:
   );
 }
 
-function ForwardingFields({ account, item }: { account: Account; item?: Key }) {
-  const [mode, setMode] = useState(item?.forwarding ?? 'direct');
+function ForwardingFields({ account, initial, internal }: { account: Account; initial?: Forwarding; internal?: boolean }) {
+  const [mode, setMode] = useState(initial ?? 'direct');
   const limits = account.sdk;
   if (!limits) return null;
   return (
@@ -608,7 +530,7 @@ function ForwardingFields({ account, item }: { account: Account; item?: Key }) {
             <option value="sdk">Codex SDK</option>
           </select>
         </label>
-        {item?.agents && <>
+        {internal && <>
           <label>账号 SDK 总并发
             <input type="number" name="concurrency" defaultValue={limits.concurrency} min={1} max={32} required />
           </label>
@@ -620,14 +542,58 @@ function ForwardingFields({ account, item }: { account: Account; item?: Key }) {
           </label>
         </>}
       </div>
-      {item?.agents && <>
+      {internal && <>
         <div className="ck-options">
           <label><input type="checkbox" name="prewarm" defaultChecked={limits.prewarm} />常驻预热 1 个实例</label>
         </div>
-        <p className="ck-muted">转发方式只影响内部共享 Key。该账号的所有 SDK Key 共用资源，实例数不能超过总并发。只要还有可用的 SDK Key，就会尝试保留一个实例，计入实例上限。全平台最多常驻 4 个账号。</p>
+        <p className="ck-muted">转发方式仅影响内部连接。所有 SDK Key 共用账号资源。开启常驻预热后，有可用 SDK Key 时保留 1 个实例，计入上限。全平台最多常驻 4 个账号。</p>
       </>}
-      {mode === 'sdk' && <p className="ck-muted">启用 SDK 后自动预热一次，不提交推理。{!item?.agents && '需要常驻预热可编辑内部共享 Key。'}对话会在服务器保存原生 JSONL，额外上下文会增加输入 Token。仅支持文本对话，工具、图片和输出上限会被拒绝。失败时不会自动直连。</p>}
+      {mode === 'sdk' && <p className="ck-muted">启用 SDK 后自动预热一次，不提交推理。{!internal && '常驻预热可在「官方账号 → SDK」设置。'}对话会在服务器保存原生 JSONL，额外上下文会增加输入 Token。仅支持文本对话，工具、图片和输出上限会被拒绝。失败时不会自动直连。</p>}
     </>
+  );
+}
+
+export function SdkSettings({ account, settingsId, close, saved }: {
+  account: Account; settingsId: string; close: () => void; saved: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (busy) return;
+    const form = new FormData(e.currentTarget);
+    const concurrency = Number(form.get('concurrency'));
+    const instances = Number(form.get('instances'));
+    if (instances > concurrency) return setError('实例上限不能超过账号 SDK 总并发');
+    setBusy(true);
+    try {
+      await fetchJSON(path + '/' + settingsId, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          forwarding: form.get('forwarding'), concurrency, instances,
+          idle_seconds: Number(form.get('idle_seconds')), prewarm: form.has('prewarm'),
+        }),
+      });
+      saved();
+    } catch (ex) {
+      setError(ex instanceof Error ? ex.message : '保存结果未知，请刷新后核对');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog appearance="manager" size="lg" width={592} title={'SDK 设置 · ' + account.name} busy={busy} onClose={close}>
+      <form className="ck-create text-sm" onSubmit={submit} onChange={() => setError('')}>
+        <fieldset disabled={busy} className="grid min-w-0 gap-3">
+          <ForwardingFields account={account} initial={account.sdk?.forwarding} internal />
+        </fieldset>
+        {error && <p role="alert" className="ck-danger">{error}</p>}
+        <footer className="flex justify-end gap-2">
+          <button className={button} type="button" onClick={close} disabled={busy}>取消</button>
+          <button className={primary} disabled={busy}>{busy ? '保存中…' : '保存'}</button>
+        </footer>
+      </form>
+    </Dialog>
   );
 }
 
@@ -750,14 +716,7 @@ function KeyLimits({ item }: { item?: Key }) {
 }
 
 export function CustomerKeys() {
-  const query = useQuery({
-    queryKey: ['customer-model-keys'],
-    queryFn: ({ signal }) => fetchJSON<Catalog>(path, { signal }),
-    refetchInterval: q => q.state.data?.accounts.some(a => a.sdk?.state === 'warming') ? 2000 : false,
-    retry: (attempt, error) =>
-      attempt < 4 && (error instanceof TypeError || (error instanceof ApiError && error.status >= 500)),
-    gcTime: 0,
-  });
+  const query = useCustomerCatalog(true, true);
   const [account, setAccount] = useState('');
   const [create, setCreate] = useState<Account>();
   const [editing, setEditing] = useState<Key>();
@@ -772,48 +731,33 @@ export function CustomerKeys() {
   const byId = new Map(accounts.map((a) => [a.id, a]));
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('');
-  const [kind, setKind] = useState('');
+  const [showLinks, setShowLinks] = useState(false);
 
   const [detail, setDetail] = useState('');
   const [log, setLog] = useState<Key>();
   const [page, setPage] = useState(0);
   const available = accounts.filter((a) => a.enabled);
   const source = byId.get(account) ?? available[0] ?? accounts[0];
-  const keys: Key[] = [
-    ...(query.data?.keys ?? []),
-    ...(query.data?.internal_keys ?? []).map((k) => ({
-      ...k,
-      name: '内部共享',
-      daily_limit: null,
-      concurrency_limit: null,
-      expires_at: null,
-      revoked_at: null,
-    })),
-  ];
+  const keys = query.data?.keys ?? [];
+  const links = query.data?.internal_keys?.flatMap(key => key.agents.map(agent => ({key, agent}))) ?? [];
   const status = (k: Key) =>
-    k.agents
-      ? k.agents.length
-        ? '使用中'
-        : '空闲'
-      : k.revoked_at
-        ? '已作废'
-        : k.expires_at && k.expires_at <= estimatedServerNow()
-          ? '已过期'
-          : !byId.get(k.account)?.enabled
-            ? '账号不可用'
-            : budgetStatus(k);
+    k.revoked_at
+      ? '已作废'
+      : k.expires_at && k.expires_at <= estimatedServerNow()
+        ? '已过期'
+        : !byId.get(k.account)?.enabled
+          ? '账号不可用'
+          : budgetStatus(k);
 
   const visible = keys.filter(
     (k) =>
       (!account || account === k.account) &&
       (!filter || status(k) === filter) &&
-      (!kind || kind === (k.agents ? '自动' : '手动')) &&
       [
         k.name,
         k.id,
         byId.get(k.account)?.name,
         ...k.models,
-        ...(k.agents ?? []).flatMap((a) => [a.name, a.agent_id, a.label]),
       ].some((v) => v?.toLowerCase().includes(search.trim().toLowerCase())),
   );
   const pageSize = 20;
@@ -824,7 +768,6 @@ export function CustomerKeys() {
   function reset() {
     setSearch('');
     setFilter('');
-    setKind('');
     setAccount('');
     setPage(0);
   }
@@ -840,7 +783,7 @@ export function CustomerKeys() {
     e.preventDefault();
     if (!create || busy) return;
     const form = new FormData(e.currentTarget);
-    if (!editing?.agents && !form.has('model')) {
+    if (!form.has('model')) {
       setError('请至少选择一个模型');
       return;
     }
@@ -857,22 +800,7 @@ export function CustomerKeys() {
         daily_usd_limit: limit('budget'),
         concurrency_limit: Number(form.get('configuredConcurrency')),
       };
-      if (editing?.agents) {
-        const concurrency = Number(form.get('concurrency'));
-        const instances = Number(form.get('instances'));
-        if (instances > concurrency) throw Error('实例上限不能超过账号 SDK 总并发');
-        await fetchJSON(path + '/' + editing.id, {
-          method: 'PATCH',
-          body: JSON.stringify({
-            forwarding: settings.forwarding,
-            concurrency,
-            instances,
-            idle_seconds: Number(form.get('idle_seconds')),
-            prewarm: form.has('prewarm'),
-          }),
-        });
-        close();
-      } else if (editing) {
+      if (editing) {
         const expires = String(form.get('expires'));
         const expires_at =
           expires === beijingDateTimeInput(editing.expires_at!) ? undefined : parseBeijingDateTime(expires);
@@ -919,6 +847,8 @@ export function CustomerKeys() {
     <section className="customer-keys" aria-label="模型 API 服务">
       <div className="ck-toolbar">
         <div className="ck-actions">
+          {links.length > 0 && <button type="button" className={button} aria-haspopup="dialog"
+            onClick={() => setShowLinks(true)}>内部连接 {links.length}</button>}
           {query.data && (
             <span className="ck-network">
               <LockKeyhole size={12} />
@@ -956,7 +886,7 @@ export function CustomerKeys() {
                 className="bg-transparent"
                 type="search"
                 aria-label="搜索 Key"
-                placeholder="搜索名称、agent、模型"
+                placeholder="搜索名称、账号、模型"
                 value={search}
                 onChange={(e) => {
                   setSearch(e.target.value);
@@ -980,18 +910,6 @@ export function CustomerKeys() {
               ))}
             </select>
             <select
-              aria-label="筛选类型"
-              value={kind}
-              onChange={(e) => {
-                setKind(e.target.value);
-                setPage(0);
-              }}
-            >
-              <option value="">全部类型</option>
-              <option>自动</option>
-              <option>手动</option>
-            </select>
-            <select
               aria-label="筛选状态"
               value={filter}
               onChange={(e) => {
@@ -1001,8 +919,6 @@ export function CustomerKeys() {
             >
               <option value="">全部状态</option>
               {[
-                '使用中',
-                '空闲',
                 '有效',
                 '已达日限',
                 'Token 达限',
@@ -1019,6 +935,23 @@ export function CustomerKeys() {
           </div>
         )}
       </div>
+      {showLinks && <Dialog title="内部连接" appearance="manager" onClose={() => setShowLinks(false)}>
+        <div className="grid gap-2 text-sm">
+          <p className="ck-muted">仅展示通过平台网关连接的 agent。历史用量见「Usage → 内部转发」。</p>
+          {!links.length && <p role="status">暂无内部连接</p>}
+          {links.map(({key, agent}, index) => (
+            <div key={index} className="ck-connection">
+              <div>
+                <strong>{agent.name || agent.label || agent.agent_id}</strong>
+                {agent.name && ` · ${agent.label || agent.agent_id}`}
+                <div className="ck-muted">{byId.get(key.account)?.name ?? key.account} · {agent.model}
+                  {key.forwarding === 'sdk' && ' · Codex SDK'}</div>
+              </div>
+              {key.base_url && <CopyAddress url={key.base_url} name={byId.get(key.account)?.name ?? key.account} />}
+            </div>
+          ))}
+        </div>
+      </Dialog>}
       {query.isError && <p role="alert">{query.error.message}</p>}
       {query.isPending && <p role="status">正在读取账号…</p>}
       {query.isSuccess && !visible.length && (
@@ -1050,7 +983,7 @@ export function CustomerKeys() {
             pagination={false}
             header={
               <>
-                <th>Key 名称 / agent</th>
+                <th>Key 名称</th>
                 <th>上游账号 / 模型</th>
                 <th>状态 / 转发</th>
                 <th>今日用量 / 日限</th>
@@ -1063,21 +996,13 @@ export function CustomerKeys() {
             {visible.slice(current * pageSize, (current + 1) * pageSize).map((k) => {
               const a = byId.get(k.account);
               const url = k.base_url ?? a?.base_url;
-              const agents = [...new Set(k.agents?.map((a) => a.name || a.label || a.agent_id))].join('、');
               return (
                 <tr key={k.id}>
                   <td>
-                    <div className="ck-title">
-                      <span className="ck-kind" data-auto={!!k.agents}>
-                        {k.agents ? '自动' : '手动'}
-                      </span>
-                      <button className="ck-name" title={k.name} onClick={() => setDetail(k.id)}>
-                        {k.name}
-                      </button>
-                    </div>
-                    <small title={agents}>
-                      {k.agents ? agents || '暂无连接' : '共 ' + count(k.requests) + ' 次请求'}
-                    </small>
+                    <button className="ck-name" title={k.name} onClick={() => setDetail(k.id)}>
+                      {k.name}
+                    </button>
+                    <small>共 {count(k.requests)} 次请求</small>
                   </td>
                   <td>
                     <div className="ck-clip" title={a?.name ?? k.account}>
@@ -1106,8 +1031,6 @@ export function CustomerKeys() {
                         <span className="ck-muted">/ {count(k.daily_limit)}</span>
                         <progress value={k.today} max={k.daily_limit} aria-label="今日请求" />
                       </>
-                    ) : k.agents ? (
-                      <small>共 {count(k.requests)} 次</small>
                     ) : (
                       <span className="ck-muted">/ 不限</span>
                     )}
@@ -1148,7 +1071,7 @@ export function CustomerKeys() {
                       <button className="ck-link" onClick={() => setDetail(k.id)}>
                         详情
                       </button>
-                      {a?.enabled && (k.agents ? a.sdk : k.can_edit) && !k.revoked_at && (
+                      {a?.enabled && k.can_edit && !k.revoked_at && (
                         <button
                           className="ck-link"
                           onClick={() => {
@@ -1159,16 +1082,12 @@ export function CustomerKeys() {
                           编辑
                         </button>
                       )}
-                      {!k.agents && (
-                        <button className="ck-link" onClick={() => setLog(k)}>
-                          调用记录
-                        </button>
-                      )}
-                      {!k.agents && (
-                        <button className="ck-link ck-danger" onClick={() => setPendingKey(k)}>
-                          {k.revoked_at ? '删除' : '作废'}
-                        </button>
-                      )}
+                      <button className="ck-link" onClick={() => setLog(k)}>
+                        调用记录
+                      </button>
+                      <button className="ck-link ck-danger" onClick={() => setPendingKey(k)}>
+                        {k.revoked_at ? '删除' : '作废'}
+                      </button>
                     </div>
                   </td>
                 </tr>
@@ -1224,7 +1143,7 @@ export function CustomerKeys() {
           size="lg"
           width={secret ? 740 : 592}
           initialFocus={nameInput}
-          title={secret ? 'API Key 已创建' : editing?.agents ? '内部共享 Key · ' + create.name : editing ? '编辑 API Key' : '创建 API Key'}
+          title={secret ? 'API Key 已创建' : editing ? '编辑 API Key' : '创建 API Key'}
           busy={busy}
           onClose={close}
         >
@@ -1240,7 +1159,7 @@ export function CustomerKeys() {
           ) : (
             <form className="ck-create text-sm" onSubmit={submit} onChange={() => setError('')}>
               <fieldset disabled={busy} className="grid min-w-0 gap-3">
-                {!editing?.agents && <div className="ck-fields">
+                <div className="ck-fields">
                   <label>
                     上游账号
                     <select
@@ -1266,10 +1185,10 @@ export function CustomerKeys() {
                       placeholder="例如项目联调"
                     />
                   </label>
-                </div>}
-                <ForwardingFields key={'channel-' + create.id} account={create} item={editing} />
-                {!editing?.agents && <ModelPicker initial={editing?.models} key={create.id} models={create.models} />}
-                {!editing?.agents && <KeyLimits item={editing} />}
+                </div>
+                <ForwardingFields key={'channel-' + create.id} account={create} initial={editing?.forwarding} />
+                <ModelPicker initial={editing?.models} key={create.id} models={create.models} />
+                <KeyLimits item={editing} />
                 <p className="ck-muted">
                   {editing
                     ? '保存后新请求立即生效。密钥、上游账号、已用额度及调用记录保持不变。'

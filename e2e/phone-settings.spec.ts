@@ -241,12 +241,21 @@ for (const shell of [false, true]) {
           await content.getByRole('tab',{name:'Agent 程序'}).tap();
           await expect(content.getByText('已安装 0 / 0')).toBeVisible();
           await expect(content.getByRole('heading',{name:/Agent 程序/})).toHaveCount(0);
+          await page.route('**/api/agent-management/customer-keys', route=>route.fulfill({json:{
+            keys:[],internal_keys:[],internal_usage:[],local_only:true,
+            accounts:[{id:'sdk-test',name:'测试订阅',enabled:true,models:[],sdk:{agent_id:'codex',environment_id:'native',
+              settings_id:'internal-sdk-test',forwarding:'direct',concurrency:4,instances:1,idle_seconds:120}}],
+          }}));
           await content.getByRole('tab',{name:'官方账号'}).tap();
           await expect(entry).toBeVisible();
           const list=content.getByRole('table',{name:'Agent Provider'});
-          const models=list.getByRole('button',{name:/模型/}).first();
+          const models=list.getByRole('row').filter({hasText:'Codex'}).first().getByRole('button',{name:/模型/});
           await models.tap();
           await expect(models).toHaveAttribute('aria-expanded','true');
+          await list.getByRole('button',{name:'SDK 设置 · 测试订阅'}).tap();
+          const sdk = page.getByRole('dialog',{name:'SDK 设置 · 测试订阅'});
+          await expect(sdk.getByLabel('账号 SDK 总并发')).toHaveValue('4');
+          await sdk.getByRole('button',{name:'取消'}).tap();
           await models.tap();
           await expect(models).toHaveAttribute('aria-expanded','false');
           await expect(list.getByRole('button',{name:/编辑 .* · Claude/})).toHaveCount(0);

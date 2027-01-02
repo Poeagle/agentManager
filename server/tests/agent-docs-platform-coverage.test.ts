@@ -256,6 +256,14 @@ it('discovers shared Key bindings and checks user Engine permissions as the call
   expect((await read()).json().data.environments).toContainEqual(expect.objectContaining({id:'native',access:'inherit'}));
 });
 
+it('finds internal forwarding history and subscription SDK settings by task', async () => {
+  const headers = {authorization:'Bearer '+memberToken};
+  for (const q of ['内部转发用量', '官方账号 SDK 设置']) {
+    const catalog = await app.inject({url:'/api/agent-docs/apis',query:{q,method:'GET'},headers});
+    expect(catalog.json().endpoints[0]?.endpoint_id, q).toBe('GET /api/agent-management/customer-keys');
+  }
+});
+
 it('finds external gateway keys separately from agent creation and personal platform keys', async () => {
   const headers = {authorization:'Bearer '+memberToken};
   for (const q of ['创建外部 API Key', '创建客户 Key', '签发模型 Key', '新建 Freehand']) {
@@ -2009,7 +2017,8 @@ it('issues a customer key only over private transport and revokes it as the curr
   const list = {endpoint_id:'GET /api/agent-management/customer-keys'};
   const inventory = (await invoke(list)).json().data;
   const account = inventory.accounts[0].id;
-  expect(inventory.internal_keys).toMatchObject([{account,agents:[],models:['fixture']}]);
+  expect(inventory.internal_keys).toEqual([]);
+  expect(inventory.internal_usage).toEqual([]);
   expect(inventory.keys).toEqual([]);
   expect((await invocation(list)).statusCode).toBe(403);
   const payload = {endpoint_id:'POST /api/agent-management/customer-keys',

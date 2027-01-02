@@ -238,7 +238,8 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
   const initialRailWidth = (await providers.boundingBox())!.width;
   await usage.click();
   const dialog = page.getByRole('dialog', { name: 'Usage' });
-  await expect(dialog.getByRole('tab')).toHaveCount(names.length + 1);
+  await expect(dialog.getByRole('tab',{name:'内部转发'})).toHaveCount(1);
+  await expect(dialog.getByRole('tab')).toHaveCount(names.length + 2);
   expect(listRequests).toBe(1);
   await expect(dialog.getByRole('tab', {name: names[0] + ' (63.17)', exact: true})).toBeVisible();
   const wallet = dialog.getByRole('table', {name:'Provider 钱包与实际扣费'});
@@ -393,6 +394,8 @@ test('keeps a single Usage entry and switches Provider pages on narrow screens',
 
     await first.focus();
     await page.keyboard.press('End');
+    await expect(tabs.getByRole('tab',{name:'内部转发'})).toBeFocused();
+    await page.keyboard.press('ArrowLeft');
     await expect(tabs.getByRole('tab',{name:/Other/})).toBeFocused();
     await page.keyboard.press('ArrowLeft');
     await page.keyboard.press('ArrowLeft');

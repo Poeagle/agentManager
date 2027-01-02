@@ -3,7 +3,8 @@ import {valueText, statusLabel, statusTone, OperationStatus, liveProviderQuery, 
 import "./AgentManagementPanel.css";
 import "./ProviderModelTable.css";
 import {AgentPrograms} from './AgentPrograms';
-import {CustomerKeys} from './CustomerKeys';
+import {CustomerKeys, SdkSettings} from './CustomerKeys';
+import {useCustomerCatalog, type Account} from './customer-model-catalog';
 import {EngineDefaults, UpstreamLibrary, type KeyEditor} from './UpstreamLibrary';
 import {AgentModelInformation} from './AgentModelInformation';
 import {ProviderModelsExpansion} from './ProviderModelsExpansion';
@@ -320,7 +321,8 @@ function providerRate({provider,authMode}:ProviderRow) {
   return value ? Number(value) : null;
 }
 
-function ProviderEntry({phone, row, readOnly, expanded, onToggle, onOpen, onChanged}: {
+function ProviderEntry({phone, row, readOnly, expanded, onToggle, onOpen, onChanged, sdkAction}: {
+  sdkAction?: React.ReactNode;
   phone: boolean;
   row: ProviderRow;
   readOnly: boolean;
@@ -360,7 +362,7 @@ function ProviderEntry({phone, row, readOnly, expanded, onToggle, onOpen, onChan
       <td><button type="button" className="phone-provider-models" aria-label={modelLabel} aria-expanded={expanded} onClick={onToggle}>{expanded?'收起':'查看'}</button></td>
     </tr>
     {expanded && <TableDetailRow columnCount={4}>
-      <div className="phone-key-actions"><strong>{name}</strong>{canOpen&&<button type="button" onClick={onOpen}>{action}</button>}</div>
+      <div className="phone-key-actions"><strong>{name}</strong>{sdkAction}{canOpen&&<button type="button" onClick={onOpen}>{action}</button>}</div>
       <div>{row.auth} {(rate!=null?rate+'×':'')} {balance}</div>
       {models}
     </TableDetailRow>}
@@ -376,6 +378,7 @@ function ProviderEntry({phone, row, readOnly, expanded, onToggle, onOpen, onChan
     <td>{state}</td>
     <td className="agent-provider-balance">{balance ?? '—'}</td>
     <td className="agent-provider-actions"><TableActions>
+      {sdkAction}
       {canOpen&&<TableActionButton onClick={onOpen} aria-label={label}>{action==='编辑' && <Pencil size={12}/>}{action}</TableActionButton>}
     </TableActions></td>
   </tr>
@@ -407,7 +410,28 @@ export function AgentManagementPanel({userId, readOnly = false, phone = false,ad
     return management&&!readOnly ? [{id:agent.id,label:agent.label,management}] : [];
   });
   const accounts=useQueries({queries:catalogs.map(({management})=>management.catalog())});
-  const loadingAccounts=accounts.some(query=>query.isFetching);
+  const manageSdk = settingsPage==='accounts' && administrator && !readOnly;
+  const customer = useCustomerCatalog(manageSdk, manageSdk);
+  const [sdkEditor,setSdkEditor] = useState<{account:Account;settingsId:string}>();
+  const sdkByAgent = new Map<string,Map<string,Account>>();
+  if (manageSdk) for (const account of customer.data?.accounts ?? []) {
+    if (!account.enabled || !account.sdk) continue;
+    const {agent_id,environment_id}=account.sdk;
+    const group = sdkByAgent.get(agent_id) ?? new Map<string,Account>();
+    group.set(environment_id,account);
+    sdkByAgent.set(agent_id,group);
+  }
+  function sdkAction(row:ProviderRow) {
+    if (!row.balanceId) return;
+    const account = sdkByAgent.get(row.state.agent.id)?.get(row.balanceId);
+    if (!account?.sdk?.settings_id) return;
+    const settingsId = account.sdk.settings_id;
+    const state=account.sdk.state;
+    return <TableActionButton aria-label={'SDK 设置 · '+account.name} disabled={customer.isError}
+      title={state==='ready'?'SDK 已就绪':state==='warming'?'SDK 预热中':'SDK 设置'}
+      onClick={()=>setSdkEditor({account,settingsId})}>SDK</TableActionButton>;
+  }
+  const loadingAccounts=accounts.some(query=>query.isFetching) || (manageSdk && customer.isFetching);
   const allStates = agents.map(({state},index)=>states[index].data?.state ?? state);
 
   const live=settingsPage!=='accounts'?[]:allStates.flatMap(({agent,providers})=>accountManagementFor(agent.id)
@@ -477,6 +501,7 @@ export function AgentManagementPanel({userId, readOnly = false, phone = false,ad
   const refresh = () => {
     void client.invalidateQueries({queryKey:['projects']});
     void catalog.refetch();
+    if(manageSdk) void customer.refetch();
     accounts.forEach(query=>void query.refetch());
     states.forEach(query=>{ if (query.data) void query.refetch(); });
     void client.invalidateQueries({queryKey:['agent-provider']});
@@ -499,7 +524,7 @@ export function AgentManagementPanel({userId, readOnly = false, phone = false,ad
     setDialog({...dialog,accountDetails:!dialog.accountDetails});
   };
   const showModels=settingsPage==='models';
-  const entry = (row:ProviderRow)=><ProviderEntry phone={phone} key={row.key} row={row} readOnly={readOnly} expanded={expandedProviders.has(row.key)}
+  const entry = (row:ProviderRow)=><ProviderEntry sdkAction={sdkAction(row)} phone={phone} key={row.key} row={row} readOnly={readOnly} expanded={expandedProviders.has(row.key)}
         onToggle={()=>setExpandedProviders(current=>{const next=new Set(current);if(next.has(row.key))next.delete(row.key);else next.add(row.key);return next;})}
         onChanged={state=>client.setQueryData(['agent-management',state.agent.id],{state})}
         onOpen={()=>setDialog({type:'edit',row,accountDetails:readOnly||row.authMode==='account'||row.environment?.kind==='account'})}/>;
@@ -539,6 +564,11 @@ export function AgentManagementPanel({userId, readOnly = false, phone = false,ad
       : <AgentModelInformation navigation={navigation} active={showModels} readOnly={readOnly}/>}
     {!showModels&&<>
     {settingsPage!=='api'&&<>
+    {manageSdk && customer.isError && <div role="alert" className="agent-management-error-box">
+      SDK 设置读取失败 <TableActionButton onClick={()=>void customer.refetch()}>重试</TableActionButton>
+    </div>}
+    {manageSdk && sdkEditor && <SdkSettings {...sdkEditor} close={()=>setSdkEditor(undefined)}
+      saved={()=>{setSdkEditor(undefined);void customer.refetch();}}/>}
     {accounts.map((query,index)=>query.isError&&<div key={catalogs[index].id} className="agent-management-error-box" role="alert">
       <CircleAlert size={14}/>读取 {catalogs[index].id} 账号 Provider 失败
       <TableActionButton onClick={()=>void query.refetch()}>重试</TableActionButton>
@@ -548,7 +578,7 @@ export function AgentManagementPanel({userId, readOnly = false, phone = false,ad
       : !table.rows.length ? <p role="status">{emptyMessage}</p>
       : <TableFrame label="Agent Provider" className="phone-key-wrap" fitWidth tableClassName="phone-account-table" pagination={false}
           header={<><th>账号</th><th>引擎</th><th>状态</th><th>操作</th></>}>{entries}</TableFrame>
-      : <DataTable label="Agent Provider" model={table} actions actionsWidth={80} expandable minWidth={880} resetPageKey={term} className="agent-provider-table"
+      : <DataTable label="Agent Provider" model={table} actions actionsWidth={sdkByAgent.size ? 128 : 80} expandable minWidth={880} resetPageKey={term} className="agent-provider-table"
         loading={catalog.isPending} error={catalog.isError ? catalog.error.message : undefined} onRetry={refresh}
         empty={!table.rows.length} emptyMessage={emptyMessage}>{entries}</DataTable>}
     </>}

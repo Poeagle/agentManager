@@ -272,6 +272,10 @@
   font-size: var(--text-ui-12);
   font-weight: 500;
 }
+@container model-keys (min-width: 1061px) and (max-width: 1200px) {
+  .ck-call-frame :is(th, td) { padding-inline: 3px; }
+  .ck-call-frame .smart-table-heading .smart-table-filter { padding-inline: 0; }
+}
 @container model-keys (max-width:1060px) {
   .ck-call-frame thead {
     display: block;

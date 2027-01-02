@@ -64,7 +64,10 @@ export function customerSources(
         models,
         enabled: models.length > 0,
         base_url: modelBaseUrl(customerOrigin()),
-        ...(route.acceptsSdk ? { sdk: { ...sdkSettings(id), state: sdkInstanceState(route.sdkPool, id) } } : {}),
+        ...(route.acceptsSdk ? { sdk: {
+          agent_id: agent, environment_id: environment, settings_id: 'internal-' + id,
+          ...sdkSettings(id), state: sdkInstanceState(route.sdkPool, id),
+        } } : {}),
       };
       return [{ info, binding: choice.id, route }];
     } catch {

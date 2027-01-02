@@ -87,7 +87,7 @@ Freehand、Pi、OpenCode 和 dsh 通过 API Key 直连 xindu.xyz 的 Responses �
 
 ## 客户模型 API
 
-管理员在「Agent 配置 → 模型 API」同一张表内查看自动和手动 Key，按行复制固定 Base URL。通过 `customer_key.list` 返回的 `internal_keys` 查看每个账号的内部共享 Key、模型、当前连接的 `agents` 和累计用量，按 `account` 对应 `accounts[].id`。同一上游同一凭据的历史引擎绑定共用一行，累计用量合并。例如四条 `sources` 可对应一条 `internal_keys`。手动 Key 共用 `/api/v1` 地址，按 Key 确定上游和模型。旧的带账号路径已移除，请用列表的完整 Base URL 替换，沿用原 Key。需要代理时，Freehand、Pi、OpenCode、DeepSeek Harness 和 Claude Code 共用账号地址和内部 Key，由平台管理本机会话授权，不能复制内部密钥或手动作废。Codex 使用本账号时直连，不计入这里的连接数。
+管理员在「Agent 配置 → 模型 API」管理手动 Key，按行复制固定 Base URL。有连接时点「内部连接」查看当前 agent，历史在「Usage → 内部转发」。`customer_key.list` 的 `keys` 只含手动 Key，`internal_keys` 只含当前有连接的账号、模型和 `agents`。查询内部转发历史用 `internal_usage`，按 `account` 对应 `accounts[].id`，包括已断开的账号。`requests` 为累计请求数，`today` 按 UTC 日计算，`cached_tokens` 缺失时命中率未知。同一上游同一凭据的历史引擎绑定合并计数，原生直连不计入。手动 Key 共用 `/api/v1` 地址，按 Key 确定上游和模型。旧的带账号路径已移除，请用列表的完整 Base URL 替换，沿用原 Key。需要代理时，Freehand、Pi、OpenCode、DeepSeek Harness 和 Claude Code 共用账号地址和内部 Key，由平台管理本机会话授权，不能复制内部密钥或手动作废。Codex 使用本账号时直连，不计入这里的连接数。
 
 管理员可直接为能管理的 API 上游或已登录的订阅账号创建独立 Key。通过 `platform_api.call` 查询 `customer_key.list`，用 `accounts[].id` 定位账号，检查 `enabled`、`models[].protocol`、`base_url` 和 `local_only`。创建 Key 不会开启外网访问。`network` 为 `local` 时仅限本机，`lan` 为可信局域网 HTTP 入口，`https` 为 HTTPS 代理。直接使用返回的完整 Base URL，不能把回环地址直接改为服务器 IP。模型探测报端口拒绝连接时，先核对监听地址和端口。
 
@@ -101,16 +101,20 @@ JSON
 
 ### Codex SDK 转发方式
 
-在 `customer_key.list` 中查 `accounts[].sdk`。只有返回该字段的订阅账号可选 SDK。创建手动 Key 可加 `"forwarding":"sdk"`，旧 Key 和未指定时均为 `direct`。编辑手动 Key 用签发管理员身份，保留原密钥。账号管理员用 `internal_keys[].id` 一次提交内部共享 Key 的方式和全账号 SDK 限制。并发 1–32，实例 1–8 且不超过并发，空闲回收 1–1800 秒。默认值分别为 4、1、120。修改后读回核对，已发出的请求继续执行。
+```json
+{"action":"call","resource":"customer_key","operation":"list","select":["accounts.id","accounts.sdk","internal_keys","internal_usage"]}
+```
 
-启用 SDK 时自动尝试预热一次。若希望超过空闲时间后仍保留一个实例，编辑该账号的内部共享 Key，带上原有四项设置并传 `prewarm: true`，即使只有手动 Key 走 SDK 也可使用。默认关闭，省略保留原值，传 false 关闭。全平台最多同时常驻 4 个账号，按设置顺序优先。仅在有有效 SDK Key 且管理员仍有权控制账号时尝试常驻。预热加载进程、登录和模型目录，不发推理请求，不产生会话或计次。读回 `accounts[].sdk.prewarm` 和 `state`，分别表示常驻设置和当前实例状态（idle 空闲未启动、warming 启动中、ready 实例可用）。启动中、凭据变化、实例轮换、资源紧张或预热失败时仍可能等待。
+管理员在「官方账号 → SDK」管理账号级设置。用 `customer_key.list` 查 `accounts[].sdk`，按 `sdk.agent_id` 与 `sdk.environment_id` 一起匹配官方账号。仅返回 `sdk` 的订阅账号可选 SDK。创建手动 Key 可加 `"forwarding":"sdk"`，旧 Key 和未指定时均为 `direct`。编辑手动 Key 用签发管理员身份，保留原密钥。账号管理员用 `accounts[].sdk.settings_id` 一次提交内部转发方式和全账号 SDK 限制。未连接时也可设置。并发 1–32，实例 1–8 且不超过并发，空闲回收 1–1800 秒。默认值分别为 4、1、120。修改后读回核对，已发出的请求继续执行。
+
+启用 SDK 时自动尝试预热一次。若希望超过空闲时间后仍保留一个实例，在官方账号 SDK 设置中打开常驻预热，调用 `customer_key.update` 时带上原有四项设置并传 `prewarm: true`，即使只有手动 Key 走 SDK 也可使用。默认关闭，省略保留原值，传 false 关闭。全平台最多同时常驻 4 个账号，按设置顺序优先。仅在有有效 SDK Key 且管理员仍有权控制账号时尝试常驻。预热加载进程、登录和模型目录，不发推理请求，不产生会话或计次。读回 `accounts[].sdk.prewarm` 和 `state`，分别表示常驻设置和当前实例状态（idle 空闲未启动、warming 启动中、ready 实例可用）。启动中、凭据变化、实例轮换、资源紧张或预热失败时仍可能等待。
 
 ```json
 {"resource":"customer_key","operation":"update","path_params":{"id":"<手动 Key ID>"},"body":{"forwarding":"sdk"},"request_id":"<本次唯一 ID>"}
 ```
 
 ```json
-{"resource":"customer_key","operation":"update","path_params":{"id":"<内部共享 Key ID>"},"body":{"forwarding":"direct","concurrency":4,"instances":1,"idle_seconds":120,"prewarm":true},"request_id":"<另一个唯一 ID>"}
+{"resource":"customer_key","operation":"update","path_params":{"id":"<sdk.settings_id>"},"body":{"forwarding":"direct","concurrency":4,"instances":1,"idle_seconds":120,"prewarm":true},"request_id":"<另一个唯一 ID>"}
 ```
 
 SDK 会在服务器持久保存原生 JSONL，工作目录按 Key 隔离，撤销或删除手动 Key 后历史文件仍保留。仅用于文本对话，最多 512 条消息、文本合计 512 KiB，以 user 结束。继续使用相同 Base URL，发送稳定且不同用户不共享的 `session-id` 与完整历史，历史吻合时复用原生线程。没有标识时独立执行。需要工具、图片、结构化输出或输出上限时选直连。收到 400 `unsupported_sdk_input` 先核对输入，429 检查并发和会话占用，断流后先核对调用记录。不会自动改走直连。

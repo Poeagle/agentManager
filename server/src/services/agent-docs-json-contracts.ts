@@ -34,7 +34,7 @@ const shapes: Readonly<Record<string, {input?:Fields; fields:string[]}>> = {
     input: {},
     fields: ['server_resources'],
   },
-  'GET /api/agent-management/customer-keys': {input:{},fields:['accounts','keys','internal_keys','local_only','network']},
+  'GET /api/agent-management/customer-keys': {input:{},fields:['accounts','keys','internal_keys','internal_usage','local_only','network']},
   'GET /api/agent-management/customer-keys/:id/calls': {input:{id:pathParam,view:query(),before:query('number'),limit:query('number')},fields:['calls','next_cursor','can_view_content']},
   'GET /api/agent-management/customer-keys/:id/calls/:call': {input:{id:pathParam,call:pathParam},fields:['request','incoming','forwarded','response','truncated']},
   'GET /api/agent-management/customer-keys/:id/clients': {input:{id:pathParam},fields:['clients','unattributed']},

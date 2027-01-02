@@ -47,6 +47,9 @@
 .ci-notice{padding:6px 10px;margin:0 0 8px;background:var(--bg-secondary);border-left:3px solid #d99a24;color:var(--text-secondary);font-size:var(--text-ui-12);line-height:1.125rem;}
 .ci-table-scroll{overflow:auto;max-height:58vh;}
 .ci-table{width:100%;table-layout:fixed;min-width:720px;}
+.ci-forwarding-table{table-layout:auto;font-variant-numeric:tabular-nums;}
+.ci-forwarding-table :is(th,td){white-space:nowrap;}
+.ci-forwarding-table :is(th,td):not(:first-child){text-align:right;}
 /* Keep counters and prices intact. Names and directories can ellipsize. */
 .ci-usage-table-scroll{overflow:auto;scroll-padding-left:var(--label-width);--label-width:204px;}
 .ci-usage-table{table-layout:auto;min-width:1190px;--amount-width:4.25rem;}

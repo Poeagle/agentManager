@@ -1,7 +1,7 @@
 import {
   agentKeyPrefix,
   dispatchAgentRequest,
-  internalKeys,
+  internalInventory,
   modelBaseUrl,
   modelBodyError,
   modelBodyLimit,
@@ -338,7 +338,7 @@ export const customerModelRoutes: FastifyPluginAsync = async (app) => {
         const account = aliases.get(key.account);
         return { ...key, account: account ?? key.account, base_url: modelBaseUrl(customerOrigin()) };
       }),
-      internal_keys: await internalKeys(req.user!.id, accounts, aliases),
+      ...await internalInventory(req.user!.id, accounts, aliases),
       local_only: !customerOrigin(),
       network: customerOrigin()?.startsWith('http:') ? 'lan' : customerOrigin() ? 'https' : 'local',
     };

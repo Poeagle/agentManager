@@ -216,16 +216,19 @@ export function modelLinks():ModelLink[] {
 }
 let remoteLinks: (()=>Promise<ModelLink[]>) | undefined;
 export function setRemoteModelLinks(read:()=>Promise<ModelLink[]>) { remoteLinks = read; }
-export async function internalKeys(user: string, accounts: { id: string; models: { model: string }[] }[], aliases = new Map<string,string>()) {
-  const members = new Map<string,string[]>();
-  for (const [alias, id] of aliases) {
-    const group = members.get(id) ?? [id];
-    group.push(alias);
-    members.set(id,group);
-  }
+export async function internalInventory(
+  user: string,
+  accounts: { id: string; models: { model: string }[]; sdk?: { forwarding: string } }[],
+  aliases: Map<string, string>,
+) {
+  // Restrict both live links and persisted counters to accounts this admin can manage.
+  const allowed = new Map(accounts.map(a => [a.id, a.id]));
+  for (const [alias, id] of aliases) if (allowed.has(id)) allowed.set(alias, id);
   const labels = new Map(agentDescriptors().map((a) => [a.id, a.label]));
   const links = new Map<string, { agent_id: string; label?: string; model: string; name?: string }[]>();
-  for (const { account, agent, owner, project } of remoteLinks ? await remoteLinks() : modelLinks()) {
+  for (const { account: source, agent, owner, project } of remoteLinks ? await remoteLinks() : modelLinks()) {
+    const account = allowed.get(source);
+    if (!account) continue;
     const list = links.get(account) ?? [];
     list.push({
       agent_id: agent.agent_id,
@@ -235,20 +238,29 @@ export async function internalKeys(user: string, accounts: { id: string; models:
     });
     links.set(account, list);
   }
-  const query = getDb().prepare(`SELECT max(last_used_at) AS last_used_at,
-    coalesce(sum(CASE WHEN day=date('now') THEN day_requests ELSE 0 END),0) AS today,
-    coalesce(sum(requests),0) AS requests,coalesce(sum(receipts),0) AS receipts,
+  const usage = getDb().prepare(`SELECT scope.value AS account, max(last_used_at) AS last_used_at,
+    sum(CASE WHEN day=date('now') THEN day_requests ELSE 0 END) AS today,
+    sum(requests) AS requests, sum(receipts) AS receipts,
     CASE WHEN sum(receipts)>0 THEN sum(input_tokens) END AS input_tokens,
     CASE WHEN sum(receipts)>0 THEN sum(output_tokens) END AS output_tokens,
     CASE WHEN sum(cache_receipts)=sum(receipts) AND sum(receipts)>0 THEN sum(cached_tokens) END AS cached_tokens
-    FROM internal_model_usage WHERE id IN (SELECT value FROM json_each(?))`);
-  return accounts.map(({ id, models }) => ({
-    id: 'internal-' + id,
-    account: id,
-    forwarding: sdkSettings(id).forwarding,
-    base_url: modelBaseUrl(),
-    agents: (members.get(id) ?? [id]).flatMap(member => links.get(member) ?? []),
-    models: models.map((m) => m.model),
-    ...(query.get(JSON.stringify(members.get(id) ?? [id])) as object),
-  }));
+    FROM json_each(?) AS scope JOIN internal_model_usage AS u ON u.id=scope.key
+    GROUP BY scope.value HAVING sum(requests)>0 ORDER BY last_used_at DESC`)
+    .all(JSON.stringify(Object.fromEntries(allowed))) as { account: string }[];
+  const totals = new Map(usage.map(row => [row.account, row]));
+  const active = accounts.flatMap(({ id, models, sdk }) => {
+    const agents = links.get(id);
+    if (!agents?.length) return [];
+    return [{
+      id: 'internal-' + id,
+      forwarding: sdk?.forwarding ?? 'direct',
+      base_url: modelBaseUrl(),
+      agents,
+      models: models.map(m => m.model),
+      // Retain the existing counters on live connections for API clients.
+      ...(totals.get(id) ?? { account: id, last_used_at: null, today: 0, requests: 0, receipts: 0,
+        input_tokens: null, output_tokens: null, cached_tokens: null }),
+    }];
+  });
+  return { internal_keys: active, internal_usage: usage };
 }

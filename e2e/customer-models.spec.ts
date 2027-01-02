@@ -341,7 +341,7 @@ test('customer model key works outside an agent and is revoked from the narrow v
   }
 });
 
-test('internal and manual keys share one table and keep usage readable on desktop and phone', async ({
+test('manual keys stay separate from active connections and forwarding history on desktop and phone', async ({
   page,
 }, info) => {
   const auth = await (await page.request.get('/api/auth/status')).json();
@@ -383,15 +383,18 @@ test('internal and manual keys share one table and keep usage readable on deskto
     revoked_at: i === 2 ? Date.now() : null,
     last_used_at: null,
   }));
+  let connected = true;
   const internal_keys = accounts.map((a, i) => ({
     ...keys[0],
     id: 'internal-' + a.id,
     account: a.id,
     base_url: a.base_url,
+    requests: i === 3 ? 0 : 1501,
     agents: i ? [] : ['Pi', 'OpenCode'].map((agent_id) => ({ agent_id, model: 'demo-model' })),
   }));
   await page.route('**/api/agent-management/customer-keys', (r) =>
-    r.fulfill({ json: { accounts, internal_keys, keys: populated ? keys : [], local_only: true } }),
+    r.fulfill({ json: { accounts, internal_keys: connected ? [internal_keys[0]] : [],
+      internal_usage:internal_keys.filter(k=>k.requests>0), keys: populated ? keys : [], local_only: true } }),
   );
   await page.setViewportSize({ width: 1360, height: 790 });
   await page.goto('/');
@@ -399,7 +402,7 @@ test('internal and manual keys share one table and keep usage readable on deskto
   await page.getByRole('button', { name: 'Agent 配置' }).click();
   await page.getByRole('tab', { name: '模型 API' }).click();
   const panel = page.getByRole('region', { name: '模型 API 服务' });
-  await expect(panel.getByText('Codex · 测试账号', { exact: true }).first()).toBeAttached();
+  await expect(panel.getByText('暂无 API Key')).toBeVisible();
   const capture = async (name: string) => {
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({ path: info.outputPath(name + '.png') });
@@ -408,13 +411,14 @@ test('internal and manual keys share one table and keep usage readable on deskto
   await capture('empty');
   await page.evaluate(() => (document.documentElement.dataset.theme = 'light'));
   await capture('empty-light');
-  await expect(panel.getByRole('table')).toHaveCount(1);
-  await expect(panel.getByRole('table').getByText('自动', { exact: true })).toHaveCount(4);
-  const shared = panel.getByRole('row').filter({ hasText: 'Pi、OpenCode' });
-  await expect(shared).toHaveCount(1);
-  await expect(shared.getByRole('button', { name: '作废' })).toHaveCount(0);
-  await shared.getByRole('button', { name: '详情' }).click();
-  await expect(page.getByText(/登记授权|合同或审批/)).toHaveCount(0);
+  await expect(panel.getByRole('table')).toHaveCount(0);
+  const connections = panel.getByRole('button', {name:'内部连接 2'});
+  await connections.click();
+  const linked = page.getByRole('dialog',{name:'内部连接'});
+  await expect(linked.getByText('OpenCode')).toBeVisible();
+  await expect(linked.getByText('Pi')).toBeVisible();
+  await expect(linked).not.toContainText('Grok');
+  await expect(linked.getByRole('button', { name: '作废' })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await panel.getByRole('button', { name: '创建 API Key' }).click();
   const form = page.getByRole('dialog', { name: '创建 API Key' });
@@ -567,9 +571,8 @@ test('internal and manual keys share one table and keep usage readable on deskto
   await expect(logs.getByText('192.168.0.16')).toBeVisible();
   await logs.getByRole('button', { name: /关闭调用记录/ }).click();
   const search = panel.getByRole('searchbox');
-  await panel.getByLabel('筛选类型').selectOption({ label: '自动' });
-  await expect(panel.locator('tbody tr')).toHaveCount(4);
-  await panel.getByLabel('筛选类型').selectOption('');
+  await expect(panel.locator('tbody tr')).toHaveCount(3);
+  await expect(panel.getByLabel('筛选类型')).toHaveCount(0);
   await search.fill('北区');
   await expect(panel.getByText('移动端联调')).toHaveCount(0);
   await search.clear();
@@ -580,8 +583,28 @@ test('internal and manual keys share one table and keep usage readable on deskto
   await capture('phone');
   await expect(panel.getByRole('table')).toHaveCount(1);
   await expect(panel.getByRole('button', { name: '复制地址' }).first()).toBeVisible();
-  await search.fill('OpenCode');
-  await expect(panel.locator('tbody tr')).toHaveCount(1);
+  await connections.click();
+  await expect(linked.getByText('OpenCode')).toBeVisible();
+  expect(await linked.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  await page.keyboard.press('Escape');
+  connected = false;
+  await panel.getByRole('button',{name:'刷新'}).click();
+  await expect(connections).toHaveCount(0);
+  await expect(panel.locator('tbody tr')).toHaveCount(3);
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({width:1360,height:790});
+  await page.getByRole('button',{name:'Usage',exact:true}).click();
+  await page.getByRole('tab',{name:'内部转发'}).click();
+  const history=page.getByRole('table',{name:'内部转发用量'});
+  await expect(history.locator('tbody tr')).toHaveCount(3);
+  await expect(history).toContainText('Grok · 示例账号');
+  await expect(history).not.toContainText('开放平台');
+  await expect(history).toContainText('77.90%');
+  await expect(history).toContainText('32.41K');
+  await page.screenshot({path:info.outputPath('usage.png')});
+  await page.setViewportSize({width:320,height:844});
+  const usage = page.getByRole('dialog',{name:'Usage'});
+  expect(await usage.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
 });
 
 test.describe('phone call preview', () => {
@@ -663,8 +686,8 @@ test('admin can select SDK forwarding and limit a subscription from desktop and 
     }
     const usage={account:id,models:[model],today:0,requests:0,receipts:0,input_tokens:null,output_tokens:null,cached_tokens:null};
     return route.fulfill({json:{
-      accounts:[{id,name:'Codex · fixture',kind:'Codex',enabled:true,base_url:'http://localhost/api/v1',models:[{model,protocol:'responses'}],sdk:{...sdk,state:manual==='sdk'?(ready?'ready':'warming'):'idle'}}],
-      internal_keys:[{...usage,id:'internal-'+id,agents:[],forwarding:sdk.forwarding}],
+      accounts:[{id,name:'Codex · fixture',kind:'Codex',enabled:true,base_url:'http://localhost/api/v1',models:[{model,protocol:'responses'}],sdk:{...sdk,settings_id:'internal-'+id,agent_id:'codex',environment_id:'native',state:manual==='sdk'?(ready?'ready':'warming'):'idle'}}],
+      internal_keys:[],internal_usage:[],
       keys:[{...usage,id:'manual',name:'Test SDK',forwarding:manual,can_edit:true,concurrency_limit:4,
         daily_limit:100,expires_at:Date.now()+86400000,revoked_at:null}],local_only:true,network:'local',
     }});
@@ -693,9 +716,11 @@ test('admin can select SDK forwarding and limit a subscription from desktop and 
   await edit.getByRole('button',{name:'保存'}).click();
   await expect(manualRow.getByText('直连')).toBeVisible();
   await page.setViewportSize({width:390,height:844});
-  const row=panel.locator('tr').filter({hasText:'内部共享'});
-  await row.getByRole('button',{name:'编辑'}).click();
-  const dialog=page.getByRole('dialog',{name:/内部共享 Key/});
+  await expect(panel.locator('tbody tr')).toHaveCount(1);
+  await page.getByRole('tab',{name:'官方账号'}).click();
+  const settings = page.getByRole('button',{name:/SDK 设置/});
+  await settings.click();
+  const dialog=page.getByRole('dialog',{name:/SDK 设置/});
   await expectCentered(dialog);
   await dialog.getByLabel('转发方式').selectOption('sdk');
   await dialog.getByLabel('账号 SDK 实例上限').fill('5');
@@ -708,6 +733,10 @@ test('admin can select SDK forwarding and limit a subscription from desktop and 
   await prewarm.check();
   expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await dialog.getByRole('button',{name:'保存'}).click();
-  await expect(row.getByText('Codex SDK')).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await expect(settings).toHaveText('SDK');
+  await settings.click();
+  await expect(dialog.getByLabel('转发方式')).toHaveValue('sdk');
+  await expect(dialog.getByLabel('常驻预热 1 个实例')).toBeChecked();
   expect(writes[2]).toEqual({forwarding:'sdk',instances:5,concurrency:6,idle_seconds:60,prewarm:true});
 });

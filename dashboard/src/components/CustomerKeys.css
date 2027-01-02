@@ -117,7 +117,6 @@
   color: var(--accent);
   background: var(--ops-primary-soft);
 }
-.ck-title,
 .ck-row-actions {
   display: flex;
   align-items: center;
@@ -126,19 +125,18 @@
 .ck-row-actions {
   justify-content: flex-end;
 }
-.ck-kind {
-  flex: none;
-  font-size: var(--text-ui-11);
-  border-radius: 4px;
-  padding: 1px 5px;
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
+.ck-connection {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  overflow-wrap: anywhere;
 }
-.ck-kind[data-auto='true'] {
-  background: var(--ops-primary-soft);
-  color: var(--accent);
+.ck-name {
+  max-width: 100%;
 }
-
 .ck-danger {
   color: var(--error);
 }
@@ -158,7 +156,7 @@
   background: currentColor;
   opacity: 0.65;
 }
-.ck-state:is([data-state='有效'], [data-state='使用中'])::before {
+.ck-state[data-state='有效']::before {
   background: #16b47b;
   opacity: 1;
 }
@@ -636,7 +634,7 @@
 @container model-keys (max-width:550px) {
   .ck-filters {
     display: grid;
-    grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
     gap: 6px;
   }
   .ck-search {
@@ -652,6 +650,7 @@
     max-width: none;
   }
   .ck-actions {
+    flex-wrap: wrap;
     gap: 5px;
   }
   .ck-actions .agent-management-button {

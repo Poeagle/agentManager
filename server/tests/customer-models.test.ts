@@ -1461,7 +1461,8 @@ it('routes by Key on one address and sums internal receipts across old engine bi
   record.run(old.id, 0);
   record.run(current.id, 1);
   const data = await list();
-  expect(data.internal_keys).toMatchObject([
+  expect(data.internal_keys).toEqual([]);
+  expect(data.internal_usage).toMatchObject([
     {
       account: current.id,
       requests: 4,
@@ -2671,17 +2672,19 @@ it('sets SDK forwarding per key, validates account limits and meters each respon
   const first = await subscriptionKey();
   const data = await list();
   const account = data.accounts[0];
-  expect(account.sdk).toMatchObject({ concurrency:4,instances:1,idle_seconds:120 });
+  expect(account.sdk).toMatchObject({ agent_id:'codex',environment_id:'native',concurrency:4,instances:1,idle_seconds:120 });
   expect(data.keys[0].forwarding).toBe('direct');
   const patch = (id:string, payload:object,cookie=admin) => app.inject({
     url:url+'/'+id, method:'PATCH', headers:{cookie},payload,
   });
-  const internal = data.internal_keys[0].id;
+  expect(data.internal_keys).toEqual([]);
+  expect(data.internal_usage).toEqual([]);
+  const internal = data.accounts[0].sdk.settings_id;
   const settings = {forwarding:'sdk',instances:2,concurrency:3,idle_seconds:15};
   expect((await patch(internal,settings,reader)).statusCode).toBe(403);
   expect((await patch(internal,{...settings,instances:4})).statusCode).toBe(400);
   expect((await patch(internal,settings)).statusCode).toBe(200);
-  expect((await list()).internal_keys[0].forwarding).toBe('sdk');
+  expect(await list()).toMatchObject({internal_keys:[], accounts:[{sdk:{forwarding:'sdk',settings_id:internal}}]});
   expect((await patch(first.id,{forwarding:'sdk'},reader)).statusCode).toBe(403);
   const second = (await issue(account.id,{forwarding:'sdk'})).json();
   expect((await send(second,question)).json().error.code).toBe('unsupported_sdk_input');
@@ -2719,7 +2722,9 @@ it('prepares SDK keys without inference, preserves admin standby, and retires th
   const { id } = await subscriptionKey();
   const data = await list();
   const account = data.accounts[0].id;
-  const internal = data.internal_keys[0].id;
+  expect(data.internal_keys).toEqual([]);
+  expect(data.internal_usage).toEqual([]);
+  const internal = data.accounts[0].sdk.settings_id;
   const settings = { forwarding: 'direct', instances: 1, concurrency: 1, idle_seconds: 1 };
   const patch = (id: string, payload: object, cookie = admin) =>
     app.inject({

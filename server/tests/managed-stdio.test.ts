@@ -309,7 +309,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       expect(target.environments.filter((e:any)=>e.name==='127.0.0.1:1 · Fixture'),target.id).toHaveLength(1);
     const listing = (await app.inject({url:'/api/agent-management/customer-keys',headers:write})).json();
     expect(listing.accounts.filter((a:any)=>a.name==='127.0.0.1:1 · Fixture')).toHaveLength(1);
-    expect(listing.internal_keys).toHaveLength(1);
+    expect(listing.internal_keys.every((key:any)=>key.agents.length>0)).toBe(true);
     const tokens = new Set<string>();
     for (const id of ['opencode', 'deepseek', 'pi', 'freehand']) {
       const source = managedProviders(id,modelAccounts).source;
@@ -319,7 +319,9 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       }, 'model1');
       try {
         tokens.add(connection.token);
-        expect(connection.url).toBe(listing.internal_keys[0].base_url);
+        const active = (await app.inject({url:'/api/agent-management/customer-keys',headers:write})).json();
+        expect(active.internal_keys).toHaveLength(1);
+        expect(active.internal_keys[0]).toMatchObject({base_url:connection.url,account:listing.accounts[0].id});
         expect(source.account(user,local).environment).toBe(local);
       } finally { await connection.close(); }
     }
@@ -985,7 +987,8 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       expect(listing.body.includes(a.token)).toBe(false);
       await b.close();
       const idle=await app.inject({url:'/api/agent-management/customer-keys',headers:write});
-      expect(idle.json().internal_keys.find((k:any)=>k.id===record.id).agents).toEqual([]);
+      expect(idle.json().internal_keys.some((k:any)=>k.id===record.id)).toBe(false);
+      expect(idle.json().internal_usage).toContainEqual(expect.objectContaining({account:record.account,requests:4}));
     } finally {
       upstream.mockRestore();
       await Promise.all([a.close(),b.close()]);

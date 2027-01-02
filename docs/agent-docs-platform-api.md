@@ -1,5 +1,7 @@
 # `agent-docs` 全平台能力设计
 
+7.110.0 将 `customer_key.list` 的 `internal_keys` 限定为实际有连接的账号。最后一个连接关闭后不再返回该行。历史统计迁到 `internal_usage`，按 `account` 匹配 `accounts[].id`，只列有请求的账号，合并等价绑定。`accounts[].sdk` 新增 `agent_id`、`environment_id` 和 `settings_id`，按前两项匹配官方账号，传 `settings_id` 给 `customer_key.update`，无连接时仍可设置。现有手动 Key 和 SDK 设置 ID 保持不变。
+
 7.109.0 新增 `GET /api/agent-docs/memory/find` 和 `GET /api/agent-docs/memory/file`。`history.find` 用 `q`（MCP 用 `query`）默认查本 agent 的对话和关联文件名。指定 `category=attachments` 查输入，`artifacts` 查输出，`all` 合并。`find` 和 `global` 的对话结果按轮次合并，`turn.question` 和 `turn.answer` 各含最多 600 字原文、`truncated` 和 `hit`，缺失侧为 null。`history.file` 以 `hit` 和从零开始的 `index` 读取文件，默认 base64，按字节 `offset` 续读。文件权限单独校验。引用过期返回 409，不可读返回 403 或 404。`global` 增加 `attachments`。查询结果包含 `complete`、`more` 和 `next_cursor`。`history.search` 默认多词全文，旧的字面匹配改传 `mode=literal`。见[使用示例](../server/src/data/agent-skills/agent-docs/references/memory.md)。
 
 7.108.0 监控读权限可通过 `monitor.resources` 查询磁盘总量、已用和可用字节。macOS 的 `used_bytes` 按总量减可用空间计算，`volume_used_bytes` 保留挂载卷占用。监控页和资源推送使用同一采样。`monitor.breakdown` 新增可选的 `progressive=true`，仅适用于 `kind=disk`。扫描中返回 `scanning=true`、`partial=true` 和已完成的目录。完成后 `scanning` 缺省，`partial` 表示读取受限或超时。详见[磁盘占用](../server/src/data/agent-skills/agent-docs/references/monitor.md#磁盘占用)。
@@ -132,7 +134,7 @@
 
 7.45.1 起，`customer_model.chat` 对直连 Codex 订阅的旧版单条 `ping` 连接和图片能力检测兼容 `max_tokens: 1`。见[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。
 
-7.44.0 新增账号常驻预热选项 `prewarm` 与实例状态 `accounts[].sdk.state`。7.43.0 起，管理员可通过 `customer_key.list` 发现支持 Codex SDK 的账号。签发或编辑手动 Key 时可指定 `forwarding`，编辑内部共享 Key 时还能设置该账号的 SDK 资源上限。详见[转发方式与资源限制](../server/src/data/agent-skills/agent-docs/references/providers.md#codex-sdk-转发方式)。
+7.44.0 新增账号常驻预热选项 `prewarm` 与实例状态 `accounts[].sdk.state`。7.43.0 起，管理员可通过 `customer_key.list` 发现支持 Codex SDK 的账号。签发或编辑手动 Key 时可指定 `forwarding`，在「官方账号 → SDK」设置内部转发与账号 SDK 资源上限。详见[转发方式与资源限制](../server/src/data/agent-skills/agent-docs/references/providers.md#codex-sdk-转发方式)。
 
 7.42.0 起，手动 Key 可对 Responses 模型调用 `customer_model.chat`。网关转换请求、普通回复与 SSE，沿用模型授权、限额和用量回执。模型列表的 `protocol` 保留原生协议，平台身份不能代替客户凭据。见[客户模型 API](../server/src/data/agent-skills/agent-docs/references/providers.md#客户模型-api)。
 
