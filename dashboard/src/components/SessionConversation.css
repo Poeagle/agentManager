@@ -703,6 +703,13 @@
   .daily-usage-prefix {display:none;}
 }
 
+.channel-connection {
+  order:-1;display:flex;align-items:center;gap:8px;padding:6px 12px;
+  font-size:var(--text-ui-12);color:var(--text-secondary);border-bottom:1px solid var(--border);
+}
+.channel-connection > p {flex:1;min-width:0;overflow-wrap:anywhere;}
+.channel-connection > button {flex:none;color:var(--accent-ink);font-size:var(--text-ui-14);}
+.channel-connection > button:disabled {opacity:.5;}
 .conversation-reading-actions .channel-chat-name {
   display:flex;align-items:center;width:auto;max-width:clamp(76px,10vw,160px);
   padding-inline:4px;font-size:var(--text-ui-12);color:var(--text-secondary);

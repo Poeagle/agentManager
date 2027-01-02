@@ -16,7 +16,7 @@ import { api, type AuthUser, type Project, type Session } from './lib/api';
 import { AuthGate } from './components/AuthGate';
 import { cleanupProjectStorage } from './lib/project-view-storage';
 import { confirmDiscardProject } from './lib/unsaved-files';
-import { X, LayoutGrid, ArrowUpCircle, Plus, Clock, Loader2, FolderOpen, PanelLeftClose, PanelLeftOpen, ChevronDown, Ellipsis, ChevronRight, UserRound, Radio, Monitor, Search, Quote } from 'lucide-react';
+import { X, LayoutGrid, ArrowUpCircle, Plus, Clock, Loader2, FolderOpen, PanelLeftClose, PanelLeftOpen, ChevronDown, Ellipsis, ChevronLeft, ChevronRight, UserRound, Radio, Monitor, Search, Quote } from 'lucide-react';
 import { workspaceTools, workspaceToolFor, type WorkspaceTool } from './lib/workspace-tools';
 import { droppedFiles, isFileDrag, type FileUploadRequest } from './lib/file-upload';
 import { featureAllowed, hasPermission, usePermissions } from './lib/permissions';
@@ -489,6 +489,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     setShowHome(true);
     setPlatformSection(page==='mine' ? 'account' : null);
   }, []);
+  const phoneBackLabel = phonePage === 'active' ? '返回活跃' : phonePage === 'super' ? '返回 Super Agent' : '返回 Agent';
   const phoneBack=useCallback(()=>{
     if(mobilePanel) setMobilePanel(null);
     else navigatePhone(phonePage==='mine'?'agents':phonePage);
@@ -938,10 +939,10 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
             <span>Agent</span><span>s</span>
           </h1>
           {mobile && <div className="workspace-mobile-bar">
-            {handset && <button type="button" className="phone-return-accessible"
-              onClick={phoneBack}>{phonePage==='active'?'返回活跃':phonePage==='super'?'返回 Super Agent':'返回 Agent'}</button>}
-            {handset && channelsView ? <button type="button" className="workspace-mobile-project-toggle"
-              onClick={phoneBack}><strong>{activeChannelTab?.name || 'Super Agent'}</strong></button> :
+            {handset && !channelsView && <button type="button" className="phone-return-accessible"
+              onClick={phoneBack}>{phoneBackLabel}</button>}
+            {handset && channelsView ? <button type="button" className="workspace-mobile-project-toggle phone-channel-back"
+              aria-label={phoneBackLabel} onClick={phoneBack}><ChevronLeft size={18} aria-hidden="true" /><strong>{activeChannelTab?.name || 'Super Agent'}</strong></button> :
               <button ref={mobileToggle} type="button" className="workspace-mobile-project-toggle"
                 aria-label="项目导航" aria-description={mobileTitle} aria-expanded={mobileProjectsOpen||mobilePanel==='picker'} aria-controls={handset?undefined:'workspace-navigation'} aria-haspopup={handset?'dialog':undefined}
                 onClick={() => setMobilePanel(mobileProjectsOpen ? null : handset?'picker':'projects')}>

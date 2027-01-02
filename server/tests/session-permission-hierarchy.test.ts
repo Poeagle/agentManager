@@ -151,6 +151,14 @@ describe('session permission hierarchy',()=>{
   expect((await app.inject({url:'/api/sessions/tab',headers})).statusCode).toBe(200);
   expect((await app.inject({method:'POST',url:'/api/sessions/tab/reload',headers})).statusCode).toBe(403);
  });
+ it('keeps unavailable session environments forbidden without assuming a specific engine',async()=>{
+  getDb().prepare("UPDATE sessions SET agent_id='freehand',cli_type='freehand',status='running',agent_environment_id='provider:missing' WHERE id='tab'").run();
+  for(const cookie of [cookies.owner,cookies.admin]){
+   const response=await app.inject({url:'/api/sessions/tab',headers:{cookie}});
+   expect(response.statusCode).toBe(403);
+   expect(response.json()).toEqual({error:'会话环境不可用或权限不足'});
+  }
+ });
  it('keeps an ended owner record readable and deletable after Engine use is revoked',async()=>{
   getDb().prepare("INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES('native',?,0)").run(owner.id);
   const purge=vi.spyOn(sessionManager,'purgeSessionRecord').mockResolvedValue({ok:true} as any);

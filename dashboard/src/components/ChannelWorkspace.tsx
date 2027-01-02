@@ -6,7 +6,7 @@ import { ChannelRecords } from './ChannelRecords';
 import { ReadingToolButton } from './ReadingToolButton';
 import { Settings2 } from 'lucide-react';
 import { channelTabsKey, platformAiApi, type ChannelTab, type ChannelTabConversation } from '../lib/platform-ai';
-import { api, type ConversationMessage } from '../lib/api';
+import { api, ApiError, type ConversationMessage } from '../lib/api';
 import { agentNativeId, sessionAgent } from '../lib/agents';
 import { isSessionEnded } from '../lib/session-signal-model';
 import { useSessionResume } from '../lib/use-session-resume';
@@ -20,9 +20,6 @@ import './SessionConversation.css';
 const channelAgent = {...sessionAgent({agent_id:'channel'}),label:'Agent'};
 const noNavigation = () => {};
 
-const field = 'min-w-0 rounded-md border px-2 py-1.5 text-sm disabled:opacity-40';
-const style = {background: 'var(--bg-primary)', borderColor: 'var(--border)'};
-
 type SearchTarget={active:boolean;target?:{sessionId:string;focus:import('../lib/notifications').ConversationFocus}|null};
 export function ChannelWorkspace({active,target,tab, selected, canWrite, onEdit, onRenameChat, userId}: SearchTarget&{
   controlsHost: HTMLElement | null; tab: ChannelTab; selected?: ChannelTabConversation; canWrite: boolean; onEdit?: () => void;
@@ -35,7 +32,7 @@ export function ChannelWorkspace({active,target,tab, selected, canWrite, onEdit,
     </ReadingToolButton>}
     <ChannelRecords compact />
     {tab.channel_id && selected && <ChannelInlineName key={selected.id} name={selected.title} editLabel="编辑会话名称"
-      className="channel-chat-name" detail={selected.address}
+      className="channel-chat-name" detail={selected.address} compact={phone}
       onRename={onRenameChat ? name => onRenameChat(selected.id,name) : undefined} />}
   </>;
   return <section className="flex h-full min-h-0 min-w-0 flex-col" aria-label={tab.name + ' 渠道工作区'}>
@@ -53,8 +50,13 @@ function ChannelSession({active,target,chat,userId,canWrite,tools}: SearchTarget
 }) {
   const queryClient = useQueryClient();
   const archiveKey = useMemo(() => ['platform-ai-conversation', chat.id], [chat.id]);
-  const archive = useQuery({queryKey:archiveKey, queryFn:({signal}) => platformAiApi.conversation(chat.id, signal)});
-  const history = useMemo((): ConversationMessage[] => archive.data?.messages.flatMap(message => {
+  const archive = useQuery({
+    queryKey:archiveKey, queryFn:({signal}) => platformAiApi.conversation(chat.id, signal),
+    retry:(attempt, error) => !(error instanceof ApiError && error.status < 500) && attempt < 3,
+  });
+  const archiveDenied = archive.error instanceof ApiError && [401,403,404].includes(archive.error.status);
+  const records = archiveDenied ? undefined : archive.data?.messages;
+  const history = useMemo((): ConversationMessage[] => records?.flatMap(message => {
     const heading = message.role === 'notice' ? /^\*\*([^\r\n]+)\*\*\r?\n\r?\n/.exec(message.content) : null;
     const label = heading?.[1].replace(/\\([\\`*_[\]<>])/g,'$1');
     const title = label?.includes(' | ') ? label : label?.replace(' / ', ' | ');
@@ -85,16 +87,20 @@ function ChannelSession({active,target,chat,userId,canWrite,tools}: SearchTarget
       channel_record:card ? {report} : original.channel_record,
     };
     return card ? [original, delivery] : [delivery];
-  }) ?? [], [archive.data]);
+  }) ?? [], [records]);
   useEffect(() => {
     const events = new EventSource(`/api/platform-ai/conversations/${encodeURIComponent(chat.id)}/events`);
     events.onmessage = () => {void queryClient.invalidateQueries({queryKey:archiveKey});};
     return () => events.close();
   }, [queryClient, archiveKey, chat.id]);
   const existingId = archive.data?.conversation.session_id || chat.session_id;
-  const current = useQuery({queryKey:['channel-session', existingId], queryFn:() => api.sessions.get(existingId!), enabled:!!existingId});
+  const current = useQuery({
+    queryKey:['channel-session', existingId], queryFn:() => api.sessions.get(existingId!),
+    enabled:active && !!existingId, retry:false,
+  });
+  const needsOpen = !existingId || (canWrite && current.isSuccess && !agentNativeId(current.data.session));
   const open = useQuery({
-    queryKey:['open-channel-session', chat.id, canWrite],
+    queryKey:['open-channel-session', chat.id, canWrite, existingId],
     queryFn:async() => {
       const result = await platformAiApi.openChannelSession(chat.id, canWrite);
       const session = await api.sessions.get(result.session_id);
@@ -103,23 +109,25 @@ function ChannelSession({active,target,chat,userId,canWrite,tools}: SearchTarget
       if (!existingId) void queryClient.invalidateQueries({queryKey:channelTabsKey});
       return session;
     },
-    enabled:active && (!existingId || canWrite && !!current.data && !agentNativeId(current.data.session)),
+    enabled:active && !archiveDenied && needsOpen,
     retry:false,
     refetchOnWindowFocus:false,
     staleTime:Infinity,
   });
-  const session = open.data?.session && (!current.data || !agentNativeId(current.data.session))
-    ? open.data.session : current.data?.session;
+  // A failed permission check must take precedence over any previously opened session.
+  const opened = open.isSuccess && (!existingId || open.data.session.id === existingId) ? open.data.session : undefined;
+  const session = archiveDenied || current.isError ? undefined : needsOpen ? opened : current.data?.session;
   const resume = useSessionResume('channel:' + chat.id);
   const state = session && resume.states[session.id];
   const resuming = state?.phase === 'starting';
   const refresh = () => {
     if (session) void queryClient.invalidateQueries({queryKey:['channel-session', session.id]});
   };
-  const error = open.error ?? current.error ?? archive.error;
+  const failed = archiveDenied ? archive : current.isError ? current
+    : needsOpen && open.isError ? open : archive.isError ? archive : null;
   const phone = useTouchPhone();
   const historyArea = useRef<HTMLDivElement>(null);
-  const showHistory = !session && !!archive.data;
+  const showHistory = !session && !!archive.data && !archiveDenied;
   const separator = phone && showHistory ? phoneTimeSeparators() : null;
   const tail = history.at(-1);
   useLayoutEffect(() => {
@@ -127,21 +135,27 @@ function ChannelSession({active,target,chat,userId,canWrite,tools}: SearchTarget
     if (phone && active && showHistory && area && !target) area.scrollTop = area.scrollHeight;
   }, [active, phone, showHistory, target, tail?.id, tail?.text]);
   useEffect(() => { if (open.error) void queryClient.invalidateQueries({queryKey:archiveKey}); }, [open.error, queryClient, archiveKey]);
-  return <div className="flex h-full min-h-0 flex-col">
-    {!session && <div className="conversation-reading-actions px-4 py-1">{tools}</div>}
-    {error && <div className="flex items-center gap-2 px-4 py-2 text-sm">
-      <p role="alert" className="session-chat-error">{error.message}</p>
-      {canWrite && <button type="button" className={field} style={style} onClick={() => void open.refetch()}>重试连接</button>}
+  return <div className="flex h-full min-h-0 min-w-0 flex-col">
+    {showHistory && <div className="session-chat min-w-0 flex-1">
+      <div ref={historyArea} className="session-chat-scroll" aria-label="渠道消息历史">
+        <div className="session-chat-feed">
+          {history.map(message => <Fragment key={message.id}>
+            {separator?.(message)}
+            <ConversationBubble message={message} streaming={false}
+              agent={channelAgent} agentName={channelAgent.label} showStatistics={false}
+              projectId={null} onNavigate={noNavigation} onQuoteJump={id => document.getElementById(id)?.scrollIntoView()} />
+          </Fragment>)}
+        </div>
+      </div>
     </div>}
-    {showHistory && <div ref={historyArea} className="session-chat min-h-0 flex-1 overflow-auto" aria-label="渠道消息历史">
-      {history.map(message => <Fragment key={message.id}>
-        {separator?.(message)}
-        <ConversationBubble message={message} streaming={false}
-        agent={channelAgent} agentName={channelAgent.label} showStatistics={false}
-        projectId={null} onNavigate={noNavigation} onQuoteJump={id => document.getElementById(id)?.scrollIntoView()} />
-      </Fragment>)}
+    {(!session || failed) && <div className="channel-connection">
+      {!session && <div className="conversation-reading-actions">{tools}</div>}
+      {failed ? <>
+        <p role="alert">{failed.error?.message}{showHistory && <span className="block">仅可查看历史</span>}</p>
+        {(canWrite || failed !== open) && <button type="button" disabled={failed.isFetching}
+          onClick={() => void failed.refetch()}>重试连接</button>}
+      </> : <p role="status">{archive.data ? '正在连接 Agent…' : '正在读取对话…'}</p>}
     </div>}
-    {!session && !error && <p role="status" className="px-4 py-2 text-sm">{archive.data ? '正在连接 Agent…' : '正在读取对话…'}</p>}
     {session && <div className="relative min-h-0 flex-1">
       <SessionWorkspacePane focusTarget={target?.sessionId===session.id?target.focus:null}
         session={canWrite ? session : {...session, my_access_level:'read'}}

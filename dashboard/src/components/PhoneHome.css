@@ -240,6 +240,27 @@
 .workspace-root[data-handset='true'] .workspace-mobile-bar button {
   align-items: center;
 }
+.workspace-root[data-handset='true'] .workspace-mobile-bar .phone-channel-back {
+  flex-direction: row;
+  justify-content: flex-start;
+  padding-inline-start: 0;
+}
+.phone-channel-back svg { flex: none; }
+.workspace-root[data-handset='true'] .channel-connection {
+  order: 0;
+  padding: 4px 12px calc(4px + var(--phone-bottom-inset, env(safe-area-inset-bottom)));
+  border-top: 1px solid var(--border);
+  border-bottom: 0;
+}
+.workspace-root[data-handset='true'] .channel-connection button { min-height: 44px; }
+.workspace-root[data-handset='true'] .channel-connection .conversation-reading-actions button { width: 40px; }
+@media (max-width: 360px) {
+  .workspace-root[data-handset='true'] .channel-connection { gap: 4px; padding-inline: 6px; }
+  .workspace-root[data-handset='true'] .channel-connection .conversation-reading-actions button { width: 34px; }
+}
+.workspace-root[data-handset='true'] .channel-connection:has(input) { flex-wrap: wrap; }
+.workspace-root[data-handset='true'] .channel-connection:has(input) .conversation-reading-actions { flex-basis: 100%; }
+.workspace-root[data-handset='true'] .channel-connection .channel-chat-name:has(input) { flex: 1; max-width: none; }
 .workspace-root[data-handset='true'] .workspace-mobile-bar .phone-return-accessible:not(:focus-visible) {
   position: absolute;
   clip-path: inset(50%);

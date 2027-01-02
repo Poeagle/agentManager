@@ -1,10 +1,12 @@
+import { Pencil } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 
-export function ChannelInlineName({name, editLabel, className, icon, current, detail, onOpen, onRename}: {
+export function ChannelInlineName({name, editLabel, className, icon, current, detail, onOpen, onRename, compact}: {
   name: string;
   editLabel: string;
   className: string;
   icon?: ReactNode;
+  compact?: boolean;
   current?: boolean;
   detail?: string;
   onOpen?: () => void;
@@ -56,7 +58,7 @@ export function ChannelInlineName({name, editLabel, className, icon, current, de
     {icon}
     <input autoFocus aria-label={editLabel} aria-invalid={!!error} disabled={pending} maxLength={100}
       className="w-full min-w-0 border-b bg-transparent text-xs font-medium outline-none disabled:opacity-60"
-      style={{borderColor: error ? 'var(--error)' : 'var(--accent)'}}
+      style={{fontSize: compact ? 'max(16px, 1rem)' : undefined, borderColor: error ? 'var(--error)' : 'var(--accent)'}}
       value={draft} title={error || undefined} onFocus={event => event.currentTarget.select()}
       onChange={event => setDraft(event.target.value)} onBlur={() => void commit(false)}
       onKeyDown={event => {
@@ -73,6 +75,10 @@ export function ChannelInlineName({name, editLabel, className, icon, current, de
     {error && <span role="alert" className="absolute inset-x-0 top-full z-10 mt-0.5 rounded border px-1 py-0.5 text-xs"
       style={{background:'var(--bg-primary)',borderColor:'var(--border)',color:'var(--error)'}}>{error}</span>}
   </div>;
+
+  if (compact) return onRename ? <button type="button" ref={button} aria-label={editLabel} onClick={start}>
+    <Pencil size={14} aria-hidden="true" />
+  </button> : null;
 
   const label = <>{icon}<span className="truncate">{name}</span></>;
   if (!onOpen && !onRename) return <span title={name} className={className}>{label}</span>;

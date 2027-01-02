@@ -132,6 +132,82 @@ test('reopening a Super Agent archive starts at its latest message without an ac
   await expect(latest).toBeInViewport({ timeout: 1500 });
 });
 
+test('Super Agent keeps QQ history readable and retries only the denied session after returning', async ({ page }, info) => {
+  const status = await (await page.request.get('/api/auth/status')).json();
+  const auth = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: { username: 'e2e-admin', password: 'test-password' },
+  });
+  expect(auth.ok()).toBeTruthy();
+  await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true' } } });
+  const chat = { id: 'qq-chat', session_id: 'qq-agent', title: '问候打招呼', kind: 'single', can_send: true,
+    updated_at: '2026-12-01T00:01:00Z' };
+  await page.route('**/api/platform-ai/channel-tabs', route => route.fulfill({ json: { tabs: [
+    { id: 'qq-tab', name: '我的助手', kind: 'qq', enabled: true, channel_id: 'qq', conversations: [chat] },
+  ] } }));
+  const messages = [
+    { role: 'user', content: '帮我核对一下记录' },
+    { role: 'assistant', content: '已提交给项目助理，等待处理。' },
+    { role: 'notice', content: '**项目 | 答疑**\n\n已收到通知' },
+    { role: 'assistant', content: '详情 https://example.com/' + 'q'.repeat(70) },
+  ].map((message, i) => ({ ...message, id: String(i), status: 'done', created_at: '2026-12-01T00:00:00Z' }));
+  await page.route('**/api/platform-ai/conversations/qq-chat', route => route.fulfill({ json: { conversation: chat, messages } }));
+  await page.route('**/api/platform-ai/conversations/qq-chat/events', route => route.abort());
+  let opens = 0;
+  await page.route('**/api/platform-ai/channel-tabs/conversations/qq-chat/session', route => {
+    opens++;
+    return route.fulfill({ json: { session_id: chat.session_id } });
+  });
+  let available = false;
+  const session = { id: chat.session_id, mode: 'session', status: 'running', agent_id: 'freehand', cli_type: 'freehand',
+    native_session_id: 'qq-native', project_id: null, my_access_level: 'write' };
+  await page.route('**/api/sessions/qq-agent', route => route.fulfill(available ? { json: { session } } :
+    { status: 403, json: { error: '会话环境不可用或权限不足' } }));
+  await page.route('**/api/sessions/qq-agent/conversation*', route => route.fulfill({ json: { messages: [], has_more: false } }));
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.goto('/');
+  const tabs = page.getByRole('navigation', { name: '手机主导航' });
+  await tabs.getByRole('button', { name: 'Super Agent', exact: true }).tap();
+  const row = page.getByRole('list', { name: 'Super Agent 会话' }).getByRole('button', { name: /问候打招呼/ });
+  await row.tap();
+  const history = page.getByLabel('渠道消息历史');
+  const retry = page.getByRole('button', { name: '重试连接' });
+  await expect(retry).toBeVisible();
+  await page.screenshot({ path: info.outputPath('qq-history.png') });
+  for (const width of [393, 320]) {
+    await page.setViewportSize({ width, height: 852 });
+    const avatar = history.locator('.phone-message-avatar').first();
+    const reply = history.getByText('已提交给项目助理，等待处理。');
+    await expect(reply).toBeInViewport();
+    const box = (await avatar.boundingBox())!;
+    expect.soft(box.x + box.width).toBeLessThanOrEqual(width - 10);
+    expect.soft((await reply.boundingBox())!.x).toBeGreaterThanOrEqual(10);
+    expect.soft(await history.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  }
+  await expect(page.getByRole('alert')).toContainText('仅可查看历史');
+  await expect(retry).toBeInViewport({ ratio: 1 });
+  await page.getByRole('button', { name: '编辑会话名称' }).tap();
+  const rename = page.getByRole('textbox', { name: '编辑会话名称' });
+  await expect(rename).toHaveValue(chat.title);
+  await expect(rename).toHaveCSS('font-size', '16px');
+  await rename.press('Escape');
+  await page.getByRole('button', { name: '返回 Super Agent' }).tap({ timeout: 2000 });
+  await expect(row).toBeVisible();
+  await row.tap();
+  await expect(retry).toBeEnabled();
+  available = true;
+  await retry.tap();
+  await expect(history).toHaveCount(0);
+  await expect(retry).toHaveCount(0);
+  await expect(page.locator('.session-chat-editor')).toBeVisible();
+  await page.getByRole('button', { name: '返回 Super Agent' }).tap();
+  available = false;
+  await row.tap();
+  await expect(retry).toBeEnabled();
+  await expect(history).toBeVisible();
+  await expect(page.locator('.session-chat-editor')).toHaveCount(0);
+  expect(opens).toBe(0);
+});
+
 test('a cold Super Agent list resolves each visible runtime without opening a chat', async ({page},info) => {
   const status = await (await page.request.get('/api/auth/status')).json();
   const login = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {

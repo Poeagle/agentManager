@@ -501,7 +501,7 @@ export async function authHook(req: FastifyRequest, reply: FastifyReply) {
     const ownHistoricalRequest=session?.created_by_user_id===user.id&&['completed','failed','cancelled'].includes(session.status)&&
       (req.method==='GET'&&/^\/api\/sessions\/[^/]+(?:\/(?:conversation))?$/.test(path)||
         req.method==='DELETE'&&/^\/api\/sessions\/[^/]+\/record$/.test(path));
-    if(session&&!ownHistoricalRequest&&!canUseSessionEnvironment(session,user.id))return reply.code(403).send({error:'无权使用该会话的 Codex 环境'});
+    if(session&&!ownHistoricalRequest&&!canUseSessionEnvironment(session,user.id))return reply.code(403).send({error:'会话环境不可用或权限不足'});
     if(session&&isRetiredEnvironment(session.agent_environment_id)&&!['GET','DELETE'].includes(req.method))return reply.code(410).send({error:'Provider 已删除，该会话仅支持查看历史'});
   }
 }
