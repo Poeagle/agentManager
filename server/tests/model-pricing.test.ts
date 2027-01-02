@@ -4,7 +4,7 @@ import {createTestDatabase} from './helpers/database.js';
 import {startModelPricing,stopModelPricing,initModelPricing,parseHolidayNotice,pricingSnapshot,pricingSources,refreshModelPricing,estimatePublicApiCost,parseOfficialPricing} from '../src/services/agents/model-pricing.js';
 import {deepseekModelPricing,estimateDeepseekCost} from '../src/services/agents/deepseek-pricing.js';
 import {estimateUsageCredits,estimateUsageUsd} from '../src/services/agents/codex/usage-credits.js';
-import {estimateProviderApiCost,modelRate,providerBillingSnapshot,providerModelMetadata,providerMultiplier,providerRateFields,saveModelRates} from '../src/services/agents/provider-pricing.js';
+import {apiPricingCurrency,estimateProviderApiCost,modelRate,providerBillingSnapshot,providerModelMetadata,providerMultiplier,providerRateFields,saveModelRates} from '../src/services/agents/provider-pricing.js';
 import {codexApiEstimate,codexApiPricing} from '../src/services/agents/codex/statistics-cost.js';
 import {readAgentManagement,updateAgentManagement,type StoredProvider} from '../src/services/agents/management-store.js';
 import {refreshStoredProviderBilling} from '../src/services/agents/provider-billing.js';
@@ -636,7 +636,7 @@ it('prices third-party Sub2API DeepSeek models at list price instead of the offi
  expect(estimateProviderApiCost('https://api.deepseek.com',fields,model,offPeak,tokens)?.amount).toBeCloseTo(0.91);
  expect(estimateProviderApiCost('https://xindu.xyz/v1',fields,model,offPeak,tokens)?.amount).toBeCloseTo(0.182);
  const metadata=providerModelMetadata('deepseek-v4.1-flash','https://xindu.xyz/v1',fields);
- expect(metadata.api_pricing).toMatchObject({currency:'USD',bands:[{rates:{input:2,cached:0.04,output:8}}],provider_multiplier:0.1});
+ expect(metadata.api_pricing).toMatchObject({currency:'CNY',bands:[{rates:{input:2,cached:0.04,output:8}}],provider_multiplier:0.1});
  expect(metadata.api_pricing).not.toHaveProperty('off_peak');
  expect(metadata.api_pricing).not.toHaveProperty('peak');
 });

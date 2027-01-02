@@ -200,7 +200,7 @@ export function providerModelMetadata(model:string,base:unknown,fields?:Fields):
   const reference=info?.api_pricing??(!official&&!endpoint&&id.startsWith('deepseek-')
     ?deepseekCatalogModel(deepseekReferenceId(id))?.api_pricing:undefined);
   const gatewayDeepseek=!!reference&&'peak' in reference&&!official&&!!sub2ApiOrigin(base);
-  const listed=gatewayDeepseek?{currency:'USD',source:reference.source,bands:[{rates:reference.peak!}]}:reference;
+  const listed=gatewayDeepseek?{currency:reference.currency,source:reference.source,bands:[{rates:reference.peak!}]}:reference;
   const provider=openRouterEndpoint(base)?publicApiModel('openrouter',model):undefined;
   const stored=storedModelCapabilities(fields?.modelCapabilities);
   const capabilities=Object.hasOwn(stored,model)?stored[model]:undefined;

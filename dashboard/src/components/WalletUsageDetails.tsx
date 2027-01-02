@@ -48,6 +48,8 @@ function usageContent(data:Usage) {
     ['分组说明',data.groupDescription],
     ['基础倍率',data.resolvedRate != null && data.resolvedRate !== data.upstreamRate ? data.resolvedRate+'×' : null],
     ['峰时计费',data.peakRateEnabled == null ? null : data.peakRateEnabled ? '开启' : '关闭'],
+    ['峰时倍率',data.peakRateEnabled&&data.peakMultiplier!=null ? data.peakMultiplier+'×' : null],
+    ['峰时时段',data.peakRateEnabled&&data.peakStart&&data.peakEnd ? data.peakStart+'–'+data.peakEnd+(data.timeZone?' '+data.timeZone:'') : null],
     ['倍率观测',data.rateObservedAt && formatDisplayTimestamp(data.rateObservedAt)],
     ['平均耗时',data.averageDurationMs != null ? metricText((data.averageDurationMs/1000).toFixed(2)+' 秒',metricColor('durationMs',data.averageDurationMs)) : null],
     ['每分钟请求',data.rpm?.toLocaleString('en-US')],['每分钟 Token',data.tpm?.toLocaleString('en-US')],

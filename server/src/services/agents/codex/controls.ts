@@ -121,6 +121,14 @@ const catalogFailures=new Map<string,{until:number;error:unknown}>();
 class EmptyCodexModelCatalog extends Error {
   constructor(){super('Codex 未返回可用模型，请稍后刷新');}
 }
+/** Shared keys may reach the engine through a local bridge URL; the provider record owns the billing endpoint. */
+export function codexMetadataGateway(providerId:string|undefined,upstream:unknown){
+ if(!providerId)return;
+ const providers=runtimeProviders('codex');
+ return providers.find(entry=>entry.id===providerId&&(entry.fields.baseUrl===upstream||entry.kind==='shared'))
+  ??providers.find(entry=>entry.id===providerId)
+  ??(typeof upstream==='string'?providers.find(entry=>entry.fields.baseUrl===upstream):undefined);
+}
 async function readEngineModels(force=false,codexContextOnly=false,options:{cacheFailure?:boolean}={}):Promise<ModelChoice[]> {
   const engine=currentCodexEngine(),key=await catalogKey(engine,codexContextOnly);
   const catalog=catalogs.get(key);if(!force&&catalog&&Date.now()-catalog.fetchedAt<CATALOG_REFRESH_MS)return catalog.data;
@@ -133,8 +141,7 @@ async function readEngineModels(force=false,codexContextOnly=false,options:{cach
     const provider=engine.provider??config.model_provider;
     if(engine.provider&&config.model_provider&&engine.provider!==config.model_provider)throw Error(`模型服务 ${engine.provider} 的引擎实际配置为 ${config.model_provider}，请修正独立引擎配置`);
     const upstream=typeof provider==='string'?config.model_providers?.[provider]?.base_url:undefined;
-    const gateway=engine.provider&&typeof upstream==='string'
-      ?runtimeProviders('codex').find(entry=>entry.id===engine.provider&&(entry.fields.baseUrl===upstream||entry.kind==='shared')):undefined;
+    const gateway=codexMetadataGateway(engine.provider,upstream);
     const metadata=await metadataPromise;
     const data:ModelChoice[]=[];let cursor:string|undefined;
     for(let i=0;i<4;i++) {

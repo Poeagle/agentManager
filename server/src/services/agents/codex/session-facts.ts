@@ -1,4 +1,5 @@
 import { repairApiReceipts } from './api-usage-report.js';
+import { sub2ApiOrigin } from '../provider-pricing.js';
 import {receiptLookup} from './usage-partitions.js';
 import {perSource,writeStatisticsRows} from '../../../db/statistics-database.js';
 import { getDb } from '../../../db/index.js';
@@ -365,6 +366,7 @@ export const priceRepairBatch = `SELECT r.source,r.request_id,r.fact,s.environme
     FROM statistics_request_details r CROSS JOIN session_statistics_sources s USING(source)
     WHERE r.inherited IS NOT 1 AND s.agent='codex' AND (
       (r.amount IS NULL AND r.basis='api' AND r.complete=0 AND s.environment GLOB 'provider:*')
+      OR (r.basis='api' AND r.unit='CNY' AND r.complete=1 AND s.environment GLOB 'provider:*')
       OR (r.input_tokens>=? AND r.basis='public_usd_reference' AND r.unit='USD' AND r.complete=1))
       AND (r.source,r.request_id)>(?,?) ORDER BY r.source,r.request_id LIMIT ${priceRepairBatchSize}`;
 
@@ -417,12 +419,15 @@ async function repairCodexPrices(signal: AbortSignal) {
         if (environment.startsWith('provider:_claude_') && !fact.cache_write_tokens) continue;
         if (!prices.has(environment)) prices.set(environment, codexApiPricing(environment));
         const pricing = prices.get(environment);
-        if (!pricing || pricing.unit !== fact.cost?.unit || !ledger.get({
+        const gatewayDeepseek = !!pricing && !!sub2ApiOrigin(pricing.fields.baseUrl) && String(model ?? '').startsWith('deepseek-');
+        if (!pricing || !gatewayDeepseek && fact.cost?.amount != null) continue;
+        if (!ledger.get({
           environment, key:usageRequestKey(request), nativeId:row.native_id, provider:pricing.provider,
           model, tier:speed ?? 'default', at, ...tokens,
         })) continue;
         const cost = codexApiEstimate(pricing, pricing.provider, model, speed, at, tokens);
-        if (!cost.complete) continue;
+        if (!cost.complete || cost.unit !== pricing.unit) continue;
+        if (fact.cost?.amount != null && Math.abs(fact.cost.amount - (cost.amount ?? NaN)) <= 1e-12) continue;
         Object.assign(fact,receiptCost(cost));
         fact.cache_input_pricing = cacheInputPricing(tokens, usage =>
           codexApiEstimate(pricing, pricing.provider, model, speed, at, usage).breakdown);
