@@ -9,10 +9,10 @@
 设置读权限使用 `agent_config.list`，无需探测或发起模型请求：
 
 ```json
-{"action":"call","resource":"agent_config","operation":"list","query":{"view":"upstreams"},"select":["upstreams.keys.id","upstreams.keys.modelPricing","upstreams.keys.variants.id","upstreams.keys.variants.modelPricing"]}
+{"action":"call","resource":"agent_config","operation":"list","query":{"view":"upstreams"},"select":["upstreams.keys.id","upstreams.keys.modelPricing"]}
 ```
 
-按目标 Key ID（含 `variants`）和 `model` 读取 `modelPricing[].pricing`，`upstream.update` 写入成功也返回同一结构。`currency` 是报价币种，`bands[].rates` 或 `peak`、`off_peak` 的 `input`、`cached`、`output` 分别为每百万 Token 非缓存输入、缓存命中、输出的基础单价。优先用上游报价，`reference_only` 表示参考价。按 Key 当前 `upstreamRate` 或报价的 `provider_multiplier` 折算一次，不叠加峰时倍率。缺项表示未知，不按零计，折算不是历史实际扣费。
+只有需要同名 Key 时才把 `select` 换成 `["upstreams.keys"]`，在结果中查 `variants`，避免选择不存在的可选路径。按目标 Key ID 和 `model` 读取 `modelPricing[].pricing`，`upstream.update` 写入成功也返回同一结构。`currency` 是报价币种，`bands[].rates` 或 `peak`、`off_peak` 的 `input`、`cached`、`output` 分别为每百万 Token 非缓存输入、缓存命中、输出的基础单价。优先用上游报价，`reference_only` 表示参考价。按 Key 当前 `upstreamRate` 或报价的 `provider_multiplier` 折算一次，不叠加峰时倍率。缺项表示未知，不按零计，折算不是历史实际扣费。
 
 ## 一个上游使用多个 Key
 
