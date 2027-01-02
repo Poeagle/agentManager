@@ -38,10 +38,11 @@ test('shows lifetime usage with children after tab changes and reload',async({pa
       const totals=db.prepare(`INSERT OR REPLACE INTO ${statisticsSchema(db,key)}.session_statistics_sources VALUES(?,?,?,'native',100,'fixture',0,0,'','','',0,1,1,'null','{}',?)`);
       totals.run(key,'codex',native,JSON.stringify({native_id:native,status:'complete',reasons:[],revision:1,observed_at:now,
         totals:{tokens:{total_tokens:tokens},requests:2,tool_calls:0,tool_rounds:0,cost:{amount,unit:'credits',complete:true}}}));
+      db.prepare(`INSERT INTO ${statisticsSchema(db,key)}.session_statistics_events VALUES(?,? ,?,1,'native',NULL,?)`).run(key,'event',new Date(Date.parse(now)-1000).toISOString(),JSON.stringify({action:'compact',state:'completed'}));
       const insert=db.prepare(`INSERT INTO ${statisticsSchema(db,key)}.session_statistics_requests VALUES(?,?,'generation',0,NULL,0,?)`);
       for(const [index,at] of [now,new Date(Date.parse(now)-86400000).toISOString()].entries()){
         insert.run(key,'receipt-'+index,JSON.stringify({id:'receipt-'+index,at,
-          tokens:{input_tokens:tokens/2-100,cached_input_tokens:0,output_tokens:100,total_tokens:tokens/2},
+          tokens:{input_tokens:tokens/2-(index?100:200),cached_input_tokens:index?1000000:0,output_tokens:index?100:200,total_tokens:tokens/2},
           cost:{amount:index===0?10:amount-10,unit:'credits',complete:true}}));
       }
     }
@@ -69,6 +70,28 @@ test('shows lifetime usage with children after tab changes and reload',async({pa
   expect((await insights.locator('.ri-kpis').boundingBox())!.y-(await insights.boundingBox())!.y).toBeLessThan(65);
   await expect(insights.getByRole('table',{name:'用量分布'})).not.toContainText(nativeParent.slice(0,8));
   await expect(insights.getByRole('button',{name:/^(性能|可靠性|吞吐)$/})).toHaveCount(0);
+  await insights.getByRole('button',{name:'轨迹',exact:true}).click();
+  const timeline=insights.getByRole('region',{name:'agent 轨迹'});
+  await expect(timeline).toContainText('2M');
+  await expect(timeline).not.toContainText('6M');
+  await expect(insights.getByRole('button',{name:'对比上期'})).toHaveCount(0);
+  await expect(timeline.getByRole('slider')).toHaveCount(0);
+  await insights.getByRole('button',{name:/^时间范围/}).click();
+  await page.getByRole('button',{name:'全部历史',exact:true}).click();
+  const graph=timeline.getByRole('slider');
+  await expect(graph).toHaveAttribute('aria-valuemax','2');
+  await graph.press('ArrowLeft');
+  await expect(graph).toHaveAttribute('aria-valuenow','1');
+  await expect(timeline.locator('.ri-sample')).toContainText('缓存输入 1M');
+  await timeline.getByRole('button',{name:'压缩',exact:true}).click();
+  await expect(graph).toHaveAttribute('aria-valuenow','2');
+  await expect(timeline.locator('.ri-sample')).toContainText('缓存输入 1M → 0');
+  await timeline.getByRole('button',{name:/缓存率最大回落/}).click();
+  await expect(timeline.getByRole('button',{name:'输入最大下降 100'})).toBeVisible();
+  await page.setViewportSize({width:390,height:844});
+  await expect(graph).toBeInViewport();
+  expect(await timeline.evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBeTruthy();
+  await page.setViewportSize({width:1280,height:850});
   await insights.getByRole('button',{name:'缓存',exact:true}).click();
   await expect(insights.getByRole('table',{name:'用量分布'})).toBeVisible();
   await insights.getByRole('button',{name:'关闭agent 用量分析'}).click();

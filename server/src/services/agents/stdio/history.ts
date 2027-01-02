@@ -349,3 +349,15 @@ export function purge(agent: string, c: AgentContext) {
   }
   rmSync(path, { recursive: true, force: true });
 }
+
+// Verification is identical to the settlement reader. Never open an unbound native journal.
+export function verifiedTrace(agent:string,c:AgentContext,read:NonNullable<import('./protocol.js').Driver['callTrace']>){
+  if (!c.nativeId || !NATIVE_SESSION_ID_RE.test(c.nativeId)) return;
+  const home=homeFor(agent,c.nativeId),path=join(home,'public.sqlite');
+  if(!existsSync(path))return;
+  const db=new Database(path,{readonly:true,fileMustExist:true,timeout:200});
+  try{
+    const b=db.prepare('SELECT owner,remote,environment FROM binding LIMIT 1').get() as Binding|undefined;
+    if(b && b.owner===c.session.created_by_user_id && b.environment===c.session.agent_environment_id)return read(home,b.remote);
+  } finally { db.close(); }
+}

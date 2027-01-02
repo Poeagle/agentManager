@@ -7,7 +7,7 @@ import { rmSync } from 'node:fs';
 import { capabilities, type AgentContext, type VerifiedExecutionInput, type AgentRuntime, type AgentDefinition, type ModelPreference } from '../types.js';
 import { readModelPreference } from '../model-preferences.js';
 import { contextDetails } from './context-breakdown.js';
-import { Journal, searchRevision, settledTurns, storedContext, homeFor, purge, readPage, storedReceipt, storedModel } from './history.js';
+import { Journal, verifiedTrace, searchRevision, settledTurns, storedContext, homeFor, purge, readPage, storedReceipt, storedModel } from './history.js';
 import { provider } from './provider.js';
 import type { Driver } from './protocol.js';
 import {findExecutable} from '../management-cli.js';
@@ -316,7 +316,8 @@ export function stdioAdapter(
       searchRevision: (c) => searchRevision(id, c),
       read: async (c, q) => readPage(id, c, q),
     },
-    statistics: {read:async()=>[], settledTurns:c=>settledTurns(id,c)},
+    statistics: {read:async()=>[], settledTurns:c=>settledTurns(id,c),
+      callTrace:driver.callTrace ? c=>verifiedTrace(id,c,driver.callTrace!) : undefined},
     telemetry: {
       contextBreakdown: async (c) => {
         const runtime = get(c);

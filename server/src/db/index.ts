@@ -902,6 +902,11 @@ function finishInitialization(conn:Database.Database,report:MigrationReport,star
   conn.exec(`CREATE TABLE IF NOT EXISTS retained_usage_turns(
     tab TEXT NOT NULL,source TEXT NOT NULL,owner TEXT,project TEXT,turns TEXT NOT NULL,
     PRIMARY KEY(tab,source)) WITHOUT ROWID`);
+  // A tab outlives native conversations. Keep only metrics, never message bodies.
+  conn.exec(`CREATE TABLE IF NOT EXISTS tab_usage_transitions(
+    tab TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, source TEXT NOT NULL,
+    owner TEXT, project TEXT, at INTEGER NOT NULL, events TEXT NOT NULL, trace TEXT,
+    PRIMARY KEY(tab,source)) WITHOUT ROWID`);
   migrateProjectsFromDevSwarm();
   report.totalMs=elapsed(start);
   console.log('📦 Database initialized',JSON.stringify(report));

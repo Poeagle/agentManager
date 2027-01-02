@@ -51,7 +51,11 @@
 .ri-track {
   position: relative;
   height: clamp(105px, 16vh, 154px);
-  background: linear-gradient(to bottom, color-mix(in srgb, currentColor 11%, transparent) 1px, transparent 1px)
+  background: linear-gradient(
+      to bottom,
+      color-mix(in srgb, currentColor 11%, transparent) 1px,
+      transparent 1px
+    )
     top/100% 25%;
   border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent);
 }
@@ -615,7 +619,9 @@ button.ri-inline {
   }
 }
 
-.manager-ui :is(.daily-usage-table, .phone-ranking-table, .ri-scroll table) :is(td, th, span, button, bdi, strong, b) {
+.manager-ui
+  :is(.daily-usage-table, .phone-ranking-table, .ri-scroll table)
+  :is(td, th, span, button, bdi, strong, b) {
   font-weight: 400;
 }
 @media (max-width: 440px) {
@@ -633,4 +639,31 @@ button.ri-inline {
   .ri-toolbar .usage-range-button {
     max-width: 100%;
   }
+}
+.ri-timeline .ri-sample {
+  gap: 6px 15px;
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+}
+.ri-sample i {
+  display: inline-block;
+  width: 10px;
+  height: 3px;
+  vertical-align: middle;
+  margin-right: 4px;
+}
+.ri-timeline .ri-mark {
+  border-left: 1px dashed #c28542;
+}
+.ri-timeline .ri-mark-selected {
+  background: var(--accent-soft, #4285ff1c);
+}
+.ri-timeline .ri-scroll button {
+  max-width: min(380px, 55vw);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.ri-timeline .ri-trace {
+  margin-bottom: 32px;
 }

@@ -621,3 +621,69 @@ it('aggregates history lists outside the HTTP connection and rejects a stale bin
     }finally{hook.mockRestore();}
   }finally{await stop();await app.close();}
 },30000);
+
+it('tracks Freehand calls and lifecycle boundaries across a rotation without counting turn totals as calls',async()=>{
+  const {mkdir}=await import('node:fs/promises');
+  const {readInsights,parseInsights}=await import('../src/services/request-insights.js');
+  const id='acfe0000-0000-0000-0000-000000000009';
+  tab('life',id,null,'own','freehand');
+  getDb().prepare("UPDATE sessions SET agent_environment_id='fixture' WHERE id='life'").run();
+  const home=homeFor('freehand',id),log=new Journal(home,true);
+  log.bind({owner,remote:'fixture',environment:'fixture',model:'small'});
+  log.save({id:'end',role:'assistant',content:'',statistics:{sequence:1,item_at:'2026-12-01T16:01:00Z',requests:2,tokens:{total_tokens:800},tool_calls:0,tool_rounds:0,complete:true}});
+  log.close();
+  const dir=home+'/sessions/fixture/log';await mkdir(dir,{recursive:true});
+  const ts=Date.parse('2026-12-01T16:00:00Z')/1000;
+  const call={kind:'model_call',ts,status:'completed',input_tokens:500,cached_tokens:400,model:'small',latency_s:1,request:'not-public'};
+  await writeFile(dir+'/journal.jsonl',[call,{kind:'transcript_edit',ts:ts+1,text:'not-public'},{...call,ts:ts+2,model:'large',input_tokens:250,cached_tokens:50}, {kind:'assistant',text:'not-public'}].map(x=>JSON.stringify(x)).join('\n')+'\n{"partial"');
+  const q=parseInsights({scope:'tab',agent:'life',from:'0',timeline:'1',until:String(Date.now())});
+  expect(q).toBeTruthy();
+  expect(parseInsights({scope:'mine',timeline:'1'})).toBeNull();
+  const read=()=>readInsights(q!,{viewer:owner,context:sessionAgentContext(getSession('life')!)});
+  const live=read();
+  expect(live.summary.requests).toBe(2);
+  expect(live.timeline?.calls).toMatchObject([{input:500,read:400,fresh:100},{input:250,read:50,fresh:200}]);
+  expect(live.timeline?.events.map(e=>e.kind)).toEqual(expect.arrayContaining(['edit','model']));
+  expect(JSON.stringify(live.timeline)).not.toContain('not-public');
+  const ctx=sessionAgentContext(getSession('life')!);
+  const {retainTrace}=await import('../src/services/agent-timeline.js');
+  const snapshot=snapshotConversation('life');
+  activateFreshConversation('life',snapshot,'acfe0000-0000-0000-0000-000000000010');
+  retainTrace(ctx,'brief','freehand');
+  expect(read().timeline?.events.map(e=>e.kind)).not.toContain('brief');
+  q!.until=Date.now()+1;
+  expect(read().timeline?.calls).toHaveLength(2);
+  expect(read().timeline?.events.map(e=>e.kind)).toContain('brief');
+  getDb().prepare("UPDATE sessions SET project_id='other' WHERE id='life'").run();
+  expect(read().timeline?.calls).toHaveLength(0);
+});
+
+it.each(agentDescriptors().map(d=>d.id))('shows only attributable readings in the %s agent timeline',async agent=>{
+  const {readInsights,parseInsights}=await import('../src/services/request-insights.js');
+  const id='acfe0000-0000-0000-0000-000000000020';
+  tab('activity',id,null,'own',agent);
+  const ledger=!!getAgent(agent).statistics.facts;
+  const at='2026-12-01T16:01:00Z',tokens={input_tokens:500,cached_input_tokens:450,total_tokens:550};
+  if(ledger){
+    const source=receipt(id,550,2,'USD',agent);
+    for(const state of ['accepted','completed'])getDb().prepare(`INSERT INTO session_statistics_events VALUES(?,?,?,1,'native',NULL,?)`)
+      .run(source,state,at,JSON.stringify({action:'compact',state}));
+    getDb().prepare(`INSERT INTO session_statistics_requests VALUES(?,?,'generation',0,NULL,?,?)`)
+      .run(source,'entry',1,JSON.stringify({id:'entry',at,tokens,dimensions:{model:'example'}}));
+  }else{
+    getDb().prepare("UPDATE sessions SET agent_environment_id='fixture' WHERE id='activity'").run();
+    const journal=new Journal(homeFor(agent,id),true);
+    try{
+      journal.bind({owner,remote:'fixture',environment:'fixture',model:'example'});
+      journal.save({id:'done',role:'assistant',content:'',statistics:{sequence:1,item_at:at,requests:3,tokens,tool_calls:2,tool_rounds:1,complete:true}});
+    }finally{journal.close();}
+  }
+  const access={viewer:owner,context:sessionAgentContext(getSession('activity')!)};
+  const q={scope:'tab',agent:'activity',from:'0'};
+  const report=readInsights(parseInsights({...q,timeline:'1'})!,access);
+  expect(report.timeline?.calls).toMatchObject([{engine:agent,segment:1,input:500,read:450,fresh:50,...(ledger?{}:{turn:true,requests:3})}]);
+  expect(report.summary.requests).toBe(ledger?1:3);
+  expect(report.timeline?.events).toEqual(ledger?[{at:Date.parse(at),kind:'compact'}]:[]);
+  expect(readInsights(parseInsights(q)!,access).timeline).toBeUndefined();
+  expect(parseInsights({...q,timeline:'1',model:'foo'})).toBeNull();
+});

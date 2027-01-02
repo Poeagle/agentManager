@@ -30,6 +30,7 @@ import {
   type Metric,
 } from './insight-metrics';
 import { InsightFilters, caption, type Filters } from './InsightFilters';
+import { AgentTimeline } from './AgentTimeline';
 import { Plot, Shares } from './InsightPlot';
 import { estimatedServerNow, displayTimeZone } from '../lib/display-clock';
 import { hasPermission } from '../lib/permissions';
@@ -84,7 +85,9 @@ function Reconciliation({
                 <td>{p ? value(p, 'total') : '—'}</td>
                 <td>{money(cost)}</td>
                 <td>{money(actualCost)}</td>
-                <td>{cost != null && cost > 0 && actualCost != null ? money(actualCost / cost) + '×' : '—'}</td>
+                <td>
+                  {cost != null && cost > 0 && actualCost != null ? money(actualCost / cost) + '×' : '—'}
+                </td>
                 <td>{p ? value(p, 'cost') : '—'}</td>
               </tr>
             );
@@ -115,7 +118,12 @@ type Props = {
   onClose: () => void;
 };
 const entries = (f: Filters) => Object.entries(f) as [Group, string][];
-const titles = { upstream: '上游请求分析', platform: '全局分析', mine: '我的用量分析', tab: 'agent 用量分析' };
+const titles = {
+  upstream: '上游请求分析',
+  platform: '全局分析',
+  mine: '我的用量分析',
+  tab: 'agent 用量分析',
+};
 function Delta({ current, prior, k }: { current: InsightMetrics; prior: InsightMetrics; k: Metric }) {
   const a = current[k],
     b = prior[k];
@@ -197,11 +205,17 @@ function Distribution({
   primary: Metric;
 }) {
   const [sort, order] = useState<{ k: Metric; asc: boolean }>();
-  const columns: Metric[] = views[mode].filter((k) => report.summary[k] != null && value(report.summary, k) !== '—');
+  const columns: Metric[] = views[mode].filter(
+    (k) => report.summary[k] != null && value(report.summary, k) !== '—',
+  );
   if (!columns.length) columns.push('requests');
   const k = sort && columns.includes(sort.k) ? sort.k : columns.includes(primary) ? primary : columns[0];
   const groups = [...(report.groups ?? [])].sort((a, b) =>
-    a[k] == null ? Number(b[k] != null) : b[k] == null ? -1 : ((a[k] ?? 0) - (b[k] ?? 0)) * (sort?.asc ? 1 : -1),
+    a[k] == null
+      ? Number(b[k] != null)
+      : b[k] == null
+        ? -1
+        : ((a[k] ?? 0) - (b[k] ?? 0)) * (sort?.asc ? 1 : -1),
   );
   const max = Math.max(...groups.map((g) => g[k] ?? 0));
   if (!groups.length) return null;
@@ -234,7 +248,9 @@ function Distribution({
               <td>
                 {g.id ? (
                   <span className="ri-name" title={caption(report, group, g.id)}>
-                    {group === 'status' ? caption(report, group, g.id) : g.name.trim() || '未命名' + labels[group]}
+                    {group === 'status'
+                      ? caption(report, group, g.id)
+                      : g.name.trim() || '未命名' + labels[group]}
                   </span>
                 ) : group === 'model' ? (
                   '未记录模型'
@@ -361,12 +377,21 @@ function RequestRows({ table, mode }: { table: InsightReport; mode: Mode }) {
     </div>
   );
 }
-export function RequestInsights({ scope = 'upstream', agent, account, initialKey, wallet, name, onClose }: Props) {
+export function RequestInsights({
+  scope = 'upstream',
+  agent,
+  account,
+  initialKey,
+  wallet,
+  name,
+  onClose,
+}: Props) {
   const locked: Filters = agent ? { agent } : account ? { account } : {};
   const [filters, setFilters] = useState<Filters>(initialKey ? { key: initialKey } : {});
   const [panel, showPanel] = useState(false),
     [mode, setMode] = useState<Mode>('概览'),
     [primary, setPrimary] = useState<Metric>('hit');
+  const [trajectory, showTrace] = useState(false);
   const [group, setGroup] = useState<Group>('model');
   const [unit, setUnit] = useState<Interval>('auto'),
     [zoom, setZoom] = useState<Bounds>(),
@@ -395,7 +420,13 @@ export function RequestInsights({ scope = 'upstream', agent, account, initialKey
     from: String(range.from),
     until: String(range.until),
   });
-  for (const [k, v] of entries({ ...filters, ...locked })) if (v) params.set(k, v);
+  if (trajectory && agent) {
+    params.set('timeline', '1');
+    params.set('agent', agent);
+    params.set('limit', '1');
+    params.delete('interval');
+    params.delete('group');
+  } else for (const [k, v] of entries({ ...filters, ...locked })) if (v) params.set(k, v);
   const main = useReport(params),
     report = main.data;
   const timezone = report?.timezone ?? zone,
@@ -408,7 +439,7 @@ export function RequestInsights({ scope = 'upstream', agent, account, initialKey
   priorParams.set('until', String(prev.until));
   priorParams.set('limit', '1');
   const valid = prev.from >= 0 && prev.from < prev.until;
-  const previous = useReport(priorParams, compare && valid);
+  const previous = useReport(priorParams, !trajectory && compare && valid);
   const sub = new URLSearchParams(params);
   sub.set('page', String(page));
   if (detail) {
@@ -453,7 +484,8 @@ export function RequestInsights({ scope = 'upstream', agent, account, initialKey
   const options = dims.filter(
     (k) =>
       k === group ||
-      (!locked[k] && (k === 'key' || k === 'upstream' ? !!report?.keys.length : !!report?.options[k]?.length)),
+      (!locked[k] &&
+        (k === 'key' || k === 'upstream' ? !!report?.keys.length : !!report?.options[k]?.length)),
   );
   const active = entries(filters),
     title = titles[scope];
@@ -465,6 +497,7 @@ export function RequestInsights({ scope = 'upstream', agent, account, initialKey
   const columns: Metric[] = report ? views[mode].filter((k) => value(report.summary, k) !== '—') : [];
   const fallback = columns.includes(primary) ? primary : columns[0];
   function changeMode(next: Mode) {
+    showTrace(false);
     if (mode === next) return;
     setMode(next);
     setPrimary(next === 'Token' ? 'total' : views[next][0]);
@@ -484,10 +517,22 @@ export function RequestInsights({ scope = 'upstream', agent, account, initialKey
         <div className="ri-toolbar">
           <div className="ri-tabs" role="group" aria-label="分析主题">
             {(Object.keys(views) as Mode[]).map((k) => (
-              <button key={k} aria-pressed={mode === k} onClick={() => changeMode(k)}>
+              <button key={k} aria-pressed={!trajectory && mode === k} onClick={() => changeMode(k)}>
                 {k}
               </button>
             ))}
+            {scope === 'tab' && agent && (
+              <button
+                aria-pressed={trajectory}
+                onClick={() => {
+                  reset();
+                  showPanel(false);
+                  showTrace(true);
+                }}
+              >
+                轨迹
+              </button>
+            )}
           </div>
           <span className="ri-fill" />
           <div className="ri-controls">
@@ -498,27 +543,31 @@ export function RequestInsights({ scope = 'upstream', agent, account, initialKey
               timezone={timezone}
               onChange={dates}
             />
-            <select
-              aria-label="统计粒度"
-              value={unit}
-              onChange={(e) => {
-                reset();
-                setUnit(e.target.value as Interval);
-              }}
-            >
-              {intervals.map((k) => (
-                <option value={k} key={k}>
-                  {units[k]}
-                </option>
-              ))}
-            </select>
-            <button aria-pressed={compare} onClick={() => toggle(!compare)}>
-              对比上期
-            </button>
-            <button aria-expanded={panel} disabled={!report} onClick={() => showPanel(!panel)}>
-              <SlidersHorizontal size={14} />
-              筛选{active.length ? ` (${active.length})` : ''}
-            </button>
+            {!trajectory && (
+              <>
+                <select
+                  aria-label="统计粒度"
+                  value={unit}
+                  onChange={(e) => {
+                    reset();
+                    setUnit(e.target.value as Interval);
+                  }}
+                >
+                  {intervals.map((k) => (
+                    <option value={k} key={k}>
+                      {units[k]}
+                    </option>
+                  ))}
+                </select>
+                <button aria-pressed={compare} onClick={() => toggle(!compare)}>
+                  对比上期
+                </button>
+                <button aria-expanded={panel} disabled={!report} onClick={() => showPanel(!panel)}>
+                  <SlidersHorizontal size={14} />
+                  筛选{active.length ? ` (${active.length})` : ''}
+                </button>
+              </>
+            )}
             <button
               aria-label="刷新"
               title="刷新"
@@ -535,7 +584,7 @@ export function RequestInsights({ scope = 'upstream', agent, account, initialKey
       }
     >
       <div className="ri-body">
-        {(account || active.length > 0 || zoom) && (
+        {!trajectory && (account || active.length > 0 || zoom) && (
           <div className="ri-line ri-path">
             {active.length > 0 ? (
               <button onClick={() => apply({})}>{root}</button>
@@ -577,7 +626,7 @@ export function RequestInsights({ scope = 'upstream', agent, account, initialKey
             locked={locked}
           />
         )}
-        {compare && (
+        {!trajectory && compare && (
           <div className="ri-line">
             <span>对比期</span>{' '}
             <UsageRangePicker
@@ -593,7 +642,9 @@ export function RequestInsights({ scope = 'upstream', agent, account, initialKey
               <button onClick={() => compareRange(undefined)}>恢复等长上期</button>
             ) : (
               <small>
-                {valid ? stamp(prev.from).slice(5, 19) + ' – ' + stamp(prev.until - 1).slice(5, 19) : '请选择对比日期'}
+                {valid
+                  ? stamp(prev.from).slice(5, 19) + ' – ' + stamp(prev.until - 1).slice(5, 19)
+                  : '请选择对比日期'}
               </small>
             )}
             {valid &&
@@ -612,6 +663,12 @@ export function RequestInsights({ scope = 'upstream', agent, account, initialKey
           </p>
         ) : !report ? (
           <p role="status">正在读取用量…</p>
+        ) : trajectory ? (
+          report.timeline ? (
+            <AgentTimeline key={params.toString()} timeline={report.timeline} timezone={timezone} />
+          ) : (
+            <p role="status">暂无轨迹</p>
+          )
         ) : !report.summary.requests ? (
           <p className="ri-empty" role="status">
             所选范围内没有请求
@@ -700,11 +757,17 @@ export function RequestInsights({ scope = 'upstream', agent, account, initialKey
                 </select>
               )}
             </div>
-            <Distribution key={group + mode + fallback} report={report} mode={mode} primary={fallback} group={group} />
+            <Distribution
+              key={group + mode + fallback}
+              report={report}
+              mode={mode}
+              primary={fallback}
+              group={group}
+            />
           </>
         )}
       </div>
-      {!!report?.summary.requests && (
+      {!trajectory && !!report?.summary.requests && (
         <>
           <div className="ri-line ri-pages">
             <button aria-expanded={details} onClick={() => expand(!details)}>
@@ -719,7 +782,10 @@ export function RequestInsights({ scope = 'upstream', agent, account, initialKey
                   上一页
                 </button>
                 {table?.page ?? page}
-                <button disabled={!table || table.page * 30 >= table.count} onClick={() => paginate(page + 1)}>
+                <button
+                  disabled={!table || table.page * 30 >= table.count}
+                  onClick={() => paginate(page + 1)}
+                >
                   下一页
                 </button>
               </>
@@ -747,7 +813,10 @@ export function AnalysisButton({
   const access = useQuery<MyPermissions>({ queryKey: ['rbac-me'], queryFn: skipToken });
   const auth = useQuery<AuthStatus>({ queryKey: ['auth-status'], queryFn: skipToken });
   const admin =
-    auth.data?.user?.role === 'admin' && !auth.isError && !access.isError && hasPermission(access.data, 'settings');
+    auth.data?.user?.role === 'admin' &&
+    !auth.isError &&
+    !access.isError &&
+    hasPermission(access.data, 'settings');
   if ((!props.scope || props.scope === 'platform') && !admin && !props.account) return null;
   const scope = props.account && !admin ? 'mine' : props.scope;
   return (

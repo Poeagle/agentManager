@@ -1185,4 +1185,6 @@ it('limits personal insights to the authenticated actor without returning the ad
  expect(result.body).not.toMatch(/hidden|private|fixture/);
  for(const q of ['scope=platform','scope=mine&user='+admin,'scope=mine&key=fixture'])expect((await get(q)).statusCode).toBe(403);
  expect((await get('scope=tab&agent=other')).statusCode).toBe(404);
+ expect((await get('scope=tab&agent=other&timeline=1')).statusCode).toBe(404);
+ expect((await get('scope=mine&timeline=1')).statusCode).toBe(400);
 });

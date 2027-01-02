@@ -2,7 +2,7 @@ import type { InsightQuery, InsightReport } from '../shared/request-insights.js'
 import { CREDITS_PER_USD } from './session-usage-report.js';
 import type { Fact } from './request-insights.js';
 import type { AgentContext } from './agents/types.js';
-import { agentForSession, dailyLedger } from './agents/index.js';
+import { agentForSession, dailyLedger, usageEnvironments } from './agents/index.js';
 import { getDb } from '../db/index.js';
 import { statisticsSchemas } from '../db/statistics-database.js';
 import { userProjectIds } from '../auth.js';
@@ -14,7 +14,6 @@ import { tabUsageSourcesSql } from './session-usage-report.js';
 import { receiptDigest, unindexedGatewayReceipt } from './agents/gateway-receipts.js';
 import { apiUsageHistory } from './agents/api-usage-history.js';
 import { keyInventory, upstreamRows } from './agents/api-keys.js';
-import { claudeEnvironment } from './agents/codex/api-usage-report.js';
 
 // Access is constructed from the authenticated request, never from a query field.
 export type InsightAccess = { viewer: string; context?: AgentContext };
@@ -59,11 +58,7 @@ function keyWindows() {
       ...history.closed,
       ...ids.map((route) => ({ route, from: history.starts.get(route) ?? 0, until: Infinity })),
     ]) {
-      for (const env of [
-        'provider:' + w.route,
-        claudeEnvironment(w.route),
-        ...(w.route === 'native' ? ['native'] : []),
-      ]) {
+      for (const env of usageEnvironments(w.route)) {
         if (!routes.has(env)) routes.set(env, []);
         routes.get(env)!.push({ ...w, id });
       }
@@ -71,7 +66,8 @@ function keyWindows() {
   }
   return {
     keys,
-    resolve: (env: string, at: number) => routes.get(env)?.find((w) => at >= w.from && at < w.until)?.id ?? '',
+    resolve: (env: string, at: number) =>
+      routes.get(env)?.find((w) => at >= w.from && at < w.until)?.id ?? '',
   };
 }
 
@@ -87,7 +83,8 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
     groups = dailyLedger.engineGroups(engines);
   const mapping = new Map<string, string>();
   for (const { id, agent, aliases } of engines)
-    for (const env of [id, ...(aliases ?? [])]) mapping.set(JSON.stringify([agent, env]), groups.get(id) ?? id);
+    for (const env of [id, ...(aliases ?? [])])
+      mapping.set(JSON.stringify([agent, env]), groups.get(id) ?? id);
   const account = (engine: string, env: string) =>
     mapping.get(JSON.stringify([engine, env])) ?? (global ? env : undefined);
   const allowedProjects = new Set(userProjectIds(viewer));
@@ -141,6 +138,7 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
           id: receiptDigest(row.source, row.idx).slice(0, 24),
           at,
           settled: true,
+          source: q.timeline ? row.source : undefined,
           agent: q.agent,
           session: row.source === current.key ? (context.nativeId ?? undefined) : undefined,
           key: '',
@@ -153,7 +151,8 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
   } else {
     // Reuse the sender evidence used by the daily totals, before building any facets.
     const lookups = schemas.map(
-      (s) => `(SELECT fact FROM ${s}.statistics_request_details d WHERE d.source=a.source AND d.request_id=a.id)`,
+      (s) =>
+        `(SELECT fact FROM ${s}.statistics_request_details d WHERE d.source=a.source AND d.request_id=a.id)`,
     );
     native = db
       .prepare(
@@ -175,6 +174,7 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
       : null;
     facts.push({
       id: receiptDigest(r.source, r.id).slice(0, 24),
+      source: q.timeline ? r.source : undefined,
       at: r.at,
       requests: 1,
       tools: r.tools,
@@ -245,7 +245,9 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
   const ids = (field: 'agent' | 'project' | 'user') =>
     JSON.stringify([...new Set(facts.map((f) => f[field]).filter(Boolean))]);
   const labels = (sql: string, field: 'agent' | 'project' | 'user') =>
-    Object.fromEntries((db.prepare(sql).all(ids(field)) as { id: string; name: string }[]).map((r) => [r.id, r.name]));
+    Object.fromEntries(
+      (db.prepare(sql).all(ids(field)) as { id: string; name: string }[]).map((r) => [r.id, r.name]),
+    );
   names.project = {
     ...labels('SELECT id,name FROM projects WHERE id IN (SELECT value FROM json_each(?))', 'project'),
     'virtual:superAgent': 'superAgent',
@@ -256,11 +258,17 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
         .prepare(
           `SELECT id,substr(task,1,80) name FROM sessions WHERE id IN (SELECT value FROM json_each(@agents)) AND ${global ? '1' : 'project_id IN (SELECT value FROM json_each(@projects))'}`,
         )
-        .all({ agents: ids('agent'), projects: JSON.stringify([...allowedProjects]) }) as { id: string; name: string }[]
+        .all({ agents: ids('agent'), projects: JSON.stringify([...allowedProjects]) }) as {
+        id: string;
+        name: string;
+      }[]
     ).map((r) => [r.id, r.name]),
   );
   if (global)
-    names.user = labels('SELECT id,username name FROM users WHERE id IN (SELECT value FROM json_each(?))', 'user');
+    names.user = labels(
+      'SELECT id,username name FROM users WHERE id IN (SELECT value FROM json_each(?))',
+      'user',
+    );
   const used = new Set(facts.map((f) => f.account));
   names.account = Object.fromEntries(engines.filter((e) => used.has(e.id)).map((e) => [e.id, e.name]));
   for (const f of facts) {

@@ -17,16 +17,17 @@ import {
   type RequestTiming,
   type ReceiptCost,
 } from './agents/gateway-receipts.js';
-import { windowReceipts } from './agents/codex/api-usage-report.js';
-import { usageTimezone } from './agents/codex/usage-time.js';
+import { usageTimezone, usageReceipts } from './agents/index.js';
 
 import { scopedReceipts, type InsightAccess } from './scoped-insights.js';
+import { agentTimeline } from './agent-timeline.js';
 const day = 86400000;
 const cap = 50000;
 export function parseInsights(input: Record<string, unknown>, now = Date.now()): InsightQuery | null {
   const {
     scope = 'upstream',
     group,
+    timeline,
     interval = 'auto',
     from = now - day,
     until = now + 1,
@@ -35,6 +36,8 @@ export function parseInsights(input: Record<string, unknown>, now = Date.now()):
     ...filters
   } = input;
   if (
+    (timeline !== undefined &&
+      (timeline !== '1' || scope !== 'tab' || !filters.agent || Object.keys(filters).length !== 1)) ||
     !scopes.some((s) => s === scope) ||
     (group !== undefined && ![...facets, 'key', 'upstream'].some((g) => g === group)) ||
     !intervals.some((i) => i === interval) ||
@@ -47,6 +50,7 @@ export function parseInsights(input: Record<string, unknown>, now = Date.now()):
   )
     return null;
   const query: InsightQuery = {
+    ...(timeline === '1' ? { timeline: true as const } : {}),
     scope: scope as InsightQuery['scope'],
     group: group as InsightQuery['group'],
     interval: interval as InsightQuery['interval'],
@@ -57,7 +61,8 @@ export function parseInsights(input: Record<string, unknown>, now = Date.now()):
     limit: Number(limit),
   };
   for (const [k, v] of Object.entries(filters)) {
-    if (typeof v !== 'string' || !v || v.length > 512 || ![...facets, 'key', 'upstream'].includes(k)) return null;
+    if (typeof v !== 'string' || !v || v.length > 512 || ![...facets, 'key', 'upstream'].includes(k))
+      return null;
     Object.assign(query, { [k]: v });
   }
   return query;
@@ -72,8 +77,10 @@ export type Fact = Partial<Record<Facet, string>> & {
   timing?: RequestTiming;
   tools?: number;
   settled?: boolean;
+  source?: string;
 };
-const ratio = (a: number | null, b: number | null, k = 1) => (a != null && b != null && b > 0 ? (k * a) / b : null);
+const ratio = (a: number | null, b: number | null, k = 1) =>
+  a != null && b != null && b > 0 ? (k * a) / b : null;
 function aggregate(rows: Fact[], span: number): InsightMetrics {
   let requests = 0,
     success = 0,
@@ -173,7 +180,9 @@ function aggregate(rows: Fact[], span: number): InsightMetrics {
     outputCost: part('output'),
     costPerRequest: priced === requests ? ratio(cost, requests) : null,
     perMillion:
-      priced === requests && rows.every((r) => r.tokens.total_tokens != null) ? ratio(cost, total, 1e6) : null,
+      priced === requests && rows.every((r) => r.tokens.total_tokens != null)
+        ? ratio(cost, total, 1e6)
+        : null,
     priced,
     mixed,
     success,
@@ -216,7 +225,8 @@ function bucket(at: number, interval: InsightReport['interval'], beijing: boolea
   }
   const d = new Date(at);
   if (interval === 'minute' || interval === 'hour') {
-    const start = at - d.getMilliseconds() - 1000 * d.getSeconds() - (interval === 'hour' ? 60000 * d.getMinutes() : 0);
+    const start =
+      at - d.getMilliseconds() - 1000 * d.getSeconds() - (interval === 'hour' ? 60000 * d.getMinutes() : 0);
     return [start, start + (interval === 'minute' ? 60000 : 3600000)];
   }
   d.setHours(0, 0, 0, 0);
@@ -275,7 +285,8 @@ function activityNames(
     for (const [id, { first, last, agent, model }] of activity) {
       const start = clock.format(first.at),
         end = clock.format(last);
-      const range = start === end ? start : start + '–' + (start.slice(0, 5) === end.slice(0, 5) ? end.slice(-8) : end);
+      const range =
+        start === end ? start : start + '–' + (start.slice(0, 5) === end.slice(0, 5) ? end.slice(-8) : end);
       const name = agent && names.agent && Object.hasOwn(names.agent, agent) ? names.agent[agent] : undefined;
       const label = [range, name || model].filter(Boolean).join(' · ');
       const n = (counts.get(label) ?? 0) + 1;
@@ -301,12 +312,14 @@ export function summarizeInsights(
       if (f.at < query.from || f.at >= query.until) return false;
       if (
         query.scope !== 'upstream' &&
-        ((query.key && query.key !== f.key) || (query.upstream && query.upstream !== keyInfo.get(f.key)?.upstream))
+        ((query.key && query.key !== f.key) ||
+          (query.upstream && query.upstream !== keyInfo.get(f.key)?.upstream))
       )
         return false;
       const input = f.tokens.input_tokens;
       if (input != null) f.context = input < 32000 ? '<32K' : input < 128000 ? '32K–128K' : '≥128K';
-      if (f.tokens.cached_input_tokens != null) f.cacheState = f.tokens.cached_input_tokens ? '命中' : '未命中';
+      if (f.tokens.cached_input_tokens != null)
+        f.cacheState = f.tokens.cached_input_tokens ? '命中' : '未命中';
       f.status = f.timing?.status ?? 'unknown';
       available.push(f);
       for (const k of facets) if (f[k]) sets.get(k)!.add(f[k]!);
@@ -418,7 +431,10 @@ export function readInsights(query: InsightQuery, access?: InsightAccess) {
   if (query.scope !== 'upstream') {
     if (!access) throw new Error('Missing usage scope');
     const { keys, facts, names, partial } = scopedReceipts(query, access, cap);
-    return summarizeInsights(query, keys, facts, partial, names);
+    const report = summarizeInsights(query, keys, facts, partial, names);
+    if (query.timeline && query.scope === 'tab' && access.context)
+      report.timeline = agentTimeline(query, access.context, facts, partial);
+    return report;
   }
   const db = getDb(),
     inventory = keyInventory(),
@@ -431,7 +447,8 @@ export function readInsights(query: InsightQuery, access?: InsightAccess) {
     const { route: id, url } = members.find((m) => m.record.enabled) ?? members[0];
     const upstream = providers.find((p) => p.fields.baseUrl === url)?.name ?? new URL(url).host;
     keys.push({ id, name: inventory.labels.get('provider:' + id) ?? upstream, upstream });
-    if ((query.key && !routes.includes(query.key)) || (query.upstream && query.upstream !== upstream)) continue;
+    if ((query.key && !routes.includes(query.key)) || (query.upstream && query.upstream !== upstream))
+      continue;
     const history = apiUsageHistory(routes);
     for (const w of [
       ...history.closed,
@@ -443,7 +460,8 @@ export function readInsights(query: InsightQuery, access?: InsightAccess) {
     }
   }
   let partial = false;
-  const gateway = db.prepare(`SELECT seq,at,actor,model,requests,tokens,estimate,telemetry FROM subscription_receipts j
+  const gateway =
+    db.prepare(`SELECT seq,at,actor,model,requests,tokens,estimate,telemetry FROM subscription_receipts j
     WHERE account=? AND identity IN ('api','attempt') AND at>=? AND at<? AND ${unindexedGatewayReceipt} ORDER BY at DESC LIMIT ?`);
   outer: for (const w of windows) {
     const { key, route, from, until } = w;
@@ -480,30 +498,28 @@ export function readInsights(query: InsightQuery, access?: InsightAccess) {
         timing: m,
       });
     }
-    for (const engine of ['codex', 'claude'] as const) {
-      for (const row of windowReceipts(w, engine, () => {
+    for (const { engine, row } of usageReceipts(w, () => {
+      partial = true;
+    })) {
+      if (facts.length >= cap) {
         partial = true;
-      })) {
-        if (facts.length >= cap) {
-          partial = true;
-          break outer;
-        }
-        facts.push({
-          id: receiptDigest(row.source, row.id).slice(0, 24),
-          at: row.at,
-          key,
-          requests: 1,
-          engine,
-          model: row.model ?? undefined,
-          session: row.session,
-          project: row.project,
-          agent: row.agent,
-          turn: row.turn,
-          tools: row.tools,
-          tokens: { ...row.tokens, cache_write_tokens: row.write },
-          cost: row.cost?.amount != null ? { ...row.cost, amount: row.cost.amount } : undefined,
-        });
+        break outer;
       }
+      facts.push({
+        id: receiptDigest(row.source, row.id).slice(0, 24),
+        at: row.at,
+        key,
+        requests: 1,
+        engine,
+        model: row.model ?? undefined,
+        session: row.session,
+        project: row.project,
+        agent: row.agent,
+        turn: row.turn,
+        tools: row.tools,
+        tokens: { ...row.tokens, cache_write_tokens: row.write },
+        cost: row.cost?.amount != null ? { ...row.cost, amount: row.cost.amount } : undefined,
+      });
     }
   }
   return summarizeInsights(query, keys, facts, partial);

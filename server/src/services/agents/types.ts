@@ -782,6 +782,8 @@ export type AgentContextBreakdown = import('../../shared/context-breakdown.js').
 export type SettledTurn = Pick<AgentStatistics,'item_at'|'tokens'|'requests'|'cost'|'tool_calls'|'tool_rounds'>;
 
 export interface AgentStatisticsPort {
+  /** Optional non-billing telemetry for adapters without the native request ledger. */
+  callTrace?(context: AgentContext): import('../../shared/request-insights.js').CallTrace | undefined;
   /** For adapters with a separate per-turn journal instead of the native request ledger.
    * Return only final settlements, never progress. null means ownership could not be verified. */
   settledTurns?(context:AgentContext): SettledTurn[] | null;

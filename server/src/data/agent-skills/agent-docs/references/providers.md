@@ -238,6 +238,8 @@ JSON
 ## 上游请求趋势
 
 用 `upstream.insights` 分析用量，先选 scope，再选 group：
+- 追踪同一个 agent 跨会话的输入与缓存变化：`freehand mcp call agent_manager platform_api '{"action":"call","resource":"upstream","operation":"insights","query":{"scope":"tab","agent":"<agent ID>","timeline":"1","from":0,"limit":1}}'`。需要访问该 agent，不加模型等筛选。`from` / `until` 为毫秒，默认近 24 小时。`timeline.calls` 按时间排列，`segment` 标记原生会话段；`input/read/fresh` 为总输入、缓存命中、未命中（含写入），缺值为 null，`turn:true` 是整轮结算，不能拆成逐请求。`timeline.events` 仅使用观测事件，`edit` 表示原生上下文编辑，`brief/compact/new` 表示简要压缩、压缩、新开；模型变化只能证明前后不同。对比同段相邻请求定位缓存回落、输入骤降和同单位单次费用变化，不以降幅断言裁剪，不将轨迹叠加计费。`limited` 时缩短时段；历史未采集的事件可能缺失。
+
 
 - `mine` 仅本人发送的用量；`tab` 必须带 `agent`（有访问权限的 agent ID，含保留会话，不含独立子 agent）。两者禁止按 user、upstream、key 过滤或分组。`platform` 是跨账号已记录请求（管理员且有设置读权限）。三者按北京时间。`account` 是 Engine 账号 ID，`engine` 是运行引擎。选 `group` 为任一筛选维度，读 `groups`（分页前按费用、请求排序，最多 500 组，moreGroups 表示截断），`names` 为可见名称。轮次和原生会话显示所选范围内可见记录的首末时间及可用的 agent 名或模型，不代表完整对话起止，过滤仍传原始 ID。按模型查请求次数传 `{"scope":"mine","group":"model"}`，取 `groups[].requests` 和 `summary.requests`，不要用明细行数或工具调用数代替。`truncated` 指回执读取有上限，`settled` 含按轮结算而非逐请求。summary 的 tools 为已知工具调用，counted、cached、priced、timed 分别是 Token、缓存、计价、计时覆盖请求数，unknown 为状态未知数，unit 为单一计价单位。
 - 示例：`freehand mcp call agent_manager platform_api '{"action":"call","resource":"upstream","operation":"insights","query":{"scope":"mine","group":"project"}}'`；按 agent 查模型时传 `{"scope":"tab","agent":"<agent ID>","group":"model"}`。404 检查 agent 访问权限。

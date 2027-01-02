@@ -170,6 +170,7 @@ describe('fresh conversation in the same agent',()=>{
    expect(observed).toEqual([]);
    expect(db.prepare("SELECT id FROM events WHERE type='conversation_new'").all()).toEqual([]);
    expect(db.prepare('SELECT id FROM pending_conversation_boundaries').all()).toEqual([]);
+   expect(db.prepare('SELECT tab FROM tab_usage_transitions').all()).toEqual([]);
   }finally{stop();interrupt.mockRestore();}
  });
 
@@ -481,6 +482,7 @@ describe('fresh conversation in the same agent',()=>{
    }});
    if (['denied','queued','stale','rollback'].includes(scenario)) {
     expect(response.statusCode,response.body).toBe(scenario==='denied'?403:409);
+    expect(getDb().prepare('SELECT tab FROM tab_usage_transitions').all()).toEqual([]);
     if (scenario==='rollback') expect(response.json().error).toContain('fixture failed activation');
     else expect(prepare).not.toHaveBeenCalled();
     expect(getSession('new-test')).toMatchObject({agent_id:'codex',codex_session_id:native});
@@ -488,6 +490,8 @@ describe('fresh conversation in the same agent',()=>{
     return;
    }
    expect(response.statusCode,response.body).toBe(200);
+   const transition=getDb().prepare('SELECT events FROM tab_usage_transitions').pluck().get() as string;
+   expect(JSON.parse(transition).events).toContainEqual(expect.objectContaining({kind:'engine',before:'codex',after:'claude'}));
    const freshId=sharedCodexProvider ? ensure.mock.calls[0][0] : defaultFresh;
    expect(response.json().session).toMatchObject({id:'new-test',agent_id:'claude',cli_type:'claude',agent_environment_id:environment,
     native_session_id:freshId,claude_session_id:freshId,codex_session_id:null,status:'running'});
@@ -626,7 +630,7 @@ describe('fresh conversation in the same agent',()=>{
   const replaces = operation === 'new' || operation === 'brief';
   try {
    const result = replaces
-     ? await newSessionConversation('new-test',undefined,undefined,native,undefined,{automated:operation==='brief'})
+     ? await newSessionConversation('new-test',undefined,undefined,native,undefined,{automated:operation==='brief',brief:operation==='brief'})
      : operation === 'reload' ? await reloadAgentSessionById('new-test')
      : await compactSessionConversation('new-test',native);
    expect(result).toMatchObject({ok:true});
@@ -638,6 +642,8 @@ describe('fresh conversation in the same agent',()=>{
      expect(runtime.mock.calls.filter(([c])=>c.nativeId===native&&c.executionOnly)).toHaveLength(2);
    }
    const current = getSession('new-test')!;
+   const transitions=getDb().prepare(`SELECT json_extract(events,'$.events[0].kind') FROM tab_usage_transitions WHERE tab='new-test'`).pluck().all();
+   expect(transitions).toEqual(replaces?[operation]:[]);
    expect(current).toMatchObject({id:'new-test',project_id:'new-project',codex_session_id:replaces?defaultFresh:native});
    expect(current.task).toBe(operation === 'new' ? '' : 'Do not submit old task');
    expect(readTabUsageIntervals(sessionAgentContext(current),{})?.rows).toMatchObject([
@@ -711,7 +717,7 @@ describe('fresh conversation in the same agent',()=>{
     expect.objectContaining({id:'old-memory'}), expect.objectContaining({id:'old-skill'}),
     expect.objectContaining({id:'legacy-memory',scope:'platform'}),
    ]));
-   const result = await newSessionConversation('new-test',undefined,undefined,native,undefined,{automated:operation==='brief'});
+   const result = await newSessionConversation('new-test',undefined,undefined,native,undefined,{automated:operation==='brief',brief:operation==='brief'});
    expect(result.ok).toBe(true);
    expect(await cards()).toEqual([]);
    expect((await write('memory','old-memory')).statusCode).toBe(200);

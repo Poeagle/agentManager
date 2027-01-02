@@ -1,3 +1,4 @@
+import {retainTrace} from './agent-timeline.js';
 import type {VerifiedExecutionInput,IdleLaunch} from './agents/types.js';
 import {stopSessionRuntimeWatch} from './session-runtime-watch.js';
 import {isManagedAgentActive,attachManagedAgent,detachManagedAgent,expectCompactionInput} from './agents/host.js';
@@ -859,6 +860,7 @@ export function newSessionConversation(
         if (!replacement?.copiesHistory && transfer?.mode !== 'full')
           finishTabConversation(context,kind,compaction ? compaction.duration_ms??undefined : Math.round(active-started)+(options?.preparationMs??0),
             before ? {before_tokens:before.last.total_tokens ?? undefined, before_window:before.window ?? undefined} : undefined);
+        retainTrace(context,replacement?.copiesHistory?'environment':transfer?.mode==='full'?'engine':kind,agentForSession(current).descriptor.id);
         const finished=performance.now();
         insertEvent({session_id:sessionId,type:'conversation_new',data:{previousSessionId:history,nativeSessionId:fresh}},undefined,afterCommit);
         recordNew?.('completed',{related_native_id:fresh},afterCommit);

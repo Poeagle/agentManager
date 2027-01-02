@@ -47,6 +47,7 @@ export type Setup = {
   active(): boolean;
 };
 export interface Driver {
+  callTrace?(home: string, remote: string): import('../../../shared/request-insights.js').CallTrace | undefined;
   nativeMessages?: boolean;
   nativeGemini?: boolean;
   /** Verified launch profile. Native credentials bind to this process only. */

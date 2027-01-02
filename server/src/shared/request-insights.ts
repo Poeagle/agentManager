@@ -21,6 +21,7 @@ export type Scope = (typeof scopes)[number];
 export type Group = Facet | 'key' | 'upstream';
 export type InsightQuery = Partial<Record<Facet, string>> & {
   scope: Scope;
+  timeline?: true;
   group?: Group;
   key?: string;
   upstream?: string;
@@ -87,6 +88,7 @@ export interface InsightRow extends Partial<Record<Facet, string>>, InsightMetri
   retry?: number;
 }
 export interface InsightReport {
+  timeline?: AgentTimeline;
   timezone: string;
   interval: Exclude<Interval, 'auto'>;
   summary: InsightMetrics;
@@ -104,4 +106,44 @@ export interface InsightReport {
   page: number;
   partial: boolean;
   limited: boolean;
+}
+
+/** Observed request, or an explicitly labelled settled turn. Never a progress snapshot. */
+export interface CallReading {
+  turn?: true;
+  requests?: number;
+  at: number;
+  model?: string;
+  input: number | null;
+  read: number | null;
+  duration?: number;
+  cost?: number;
+  unit?: string;
+  status?: 'failed' | 'interrupted' | 'success';
+  retry?: number;
+}
+export interface TimelineEvent {
+  at: number;
+  kind:
+    | 'new'
+    | 'brief'
+    | 'compact'
+    | 'edit'
+    | 'engine'
+    | 'environment'
+    | 'model'
+    | 'failed'
+    | 'interrupted'
+    | 'retry'
+    | 'session';
+  before?: string;
+  after?: string;
+}
+export interface CallTrace {
+  calls: CallReading[];
+  events: TimelineEvent[];
+  limited: boolean;
+}
+export interface AgentTimeline extends CallTrace {
+  calls: (CallReading & { fresh: number | null; segment: number; engine?: string })[];
 }

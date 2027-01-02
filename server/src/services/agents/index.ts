@@ -37,3 +37,16 @@ registerAgent(stdioAdapter('opencode', 'openCode', '#2563eb', openCode, modelAcc
 registerAgent(stdioAdapter('deepseek', 'dsh', '#4d6bfe', deepSeek, modelAccounts));
 registerAgent(stdioAdapter('pi', 'Pi', '#0d9488', pi, modelAccounts));
 registerAgent(stdioAdapter('freehand', 'Freehand', '#7c3aed', freehand, modelAccounts));
+
+// Account ledger composition: analytics only consumes normalized receipts and route aliases.
+import {windowReceipts,claudeEnvironment} from './codex/api-usage-report.js';
+import type {UsageWindow} from './api-usage-history.js';
+export {usageTimezone} from './codex/usage-time.js';
+export function usageEnvironments(route:string){
+  return ['provider:'+route,claudeEnvironment(route),...(route==='native'?['native']:[])];
+}
+export function* usageReceipts(w:UsageWindow,onGap:()=>void){
+  for(const engine of ['codex','claude'] as const){
+    for(const row of windowReceipts(w,engine,onGap))yield {engine,row};
+  }
+}

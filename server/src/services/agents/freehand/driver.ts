@@ -1,3 +1,4 @@
+import { readCallTrace } from './call-trace.js';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import {
@@ -277,6 +278,7 @@ export function managedRuntime(platform:NodeJS.Platform,host:boolean,exists=exis
 }
 
 export const freehand: Driver = {
+  callTrace: readCallTrace,
   nativeMessages: true,
   proxyReason: 'unverified-runtime',
   directClient: mode => mode === 'host' && root() === defaultRoot(),
