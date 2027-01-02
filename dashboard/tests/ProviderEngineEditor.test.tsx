@@ -309,7 +309,10 @@ it('shows per-Key prices before the first request and groups each billing fact o
  for(const field of ['峰时计费','倍率观测','读取时间','钱包余额','0.1×',model])expect(dialog.getAllByText(field)).toHaveLength(1);
  expect(dialog.queryByText('更新时间')).toBeNull();
  const prices=within(dialog.getByRole('table',{name:'模型单价'}));
- expect(prices.getAllByRole('columnheader').map(cell=>cell.textContent)).toEqual(['模型','计价','输入','缓存命中','输出']);
+ for(const label of ['钱包余额','分组','峰时计费','读取时间','0.1×'])expect(prices.getByText(label)).toBeVisible();
+ expect(prices.getAllByRole('columnheader').map(cell=>cell.textContent)).toEqual(['模型 CNY / 百万 Token','计价','输入','缓存命中','输出']);
+ expect(dialog.queryByRole('heading')).toBeNull();
+ expect(dialog.queryByRole('checkbox',{name:'精确数值'})).toBeNull();
  const rows=prices.getAllByRole('row');
  expect(rows.slice(1).map(row=>within(row).getAllByRole('cell').slice(-3).map(cell=>cell.textContent))).toEqual([['2','0.04','8'],['0.2','0.004','0.8']]);
  expect(dialog.getByText(/CNY \/ 百万 Token/)).toBeVisible();

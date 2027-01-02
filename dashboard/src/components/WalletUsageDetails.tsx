@@ -47,37 +47,30 @@ function usageContent(data:Usage, details:Field[]=[],provider?:UpstreamKey) {
   const rate = data.upstreamRate ?? (Number.isFinite(configured) && configured>0 ? configured : undefined);
   const observed = data.rateObservedAt && formatDisplayTimestamp(data.rateObservedAt);
   const checked = data.checkedAt && formatDisplayTimestamp(data.checkedAt);
-  const sections: Array<{label:string;fields:Field[]}> = [
-    {label:'账户',fields:[
-      ['钱包余额',data.amount!=null ? balance(data.amount) : null],
-      ['赠送余额',data.grantedBalance != null ? balance(data.grantedBalance) : null],
-      ['充值余额',data.toppedUpBalance != null ? balance(data.toppedUpBalance) : null],
-      ['计费方案',data.amount!=null && data.planName==='钱包余额' ? null : data.planName],
-      ['已用额度',data.quotaUsed!=null ? money(data.quotaUsed) : null],
-      ['额度上限',data.quotaLimit!=null ? money(data.quotaLimit) : null],
-      ['到期时间',data.expiresAt && formatDisplayTimestamp(data.expiresAt)],
-      ...details,
-    ]},
-    {label:'计费规则',fields:[
-      [data.upstreamRate!=null?'生效倍率':'配置倍率',rate!=null ? rate+'×' : null],
-      ['分组倍率',data.groupRate!=null && data.groupRate!==rate ? data.groupRate+'×' : null],
-      ['解析倍率',data.resolvedRate!=null && data.resolvedRate!==rate && data.resolvedRate!==data.groupRate ? data.resolvedRate+'×' : null],
-      ['峰时计费',data.peakRateEnabled == null ? null : data.peakRateEnabled ? '开启' : '关闭'],
-      ['峰时倍率',data.peakRateEnabled && data.peakMultiplier!=null ? data.peakMultiplier+'×' : null],
-      ['峰时时段',data.peakRateEnabled && data.peakStart && data.peakEnd ? data.peakStart+'–'+data.peakEnd+(data.timeZone?' '+data.timeZone:'') : null],
-      ['倍率观测',observed!==checked ? observed : null],
-      ['分组说明',data.groupDescription],
-    ]},
-    {label:'运行情况',fields:[
-      ['平均耗时',data.averageDurationMs != null ? metricText((data.averageDurationMs/1000).toFixed(2)+' 秒',metricColor('durationMs',data.averageDurationMs)) : null],
-      ['每分钟请求',data.rpm!=null ? formatUsageTokens(data.rpm) : null],
-      ['每分钟 Token',data.tpm!=null ? formatUsageTokens(data.tpm) : null],
-      ['当前并发',data.concurrency],
-      ['读取时间',checked],
-    ]},
+  const fields:Field[] = [
+    ['钱包余额',data.amount!=null ? balance(data.amount) : null],
+    ['赠送余额',data.grantedBalance != null ? balance(data.grantedBalance) : null],
+    ['充值余额',data.toppedUpBalance != null ? balance(data.toppedUpBalance) : null],
+    ['计费方案',data.amount!=null && data.planName==='钱包余额' ? null : data.planName],
+    ['已用额度',data.quotaUsed!=null ? money(data.quotaUsed) : null],
+    ['额度上限',data.quotaLimit!=null ? money(data.quotaLimit) : null],
+    ['到期时间',data.expiresAt && formatDisplayTimestamp(data.expiresAt)],
+    ...details,
+    [data.upstreamRate!=null?'生效倍率':'配置倍率',rate!=null ? rate+'×' : null],
+    ['分组倍率',data.groupRate!=null && data.groupRate!==rate ? data.groupRate+'×' : null],
+    ['解析倍率',data.resolvedRate!=null && data.resolvedRate!==rate && data.resolvedRate!==data.groupRate ? data.resolvedRate+'×' : null],
+    ['峰时计费',data.peakRateEnabled == null ? null : data.peakRateEnabled ? '开启' : '关闭'],
+    ['峰时倍率',data.peakRateEnabled && data.peakMultiplier!=null ? data.peakMultiplier+'×' : null],
+    ['峰时时段',data.peakRateEnabled && data.peakStart && data.peakEnd ? data.peakStart+'–'+data.peakEnd+(data.timeZone?' '+data.timeZone:'') : null],
+    ['倍率观测',observed!==checked ? observed : null],
+    ['分组说明',data.groupDescription],
+    ['平均耗时',data.averageDurationMs != null ? metricText((data.averageDurationMs/1000).toFixed(2)+' 秒',metricColor('durationMs',data.averageDurationMs)) : null],
+    ['每分钟请求',data.rpm!=null ? formatUsageTokens(data.rpm) : null],
+    ['每分钟 Token',data.tpm!=null ? formatUsageTokens(data.tpm) : null],
+    ['当前并发',data.concurrency],
+    ['读取时间',checked],
   ];
-  const groups = sections.map(({label,fields})=>({label,fields:fields.filter(([,value])=>value!=null && value!=='')}))
-    .filter(group=>group.fields.length);
+  const facts = fields.filter(([,value])=>value!=null && value!=='');
   const periods:WalletRow[] = [
     {label:'今日',requests:data.todayRequests ?? undefined,inputTokens:data.todayInputTokens,cacheReadTokens:data.todayCacheReadTokens,
       cacheWriteTokens:data.todayCacheWriteTokens,outputTokens:data.todayOutputTokens,totalTokens:data.todayTokens,cost:data.todayCost,actualCost:data.todayActualCost ?? undefined},
@@ -87,10 +80,10 @@ function usageContent(data:Usage, details:Field[]=[],provider?:UpstreamKey) {
   const models = (data.modelStats ?? []).filter(row=>row.model?.trim() && hasReading(row));
   const days = (data.dailyUsage ?? []).filter(row=>row.date?.trim() && hasReading(row));
   const pages:Page[] = [];
-  if (periods.length || groups.length || provider?.models.length) pages.push('概览');
+  if (periods.length || facts.length || provider?.models.length) pages.push('概览');
   if (models.length) pages.push('模型用量');
   if (days.length) pages.push('每日用量');
-  return {data,currency,money,groups,periods,models,days,pages,provider,rate};
+  return {data,currency,money,facts,periods,models,days,pages,provider,rate};
 }
 
 export function WalletUsageDetails({name,data,details,provider,trigger}: UsageProps & {trigger?:'name'|'compact'|'view'}) {
@@ -106,6 +99,8 @@ function WalletPages({name,content,trigger}: {name:string;content:Content;trigge
   const {pages,models,days} = content;
   const [selected,setSelected] = useState<Page>();
   const page = selected && (pages.includes(selected) ? selected : pages[0]);
+  const [exact,setExact] = useState(false);
+  const hasUsage = page!=='概览' || content.periods.length>0;
   const id = useId();
   const active = useRef<HTMLButtonElement>(null);
   return <>
@@ -117,22 +112,23 @@ function WalletPages({name,content,trigger}: {name:string;content:Content;trigge
       </button>)}
     </div>}
     {page && <Dialog appearance="manager" className="wallet-dialog" size="image" width={1360} maxWidth="calc(100vw - 32px)"
-      title={title} initialFocus={active} onClose={()=>setSelected(undefined)}
-      actions={<ProviderTabs label="上游用量">
+      title={title} hideTitle initialFocus={active} onClose={()=>{setSelected(undefined);setExact(false);}}
+      actions={<><ProviderTabs label="上游用量">
         {pages.map(label=><button key={label} type="button" role="tab" ref={label===page?active:undefined}
           id={id+label} aria-controls={id} aria-selected={label===page} tabIndex={label===page?0:-1}
           onClick={()=>setSelected(label)}>{label}</button>)}
-      </ProviderTabs>}>
+      </ProviderTabs>
+      {hasUsage && <label className="wallet-exact"><input type="checkbox" checked={exact}
+        onChange={event=>setExact(event.target.checked)}/>精确数值</label>}</>}>
       <div role="tabpanel" id={id} aria-labelledby={id+page} tabIndex={0}>
-        <WalletTable name={name} content={content} page={page}/>
+        <WalletTable name={name} content={content} page={page} exact={exact}/>
       </div>
     </Dialog>}
   </>;
 }
 
-function WalletTable({name,content,page}: {name:string;content:Content;page:Page}) {
-  const {data,currency,money,groups,periods,models,days,provider,rate} = content;
-  const [exact,setExact] = useState(false);
+function WalletTable({name,content,page,exact}: {name:string;content:Content;page:Page;exact:boolean}) {
+  const {data,currency,money,facts,periods,models,days,provider,rate} = content;
   const [expanded,setExpanded] = useState(true);
   const [range,setRange] = useState<UsageSelection|null>(null);
   const prices = provider?.modelPricing ?? [];
@@ -175,30 +171,18 @@ function WalletTable({name,content,page}: {name:string;content:Content;page:Page
   const hasChart = !!daily?.available.length;
   const selection = range && daily?.available.some(m=>m.points.some(p=>p.at>=range.from && p.at<=range.to)) ? range : null;
   const visible = selection && daily ? daily.dates.filter(d=>d.at>=selection.from && d.at<=selection.to).map(d=>d.row) : rows;
-  const estimated = rows.some(row=>row.estimates);
-  const canExpand = rows.some(row=>columns.some(([key])=>key !== 'requests' && row[key] != null));
+  const summary = overview && facts.length>0 ? <dl className="wallet-summary">
+    {facts.map(([title,value])=><div key={title}><dt>{title}</dt><dd>{value}</dd></div>)}
+  </dl> : null;
   return <section className="wallet-usage" aria-label={name+' 上游用量'}
     data-long-report={hasChart && expanded && rows.length>8 || undefined}>
-    {overview && groups.length>0 && <div className="wallet-summary">
-      {groups.map(({label,fields})=><div key={label}>
-        <h4>{label}</h4>
-        <dl>{fields.map(([title,value])=><div key={title}><dt>{title}</dt><dd>{value}</dd></div>)}</dl>
-      </div>)}
-    </div>}
-    {overview && provider && <WalletPrices provider={provider} rate={rate}/>}
+    {overview && (provider?.models.length ? <WalletPrices provider={provider} rate={rate} summary={summary}/> : summary)}
     <div className="wallet-fields">
       {(data.stale || data.status==='stale') && <span role="status">上次成功数据 · 已过期</span>}
-      {overview && rows.length>0 && <h4>用量汇总</h4>}
       {!overview && <span>上游返回 {rows.length} {page==='模型用量'?'项':'天'}</span>}
       {page==='每日用量' && <span>上游未提供小时明细。平台记录可在会话余额 → 每小时查看。</span>}
       {hasChart && <button type="button" className="wallet-toggle" aria-expanded={expanded}
         onClick={()=>{setRange(null);setExpanded(!expanded);}}>{expanded?'收起趋势图':'展开趋势图'}</button>}
-      {estimated && <details className="wallet-method">
-        <summary>括号内为预估分项费用（{data.currency}）</summary>
-        各项按 Token 数和模型基础单价分摊该行实际扣费。总输入含缓存读取、非缓存输入和缓存写入，缓存率为缓存读取占总输入的比例。
-        周期和每日使用有报价模型的分项加权均价，缓存写入按 5 分钟单价估算。缺少必要数据时仅展示用量。
-      </details>}
-      {canExpand && <label><input type="checkbox" checked={exact} onChange={event=>setExact(event.target.checked)}/>精确数值</label>}
     </div>
     {hasChart && expanded && <DailyUsageTrend metrics={daily.available} currency={data.currency}
       selection={selection} onSelect={setRange}/>}

@@ -278,8 +278,12 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     await expect(prices).toContainText('deepseek-v4.1-flash');
     await expect(prices.getByText('暂无报价')).toBeVisible();
     await expect(prices.getByRole('row').filter({hasText:'折算价'}).first().getByRole('cell')).toHaveText(['折算价','0.2','0.004','0.8']);
-    const starts=await details.locator('.wallet-summary dl').evaluateAll(rows=>rows.map(row=>row.children[1].getBoundingClientRect().x));
-    expect(new Set(starts).size).toBe(1);
+    await expect(details.getByRole('heading')).toHaveCount(0);
+    await expect(prices.getByText('钱包余额')).toBeVisible();
+    await expect(prices.getByText('读取时间')).toBeVisible();
+    await expect(details.getByText('用量汇总')).toHaveCount(0);
+    await expect(details.getByText(/括号内为预估分项费用/)).toHaveCount(0);
+    await expect(details.getByRole('tabpanel').getByLabel('精确数值')).toHaveCount(0);
     await expect(details.getByText('峰时计费',{exact:true})).toHaveCount(1);
     await expect(details.getByText('0.1×',{exact:true})).toHaveCount(1);
     const overview=details.getByRole('table',{name:'研发组 用量'});
@@ -296,7 +300,7 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     await expect(days.getByRole('row')).toHaveCount(31);
     await expect(days.getByRole('row').nth(1)).toContainText('2026-12-30');
     await expect(days.getByRole('columnheader',{name:'账号成本'})).toHaveCount(0);
-    await expect(details.getByText(/括号内为预估分项费用/)).toBeVisible();
+    await expect(days.getByTitle(/预估分项费用/).first()).toBeVisible();
     await page.mouse.move(0,0);
     await page.screenshot({path:testInfo.outputPath('key-daily.png')});
     const plot=details.getByRole('slider');
@@ -397,8 +401,14 @@ test('shares a single header and one line per upstream and Key across mixed prot
       .map(([name,protocol,model])=>({...base,id:name,name,kind:'api',enabled:true,models:[model],defaultModel:model,
         fields:[{key:'protocol',value:protocol},{key:'account',value:'team'},{key:'group',value:index?'DeepSeek福利（全天峰价）':'63A专属限时特惠'}]})),
   }));
+  const tiered=catalog.upstreams[0].keys[0];
+  tiered.modelPricing=[{model:tiered.defaultModel,pricing:{currency:'USD',reference_only:true,bands:[
+    {label:'≤ 272K 输入 Token',rates:{input:8,cached:0.4,output:40}},
+    {label:'> 272K 输入 Token',rates:{input:16,cached:0.8,output:60}},
+  ]}}];
   await page.route('**/api/agent-management?view=upstreams',route=>route.fulfill({json:catalog}));
   await page.route('**/api/codex/environments/*/balance*',route=>route.fulfill({json:route.request().url().includes('gemini')?{status:'unsupported',error:'unsupported'}:{
+    groupDescription:'并发限制5 RPM60 圣诞限时福利',peakRateEnabled:false,averageDurationMs:7370,rpm:1,tpm:122220,
     status:'available',amount:50.81,currency:'USD',upstreamRate:0.04,todayRequests:2175,todayActualCost:13.0768,totalActualCost:165.1428,
   }}));
   await page.setViewportSize({width:1550,height:840});
@@ -419,6 +429,19 @@ test('shares a single header and one line per upstream and Key across mixed prot
     await expect(rows.nth(index).getByRole('cell').nth(1)).toHaveText(wire);
   }
   await page.evaluate(()=>document.documentElement.dataset.theme='light');
+  await rows.nth(1).getByRole('button',{name:/查看 .*上游用量/}).click();
+  const priceTable=page.getByRole('table',{name:'模型单价'});
+  await expect(priceTable.getByText('并发限制5 RPM60 圣诞限时福利')).toBeVisible();
+  const scaled=priceTable.getByRole('row').filter({hasText:'折算价'});
+  await expect(scaled.first().getByRole('cell')).toHaveText(['折算价','0.32','0.016','1.6']);
+  await expect(scaled.last().getByRole('cell')).toHaveText(['折算价','0.64','0.032','2.4']);
+  for (const width of [1550,390]) {
+    await page.setViewportSize({width,height:840});
+    expect(await priceTable.evaluate(el=>el.parentElement!.scrollWidth-el.parentElement!.clientWidth)).toBeLessThanOrEqual(1);
+    await page.screenshot({path:info.outputPath('tiered-'+width+'.png')});
+  }
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({width:1550,height:840});
   await page.evaluate(()=>document.fonts.ready);
   await expect(rows.nth(1)).toContainText('$165.1428');
   const unavailable=table.getByRole('button',{name:'更新 gemini 的余额和用量'});

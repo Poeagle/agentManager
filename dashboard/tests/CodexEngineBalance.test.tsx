@@ -121,6 +121,11 @@ it('shows upstream cache hits and apportions the recorded charge by model prices
   expect(table.getAllByRole('columnheader').map(cell=>cell.textContent)).toEqual(['周期','总输入','缓存读取','非缓存输入','缓存写入','缓存命中率','输出','总 Token','标准费用','实际扣费']);
   expect(table.getAllByRole('row')[1].textContent).toContain('10M (3.05)8M (0.80)1M (1.00)1M (1.25)80.0%100K (0.50)10.1M$7.10$3.55');
   expect(table.getByTitle('8,000,000 Token')).toBeVisible();
+  expect(screen.queryByText('用量汇总')).toBeNull();
+  expect(screen.queryByText(/括号内为预估分项费用/)).toBeNull();
+  expect(table.getByTitle('预估分项费用 $0.80')).toBeVisible();
+  expect(within(screen.getByRole('tabpanel')).queryByLabelText('精确数值')).toBeNull();
+  expect(screen.getByLabelText('精确数值')).toBeVisible();
   expect(table.getAllByRole('row')[2]).toHaveTextContent('—');
   fireEvent.click(screen.getByRole('tab',{name:'每日用量'}));
   expect(screen.getByText(/上游未提供小时明细/)).toBeVisible();
@@ -253,7 +258,7 @@ it.each([
   const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
   const view=render(<QueryClientProvider client={client}>{provider==='codex'
    ?<CodexEngineBalanceGroupPage group="group" provider={{id:'native',name:'Host'}} members={[{id:'native',name:'Host'}]}/>
-   :<ClaudeReport name="Host" id="host" url="/test" actions={null} wallet={{data,isError:false,isPending:false} as any}/>}
+   :<ClaudeReport name="Host" id="host" url="/test" actions={null} wallet={{data,isError:false,isPending:false} as Parameters<typeof ClaudeReport>[0]["wallet"]}/>}
   </QueryClientProvider>);
   try{
    const wallet=within(screen.getByRole('table',{name:'Provider 钱包与实际扣费'}));

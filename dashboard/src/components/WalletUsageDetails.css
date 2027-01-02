@@ -3,35 +3,29 @@
   container-type: inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
   font-size: var(--text-ui-12);
   font-variant-numeric: tabular-nums;
 }
 .wallet-usage h4 { margin: 0; font-size: var(--text-ui-13); font-weight: 600; }
-.wallet-summary > div {
-  display: grid;
-  grid-template-columns: 6em minmax(0, 1fr);
-  align-items: baseline;
-  padding-block: 9px;
-}
-.wallet-summary > div:first-child { padding-top: 0; }
-.wallet-summary > div:last-child { padding-bottom: 0; }
-.wallet-summary > div + div { border-top: 1px solid var(--border); }
-.wallet-summary dl {
-  margin: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 218px), 1fr));
-  gap: 6px 15px;
-}
-.wallet-summary dl > div { display: flex; gap: 8px; align-items: baseline; }
-.wallet-summary dt { flex: none; color: var(--text-secondary); }
-.wallet-summary dd { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
 .wallet-prices { min-width: 0; }
-.wallet-prices h4 { margin-bottom: 7px; }
-.wallet-prices h4 span, .wallet-prices small { color: var(--text-secondary); font-weight: 400; font-size: var(--text-ui-12); }
-.wallet-prices h4 span { margin-left: 6px; }
-.wallet-prices .wallet-price-table { max-height: 30dvh; overflow: auto; }
+.wallet-prices .wallet-price-table { max-height: 48dvh; overflow: auto; }
+.wallet-prices caption { text-align: left; caption-side: top; }
+.wallet-summary {
+  margin: 0;
+  padding: 0 8px 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  line-height: 1.55;
+  white-space: normal;
+}
+.wallet-summary > div { flex: 1 1 auto; min-width: 0; }
+.wallet-summary dt { color: var(--text-secondary); }
+.wallet-summary dd { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
+.wallet-prices small { color: var(--text-secondary); font-weight: 400; font-size: var(--text-ui-12); }
+.wallet-prices th small { margin-left: 4px; }
 .wallet-prices .wallet-price-table .data-table { width: 100%; table-layout: auto; }
 .manager-ui .wallet-prices .data-table tr > :is(th,td):nth-child(n) {
   padding-block: 6px;
@@ -48,29 +42,31 @@
 .wallet-prices td[rowspan] { vertical-align: middle; }
 .wallet-prices tr[data-scaled] td { font-weight: 600; }
 @container (max-width: 700px) {
-  .wallet-summary > div { grid-template-columns: 1fr; gap: 5px; }
-  .wallet-summary dl { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
-  .wallet-summary dl > div { display: block; }
+  .wallet-summary { display: grid; grid-template-columns: 1fr 1fr; padding: 0 3px 7px; gap: 5px 10px; }
+  .wallet-prices .wallet-price-table { max-height: none; }
+  .wallet-prices th small { display: block; margin: 0; white-space: normal; }
   .manager-ui .wallet-prices .data-table tr > :is(th,td):nth-child(n) { padding: 5px 3px; }
   .wallet-prices th:first-child { width: 28%; }
-  .wallet-prices .price-tier { display: block; }
+  .wallet-prices .price-tier { display: block; white-space: normal; }
   .wallet-prices .price-tier span { display: none; }
 }
-.wallet-usage summary { cursor: pointer; padding-block: 4px; }
 .wallet-usage .wallet-usage-table { overflow: auto; max-height: 62dvh; padding-bottom: 1px; }
 .wallet-usage .wallet-usage-table .data-table { width: 100%; table-layout: auto; min-width: max-content; white-space: nowrap; }
 .wallet-usage .wallet-usage-table :is(th,td):not(:first-child) { text-align: right; }
-.wallet-usage details { min-width: 0; }
-.wallet-usage summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 :root[data-theme=light] .wallet-usage { --cache-hit-lightness: 27%; }
-.wallet-fields, .wallet-fields label { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
-.wallet-fields label { cursor: pointer; gap: 5px; margin-inline-start: auto; color: var(--text-secondary); }
-.wallet-fields input { margin: 0; }
-.wallet-usage .wallet-method, .wallet-cost { color: var(--text-secondary); }
-.wallet-usage .wallet-method[open] { flex-basis: 100%; line-height: 1.6; }
-.wallet-usage .wallet-method summary { padding: 0; width: fit-content; }
-.wallet-cost { font-size: var(--text-ui-11); font-weight: 400; }
+.wallet-fields { display: flex; align-items: center; flex-wrap: wrap; }
+.wallet-exact {
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+  gap: 5px;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: var(--text-ui-12);
+}
+.wallet-exact input { margin: 0; }
+.wallet-cost { color: var(--text-secondary); font-size: var(--text-ui-11); font-weight: 400; }
 .wallet-usage .wallet-periods { max-height: none; }
 @container (max-width: 1120px) {
   .wallet-cost { display: block; line-height: 1.1rem; }
@@ -128,7 +124,6 @@
 .wallet-open:hover { text-decoration: underline; text-underline-offset: 3px; }
 .ci-wallet-list .wallet-open { margin-inline-start: auto; }
 .manager-dialog.wallet-dialog > header { padding-block: 0; gap: 18px; }
-.wallet-dialog > header h3 { flex: 0 1 auto; }
 .wallet-dialog .ci-tabs { flex: 1; margin: 0; border: 0; gap: 4px; }
 .wallet-dialog .ci-tabs button { white-space: nowrap; }
 .wallet-dialog .ci-tabs button:focus-visible { outline-offset: -3px; border-radius: 4px; }
@@ -143,9 +138,13 @@
 }
 .wallet-usage .wallet-usage-table:not(.wallet-periods) thead tr > :first-child { background: var(--bg-secondary); z-index: 3; }
 @media (max-width: 700px) {
-  .manager-dialog.wallet-dialog > header { flex-wrap: wrap; gap: 0 8px; padding-top: 6px; }
-  .wallet-dialog > header h3 { flex: 1; }
-  .wallet-dialog .ci-tabs { order: 1; flex-basis: 100%; justify-content: space-between; gap: 0; }
+  .manager-dialog.wallet-dialog > header { flex-wrap: wrap; gap: 0 6px; padding-inline: 6px; }
+  .wallet-dialog .ci-tabs { gap: 0; }
+  .wallet-dialog .ci-tabs button { padding-inline: 5px; }
+  .wallet-dialog .wallet-exact { min-height: 32px; }
+}
+@media (max-width: 370px) {
+  .wallet-dialog .ci-tabs { order: 1; flex-basis: 100%; justify-content: space-between; }
 }
 
 .wallet-toggle { color: var(--accent-ink); cursor: pointer; }
@@ -166,7 +165,6 @@
 @container (max-width: 580px) {
   .wallet-dialog .wallet-fields:has(.wallet-toggle) { gap: 2px 12px; }
   .wallet-dialog .wallet-toggle { min-height: 32px; }
-  .wallet-dialog .wallet-fields:has(.wallet-toggle) .wallet-method { order: 1; }
   .wallet-usage .ci-select-hint { display:none; }
   .wallet-usage .ci-trend header strong { margin-left: 0; }
 }

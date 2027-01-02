@@ -1,3 +1,4 @@
+import type {ReactNode} from 'react';
 import type {AgentModelPricing,UpstreamKey} from '../lib/api';
 import {TableFrame} from './table/DataTable';
 
@@ -10,8 +11,7 @@ function priceBands(price?:AgentModelPricing):Band[] {
   return [];
 }
 
-export function WalletPrices({provider,rate}:{provider:UpstreamKey;rate?:number}) {
-  if (!provider.models.length) return null;
+export function WalletPrices({provider,rate,summary}:{provider:UpstreamKey;rate?:number;summary:ReactNode}) {
   const prices = new Map(provider.modelPricing?.map(({model,pricing})=>[model,pricing]));
   const currencies = new Set([...prices.values()].map(price=>price.currency));
   const mixed = currencies.size>1;
@@ -28,9 +28,10 @@ export function WalletPrices({provider,rate}:{provider:UpstreamKey;rate?:number}
   });
   const writes = rows.some(row=>row.lines.some(({rates})=>rates.cache_write_5m!=null || rates.cache_write_1h!=null));
   return <div className="wallet-prices">
-    <h4>模型单价 <span>{currencies.size===1 ? [...currencies][0]+' / ' : '每'}百万 Token</span></h4>
-    <TableFrame label="模型单价" className="wallet-price-table" pagination={false} header={<>
-      <th scope="col">模型</th><th scope="col">计价</th><th scope="col" title="非缓存输入">输入</th>
+    <TableFrame label="模型单价" className="wallet-price-table" pagination={false}
+      columns={summary && <caption>{summary}</caption>} header={<>
+      <th scope="col">模型 <small>{currencies.size===1 ? [...currencies][0]+' / ' : '每'}百万 Token</small></th>
+      <th scope="col">计价</th><th scope="col" title="非缓存输入">输入</th>
       <th scope="col">缓存命中</th><th scope="col">输出</th>
       {writes && <><th scope="col">写入 5 分钟</th><th scope="col">写入 1 小时</th></>}
     </>}>
