@@ -468,6 +468,38 @@ for status in [403, 408, 409, 410, 204]:
   ]);
 });
 
+it('preserves the native Freehand prompt and transcript across new sessions, resumes and prompt reloads', () => {
+  const result = spawnSync('python3', ['-I', '-B', '-c', `
+import runpy
+from types import SimpleNamespace
+bridge = runpy.run_path('src/data/freehand_acp.py')
+class NativeAgent:
+    def load_prompt(self):
+        self.prompt = self.native_prompt
+control = SimpleNamespace(Agent=NativeAgent)
+bridge['install_managed_agent'](control)
+for history in ([], [{'role': 'user', 'content': 'original task'}, {'role': 'assistant', 'content': 'decision'}]):
+    agent = control.Agent()
+    agent.items = history.copy()
+    for native in ('Original prompt with input_image', 'Reloaded prompt with image_url'):
+        agent.native_prompt = native
+        agent.load_prompt()
+        first = agent.prompt
+        agent.load_prompt()
+        assert agent.prompt == first and first.startswith(native)
+        assert agent.items == history
+        print(first[len(native):].strip().replace(chr(10), ' '))
+`], { encoding: 'utf8', timeout: 5000 });
+  expect(result.status, result.stderr).toBe(0);
+  const notes = result.stdout.trim().split('\n');
+  expect(notes).toHaveLength(4);
+  expect(new Set(notes).size).toBe(1);
+  expect(notes[0].match(/prefix caching/gi)).toHaveLength(1);
+  expect(notes[0]).toMatch(/system and developer instructions.*user requirements.*key decisions/i);
+  expect(notes[0]).toMatch(/tool outputs.*end/i);
+  expect(notes[0]).toMatch(/cache misses.*remaining work.*retriev/i);
+});
+
 it('delivers streamed and JSON replies exactly once across model calls', () => {
   const result = spawnSync(
     'python3',
@@ -492,7 +524,7 @@ class Agent:
         self.observe('model_call')
         return 'replied', 'second'
 control = SimpleNamespace(Agent=Agent)
-bridge['install_reply_fallback'](control)
+bridge['install_managed_agent'](control)
 agent = control.Agent()
 agent.submit(True)
 agent.submit(False)

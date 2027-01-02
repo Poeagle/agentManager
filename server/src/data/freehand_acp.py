@@ -572,12 +572,27 @@ async def relay(reader, writer):
             peer.close()
 
 
-def install_reply_fallback(control):
-    # ACP 0.2.1 forwards deltas only. Some compatible APIs answer a stream
-    # request with JSON instead. Use the accepted final reply once in that case.
+CONTEXT_GUIDANCE = (
+    "Prefix caching makes repeated input cheaper. Editing, deleting or reordering an earlier item can invalidate "
+    "the cache for everything that follows. Prefer appending to the transcript. Preserve system and developer "
+    "instructions, user requirements and key decisions. When context space is ample, avoid trimming just to "
+    "shorten the transcript. If you need space, first shorten large, low-value tool outputs near the end. "
+    "Keep the longest useful prefix unchanged and avoid rewriting the entire history. Weigh the cost of cache "
+    "misses against the savings over the remaining work and the cost of retrieving discarded information."
+)
+
+
+def install_managed_agent(control):
     class Agent(control.Agent):
         streamed = False
 
+        def load_prompt(self):
+            # Freehand rebuilds the prompt on startup, resume and provider changes.
+            super().load_prompt()
+            self.prompt += "\n\n" + CONTEXT_GUIDANCE
+
+        # ACP 0.2.1 forwards deltas only. Some compatible APIs answer a stream
+        # request with JSON instead. Use the accepted final reply once in that case.
         def observe(self, kind, **data):
             if kind == "model_call":
                 self.streamed = False
@@ -704,7 +719,7 @@ def resume_provider(session, control, directory, options):
 def run():
     from freehand import acp, control, session
 
-    install_reply_fallback(control)
+    install_managed_agent(control)
     install_steering(acp, control)
 
     remote, options = sys.argv[1], json.loads(sys.argv[2])
