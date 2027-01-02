@@ -392,3 +392,24 @@ it('returns flat provider/model pairs, with unselected siblings for non-adjacent
   expect(single.choices?.project).toHaveLength(1);
   expect(parseInsights({...params,interactive:'2'})).toBeNull();
 });
+
+it('ranks accounts and models independently and intersects their choices', () => {
+  const facts = [['a','X'],['a','Y'],['b','X'],['c','Z']].map(([account,model],i)=>({
+    ...row(1000+i,10),account,model,engine:'freehand',
+  }));
+  const params={scope:'platform',from:'0',until:'5000',breakdowns:'1',interactive:'1'};
+  const full=summarizeInsights(parseInsights(params)!,[],facts);
+  expect(full.breakdowns?.account?.groups.find(g=>g.id==='a')?.requests).toBe(2);
+  expect(full.breakdowns?.model?.groups.find(g=>g.id==='X')?.requests).toBe(2);
+  const filtered=summarizeInsights(parseInsights({...params,account:'a',model:'X'})!,[],facts);
+  expect(filtered.summary.requests).toBe(1);
+  expect(filtered.choices?.account?.map(g=>g.id).sort()).toEqual(['a','b']);
+  expect(filtered.choices?.model?.map(g=>g.id).sort()).toEqual(['X','Y']);
+});
+
+it('distinguishes missing gateway engine evidence from an identified engine without dropping cost', () => {
+  const legacy = { ...row(1300, 20), timing: undefined };
+  const report = summarizeInsights({ ...query, group: 'engine' }, [], [legacy, { ...row(1400, 30), engine: 'freehand' }]);
+  expect(report.groups.find(g => !g.id)).toMatchObject({ name: '未记录 Agent', requests: 1, cost: 0.12 });
+  expect(report.summary.cost).toBe(0.24);
+});

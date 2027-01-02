@@ -160,7 +160,7 @@ export function InsightFilters({
               type="search"
               autoFocus={!phone}
               aria-label="搜索筛选项"
-              placeholder={open === 'provider' ? '搜索账号、Provider 或模型' : '搜索' + labels[open]}
+              placeholder={'搜索' + labels[open]}
               value={search}
               onChange={(e) => find(e.target.value)}
             />

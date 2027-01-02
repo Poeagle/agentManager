@@ -582,10 +582,8 @@ export function summarizeInsights(
   }
   // A row with one failed predicate can still be selected in that dimension.
   const alternatives = new Map<Group, Fact[]>();
-  const interactiveGroups: Group[] = ['project', 'user', 'provider', 'engine'];
-  if (query.scope === 'mine' || query.account || query.key || query.multi?.account)
-    interactiveGroups.push('model');
-  if (query.scope === 'mine') interactiveGroups.push('account');
+  const interactiveGroups: Group[] = ['project', 'user', 'provider', 'model', 'engine'];
+  if (query.scope !== 'upstream') interactiveGroups.push('account');
   if (query.scope === 'upstream') interactiveGroups.push('key', 'upstream');
   // Upstream key windows have already been restricted (including historical aliases).
   const dimensions: readonly Group[] = query.scope === 'upstream' ? facets : [...facets, 'upstream', 'key'];
@@ -809,6 +807,7 @@ export function summarizeInsights(
     const map = dimension && dimension !== 'key' && dimension !== 'upstream' ? names[dimension] : undefined;
     const name =
       dimension === 'key' ? keyInfo.get(id)?.name : map && Object.hasOwn(map, id) ? map[id] : undefined;
+    if (!id && dimension === 'engine') return '未记录 Agent';
     return id ? (name ?? id) : '未归属';
   }
   function rank(entries: Map<string, Fact[]>, period: number, limit: number) {

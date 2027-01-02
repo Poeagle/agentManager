@@ -243,12 +243,14 @@ JSON
 {"action":"call","resource":"upstream","operation":"insights","query":{"scope":"platform","interval":"day","breakdowns":"1"},"select":["summary","breakdowns.user.groups","breakdowns.model.groups"]}
 ```
 
-按「Provider · 模型」组合筛选时，先用 `group=provider` 获取 `groups`，或用下例读取常用维度。将 `options.provider` 中的原始 ID 传给 `provider`，多选时传 `multi` 的 JSON 字符串（如 `{"provider":["<ID1>","<ID2>"]}`），不要拆分显示名。`interactive=1` 必须同时设置 `breakdowns=1`，否则返回 400。已筛选维度的 `choices` 最多包含 1000 组可继续勾选的选项，合计仍以 `summary` 为准。`engine` 是客户端类别，`agent` 是平台标签。
+分析页的 Provider 对应 `account`，模型对应 `model`，Agent 对应 `engine`。三者分别筛选、分组；同一维度多选取并集，跨维度取交集。例如 `multi` 传 JSON 字符串 `{"account":["<账号1>","<账号2>"],"model":["X","Y"]}`。工具调用 `tools=null` 为未记录，周额度缺省不适用、`null` 需先看是否混合账号或缺少样本。
+
+仅在需要精确的「Provider · 模型」配对时，先用 `group=provider` 获取 `groups`，或用下例读取常用维度。将 `options.provider` 中的原始 ID 传给 `provider`，多选时传 `multi` 的 JSON 字符串（如 `{"provider":["<ID1>","<ID2>"]}`），不要拆分显示名。`interactive=1` 必须同时设置 `breakdowns=1`，否则返回 400。已筛选维度的 `choices` 最多包含 1000 组可继续勾选的选项，合计仍以 `summary` 为准。`engine` 是客户端类别，`agent` 是平台标签。
 
 用量分析通过服务端从 SQLite 读取已采集的请求和分钟额度。轨迹中的 `calls[].output` 可为空，输入与输出均已知时才能相加展示总 Token。
 
 ```json
-{"action":"call","resource":"upstream","operation":"insights","query":{"scope":"mine","breakdowns":"1","interactive":"1"},"select":["options.provider","names.provider","breakdowns.provider.groups"]}
+{"action":"call","resource":"upstream","operation":"insights","query":{"scope":"mine","breakdowns":"1","interactive":"1"},"select":["options.account","options.model","breakdowns.account.groups","breakdowns.model.groups"]}
 ```
 
 `breakdowns` 按可用维度返回 groups、moreGroups 和与趋势点一一对应的 points。点值为字符串时它是唯一分组 ID，指标沿用该趋势点。对象包含该点的 groups 与 moreGroups。可选 `requestSeries` 返回逐请求 points、按点排列的 ids、rows、count、page、unplaced、omittedRequests、partial 与 limited。未返回该字段时用 `interval=request` 单独查询。不要从抽样趋势推算总量。大范围查询请用 select 限定返回字段，减少响应截断。

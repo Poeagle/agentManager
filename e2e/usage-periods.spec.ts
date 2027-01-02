@@ -111,10 +111,10 @@ test('last month, user ranking, sampled requests and adjacent detail pages share
    const summary={...metric,requests:320612,priced:320612};
    const points=Array.from({length:5000},(_,i)=>({...metric,at:start+i*1000,until:start+i*1000+1,events:[]}));
    const rows=points.slice(-90).reverse().map((p,i)=>({...p,id:String(i),model:'test-'+i,key:''}));
-   return route.fulfill({json:{summary,groups:[],keys:[],options:{user:['viewer'],model:['m','n'],project:['p','q'],agent:['a','b'],provider:['api','sub'],engine:['codex','claude']},names:{user:{viewer:'测试用户'},provider:{api:'团队 API · example',sub:'订阅 · example'}},
+   return route.fulfill({json:{summary,groups:[],keys:[],options:{user:['viewer'],model:['m','n'],project:['p','q'],agent:['a','b'],account:['api','sub'],engine:['codex','claude']},names:{user:{viewer:'测试用户'},account:{api:'团队 API · example',sub:'订阅 · example'}},
      points:[{...summary,at:start,until:start+86400000}],interval:'day',timezone:'Asia/Shanghai',
      breakdowns:{
-       ...Object.fromEntries(['provider','project','engine'].map((key,n)=>[key,{groups:Array.from({length:[5,5,80][n]},(_,i)=>({...metric,id:key+i,name:key==="project"?"一个很长的项目名称-"+i:key+i,cost:1234567.89,total:157314300,hit:99.98})),points:points.map(()=>key+'0')}])),
+       ...Object.fromEntries(['account','project','engine','model'].map((key,n)=>[key,{groups:Array.from({length:[5,5,80,3][n]},(_,i)=>({...metric,id:key+i,name:key==="project"?"一个很长的项目名称-"+i:key+i,cost:1234567.89,total:157314300,hit:99.98})),points:points.map(()=>key+'0')}])),
        user:{groups:[{...summary,id:'viewer',name:'测试用户'}],points:['viewer']}},
      requestSeries:{ids:{user:points.map(()=>'viewer')},points,rows,count:320612,page:1,limited:true},
      rows,count:320612,page:1}});
@@ -195,7 +195,7 @@ test('last month, user ranking, sampled requests and adjacent detail pages share
    const slider=root.querySelector('.ri-dual');
    const path=slider?.querySelector('path');
    const times:number[]=[];
-   for (const label of ['Provider','项目','Agent','用户','时间','Provider','项目','Agent','用户','时间']) {
+   for (const label of ['Provider','模型','项目','Agent','用户','时间','Provider','项目','Agent','用户','时间']) {
      const button=[...root.querySelectorAll<HTMLButtonElement>('.ri-dim button')].find(b=>b.textContent===label)!;
      await new Promise(resolve=>requestAnimationFrame(resolve));
      const t=performance.now();

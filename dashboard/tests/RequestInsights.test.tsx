@@ -147,7 +147,7 @@ it.each([
     expect(dimensions.queryByRole('button', { name: '项目' })).toBeNull();
   }
   expect(filters.queryByRole('button', { name: '引擎筛选' })).toBeNull();
-  expect(filters.queryByRole('button',{name:'Agent筛选'})).toBeNull();
+  expect(filters.getByRole('button',{name:'Agent筛选'})).toBeVisible();
   expect(filters.getByRole('button', { name: '模型筛选' })).toBeVisible();
   client.setQueryData(['tab-usage', 't'], { requests: 10 });
   await new Promise((resolve) => setTimeout(resolve, 40));
@@ -166,13 +166,19 @@ it('shows estimated weekly points only for subscription usage and marks incomple
     groups: [],
     rows: [],
     page: 1,
-    points: [{ ...metric, at: 1000, until: 2000, weeklyQuota: 0.001 }],
+    points: [{ ...metric, at: 1000, until: 2000, weeklyQuota: 0.001, tools: 0 },
+      { ...metric, at: 2000, until: 3000, tools: null },
+      { ...metric, at: 3000, until: 4000, weeklyQuota: null, tools: 1 }],
   });
   await open({ scope: 'platform' });
   const grid = screen.getByRole('table', { name: '用量分布' });
   expect(grid).toHaveTextContent('预估周额度');
   expect(grid).toHaveTextContent('≈0.35%');
   expect(grid).toHaveTextContent('<0.01%');
+  expect(grid).toHaveTextContent('不适用');
+  expect(grid).toHaveTextContent('缺样本');
+  expect(grid).toHaveTextContent('未记录');
+  expect(within(grid).getByText('0')).toBeVisible();
 });
 
 it('reuses visited filters only inside the current dialog and drops them on refresh and close', async () => {
@@ -304,15 +310,15 @@ it('offers one Provider dimension for API and subscription usage without interna
     requests.push(new URL(path, 'http://test').searchParams);
     return {
       summary: metric, interval:'hour', timezone:'Asia/Shanghai',
-      options: {provider:['route','plan'],session:['s1','s2'], origin:['inside','outside'],model:['A','B'],user:['u','v'],agent:['x','y'],engine:['a','b'],project:['p','q']},
+      options: {provider:['old-pair'],account:['route','plan'],session:['s1','s2'], origin:['inside','outside'],model:['A','B'],user:['u','v'],agent:['x','y'],engine:['a','b'],project:['p','q']},
       keys:[{id:'one',name:'Example · A',upstream:'example.test'},{id:'two',name:'Example · B',upstream:'example.test'}],
-      comparison:[{key:'one',requests:1}], names:{provider:{route:'测试 API',plan:'Codex 订阅'}},
+      comparison:[{key:'one',requests:1}], names:{account:{route:'测试 API',plan:'Codex 订阅'}},
       groups:[],points:[],rows:[],page:1,count:2,
     };
   });
   const dims=await open({scope:'platform'});
-  expect(dims.getAllByRole('button').map(b=>b.textContent).sort()).toEqual(['时间','项目','Provider','Agent','用户'].sort());
-  expect(screen.getByRole('group',{name:'用量筛选'}).querySelectorAll('button')).toHaveLength(3);
+  expect(dims.getAllByRole('button').map(b=>b.textContent).sort()).toEqual(['时间','项目','Provider','模型','Agent','用户'].sort());
+  expect(screen.getByRole('group',{name:'用量筛选'}).querySelectorAll('button')).toHaveLength(5);
   expect(screen.queryByRole('button',{name:/^(上游|Key|原生会话|来源)筛选$/})).toBeNull();
   fireEvent.click(screen.getByRole('button',{name:'Provider筛选'}));
   fireEvent.change(screen.getByRole('searchbox'),{target:{value:'api'}});
@@ -322,7 +328,7 @@ it('offers one Provider dimension for API and subscription usage without interna
   fireEvent.change(screen.getByRole('searchbox'),{target:{value:''}});
   fireEvent.click(screen.getByLabelText('Codex 订阅'));
   fireEvent.click(screen.getByRole('button',{name:'应用'}));
-  await waitFor(()=>expect(requests.at(-1)?.get('multi')).toBe(JSON.stringify({provider:['route','plan']})));
+  await waitFor(()=>expect(requests.at(-1)?.get('multi')).toBe(JSON.stringify({account:['route','plan']})));
   fireEvent.click(screen.getByRole('button',{name:'Provider筛选'}));
   fireEvent.click(screen.getByRole('button',{name:'清空'}));
   fireEvent.click(screen.getByRole('button',{name:'应用'}));
@@ -337,8 +343,8 @@ it('keeps independent projects available while checking non-adjacent rows and sw
     const groups=ids.map(id=>({...metric,id,name:id}));
     const users=['u1','u2'].map(id=>({...metric,id,name:id}));
     return {summary:metric, interval:'hour', timezone:'Asia/Shanghai',
-      options:{project:ids,user:['u1','u2'],provider:['a','b'],engine:['codex','claude'],origin:['1','2']},
-      names:{provider:{a:'Account · A',b:'Account · B'}},keys:[],points:[{...metric,at:1000,until:2000}],
+      options:{project:ids,user:['u1','u2'],account:['a','b'],engine:['codex','claude'],origin:['1','2']},
+      names:{account:{a:'Account · A',b:'Account · B'}},keys:[],points:[{...metric,at:1000,until:2000}],
       breakdowns:{project:{groups,points:[]},user:{groups:users,points:[]}},choices:{project:groups,user:users},
       rows:[],count:6,page:1,groups:[]};
   });

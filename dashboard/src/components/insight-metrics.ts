@@ -101,6 +101,8 @@ export function tableAmount(amount: number, phone = false) {
 function value(row: InsightMetrics, k: Metric, phone = false) {
   if (k === 'weeklyQuota' && row.weeklyQuotaMixed) return '分账号查看';
   const v = row[k];
+  if (k === 'weeklyQuota' && v == null) return v === null ? '缺样本' : '不适用';
+  if (k === 'tools' && v == null) return '未记录';
   if (
     v == null ||
     (row.requests === row.unknown && ['failed', 'success', 'interrupted', 'throttled'].includes(k))

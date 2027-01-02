@@ -280,7 +280,7 @@ const DistributionTable = memo(function DistributionTable({
     if (!sample || group === 'time') return;
     if (slice === undefined) return sample.groups ? sample : undefined;
     if (typeof slice !== 'string') return { ...sample, ...slice };
-    const name = slice ? caption(report, group, slice) : '未归属';
+    const name = slice ? caption(report, group, slice) : group === 'engine' ? '未记录 Agent' : '未归属';
     return { ...sample, groups: [{ ...sample, id: slice, name }] };
   }, [sample, group, slice, report]);
   const stamp = useMemo(() => clock(report.timezone), [report.timezone]);
@@ -501,8 +501,10 @@ const DistributionTable = memo(function DistributionTable({
                       <span
                         title={
                           m === 'weeklyQuota'
-                            ? '按账号所选时段覆盖的整小时总费用占比分摊周额度，多个账号分别查看。≈ 仅含可估部分，— 代表无有效样本或不适用'
-                            : metrics[m]
+                            ? '按账号所选时段覆盖的整小时总费用占比分摊周额度，多个账号分别查看。≈ 仅含可估部分，缺样本表示无法估算，不适用表示无对应周额度'
+                            : m === 'tools'
+                              ? '仅累加有记录的工具调用，未记录不代表零次'
+                              : metrics[m]
                         }
                       >
                         {metrics[m]}
@@ -976,21 +978,17 @@ export function RequestInsights({
     setZoom(undefined);
     setPeriod({ from, to, rolling });
   }
-  const paired = !!filterOptions?.options.provider?.length || !!filters.provider?.length;
   const dimensions: Group[] = [];
   if (scope !== 'mine' && scope !== 'tab') dimensions.push('user');
   if (scope !== 'tab') dimensions.push('project');
   if (accountIds || initialKey) {
     if (!model) dimensions.push('model');
   } else if (scope === 'upstream') dimensions.push('upstream', 'key', 'model');
-  else if (paired) dimensions.push('provider');
   else dimensions.push('account', 'model');
 
+  dimensions.push('engine');
   const selectable = dimensions.filter((k) => !locked[k]);
-  const rankings =
-    personal && paired ? [...selectable.filter((k) => k !== 'provider'), 'account', 'model'] : selectable;
-  const options: Group[] = [...rankings, 'engine'].filter((k): k is Group => {
-    const key = k as Group;
+  const options = selectable.filter((key) => {
     return (
       key === group ||
       !!filters[key]?.length ||
@@ -1095,15 +1093,6 @@ export function RequestInsights({
           {!trajectory && filterOptions && (
             <InsightFilters dimensions={selectable} report={filterOptions} filters={filters} apply={apply} />
           )}
-          {!trajectory && filters.engine?.length ? (
-            <button
-              className="ri-engine-clear"
-              title="清空 Agent 筛选"
-              onClick={() => apply(withSelection(filters, 'engine', []))}
-            >
-              Agent · {filters.engine.length} ×
-            </button>
-          ) : null}
           <span className="ri-fill" />
           <div className="ri-controls">
             {onManage && (
