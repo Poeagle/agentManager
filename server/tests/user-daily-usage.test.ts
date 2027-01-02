@@ -1957,3 +1957,72 @@ it.each([0,2])('corrects historical Codex imports without removing original or f
   expect(db.prepare('SELECT sum(requests) FROM statistics_daily').pluck().get()).toBe(3);
   expect(db.prepare("SELECT fact FROM session_statistics_requests WHERE source=?").pluck().get(copy)).toContain('"inherited":true');
 });
+
+it('never allocates a later subscription to historical native API or gateway receipts',async()=>{
+  initAccountUsage();
+  const {initSubscriptionUsage}=await import('../src/services/agents/codex/subscription-usage.js');
+  initSubscriptionUsage(getDb());
+  const {recordApiReceipt}=await import('../src/services/agents/gateway-receipts.js');
+  const {parseInsights,readInsights}=await import('../src/services/request-insights.js');
+  const start=Date.parse('2026-12-31T01:00:00Z');
+  const key=source('codex','old-api');
+  tab('api','old-api',owner);
+  const cost={unit:'USD',amount:0.01,basis:'api',complete:true};
+  receipt(key,new Date(start).toISOString(),'first',{cost});
+  recordApiReceipt('provider:native',start+1,'',owner,'test',{total_tokens:30},'gateway',cost);
+  const basis={through:start+2*86400000,amount:0.06,points:8,timezone:'UTC',kind:'subscription',
+    days:new Map([['2027-01-01',{amount:0.06,points:8}]])} as const;
+  const quota={revision:1,priceVersion:'test',accounts:new Map([['native',basis]])};
+  for(const scope of ['platform','mine']) {
+    const q=parseInsights({scope,from:start,until:basis.through,interval:'day',group:'model'})!;
+    const r=readInsights(q,{viewer:owner,quota});
+    expect(r.summary).toMatchObject({requests:2,cost:0.02,total:90});
+    for(const item of [r.summary,...r.points,...r.groups,...r.rows])expect(item.weeklyQuota).toBeUndefined();
+  }
+});
+
+it('uses matched ledger weights for native subscriptions, not a historical display price or an unmatched receipt',async()=>{
+  initAccountUsage();
+  const {usageRequestKey}=await import('../src/services/agents/codex/usage-storage.js');
+  const {estimateUsageUsd}=await import('../src/services/agents/codex/usage-credits.js');
+  const {parseInsights,readInsights}=await import('../src/services/request-insights.js');
+  const date='2027-01-01',at=date+'T12:00:00.000Z',start=Date.parse(at),model='gpt-6-luna';
+  const tokens={_session:'new-sub',input_tokens:50,cached_input_tokens:25,output_tokens:10,reasoning_output_tokens:2,total_tokens:60};
+  const session=tab('sub','new-sub',owner);
+  const key=source('codex','new-sub');
+  for(const id of ['matched','pending'])receipt(key,at,id,{model});
+  getDb().prepare('INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,tokens,at,model,provider) VALUES(?,?,?,?,?,?,?,?)')
+    .run('native',usageRequestKey('matched'),date,join(fixture.dir,'one'),JSON.stringify(tokens),at,model,'openai');
+  const amount=estimateUsageUsd(model,null,tokens)!;
+  expect(amount).toBeGreaterThan(0);
+  const days=new Map([[date,{amount:amount*2,points:4}]]);
+  const quota={revision:1,priceVersion:'test',accounts:new Map([['native',{through:start,timezone:'UTC',kind:'subscription' as const,days}]])};
+  const {agentContext}=await import('../src/services/agents/index.js');
+  for(const scope of ['platform','mine','tab']) {
+    const q=parseInsights({scope,from:start,until:start+5,interval:'request',...(scope==='tab'?{agent:'sub'}:{})})!;
+    const r=readInsights(q,{viewer:owner,quota,context:agentContext(session)});
+    expect(r.summary).toMatchObject({requests:2,cost:2,weeklyQuota:2,weeklyQuotaPartial:true});
+    expect(r.points.map(p=>p.weeklyQuota)).toEqual(expect.arrayContaining([null,2]));
+  }
+});
+
+it('includes shared subscription receipts once, keeping private and customer traffic out of other personal views',async()=>{
+  initAccountUsage();
+  const db=getDb();
+  const {initSubscriptionUsage}=await import('../src/services/agents/codex/subscription-usage.js');
+  initSubscriptionUsage(db);
+  const {parseInsights,readInsights}=await import('../src/services/request-insights.js');
+  const start=Date.parse('2027-01-01T02:00:00Z');
+  db.prepare("INSERT OR REPLACE INTO codex_usage_sources(account,identity) VALUES('native','active')").run();
+  const insert=db.prepare(`INSERT INTO subscription_receipts(account,identity,event,at,cwd,actor,model,requests,tokens,estimate,customer_key_id)
+    VALUES('native',?,?,?,'',?,'gpt-6-luna',1,'{"total_tokens":60}','{"unit":"USD","amount":1}',?)`);
+  insert.run('active','my-call',start,owner,null);
+  insert.run('active','client',start+1,null,'client-fixture');
+  insert.run('retired','old',start+2,owner,null);
+  const days=new Map([['2027-01-01',{amount:2,points:4}]]);
+  const quota={revision:1,priceVersion:'test',accounts:new Map([['native',{through:start+5,timezone:'UTC',kind:'subscription' as const,days}]])};
+  const read=(scope:string,viewer:string)=>readInsights(parseInsights({scope,from:start,until:start+10,interval:'request'})!,{viewer,quota});
+  expect(read('platform',other).summary).toMatchObject({requests:2,cost:2,weeklyQuota:4});
+  expect(read('mine',owner).summary).toMatchObject({requests:1,cost:1,weeklyQuota:2});
+  expect(read('mine',other).summary.requests).toBe(0);
+});

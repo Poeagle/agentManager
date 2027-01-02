@@ -493,7 +493,7 @@ const DistributionTable = memo(function DistributionTable({
                     {sortButton('time')}
                   </>
                 ) : (
-                  labels[group]
+                  <span className="ri-label">{labels[group]}</span>
                 )}
               </th>
               {daily && !phone && group === 'account' && <th>余额</th>}

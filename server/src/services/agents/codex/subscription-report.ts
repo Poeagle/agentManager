@@ -12,9 +12,13 @@ const gatewayLabel='模型 API';
 type Receipt={customer_key_id:string|null;at:number;cwd:string;sender:string|null;model:string|null;requests:number;tokens:string;estimate:string|null};
 type Row=UsageReport['rows'][number];
 
+export function subscriptionEstimate(row:Pick<Receipt,'estimate'|'model'>,tokens:Record<string,number|null>){
+  return row.estimate?JSON.parse(row.estimate):receiptUsdEstimate(row.model,null,tokens);
+}
+
 function measure(row:Receipt){
   const tokens:Record<string,number|null>=JSON.parse(row.tokens);
-  const usd=row.estimate?JSON.parse(row.estimate):receiptUsdEstimate(row.model,null,tokens);
+  const usd=subscriptionEstimate(row,tokens);
   const credits=estimateUsageCredits(row.model,null,tokens,'subscription');
   return {model:row.model,tokens,actual_quota:null,
     estimated_usd:usd?.amount??null,usd_breakdown:usd?.breakdown,

@@ -112,6 +112,8 @@ export type Fact = Partial<Record<Facet, string>> & {
   weeklyQuota?: number | null;
   unbound?: boolean;
   quotaConflict?: boolean;
+  /** Matched subscription ledger cost. Null: unverified. Absent: not a native subscription. */
+  quotaWeight?: number | null;
   at: number;
   key: string;
   requests: number;
@@ -970,14 +972,35 @@ export function summarizeInsights(
 
 export function assignInsightQuota(facts: Fact[], quota: InsightAccess['quota'], upstream = false) {
   if (!quota?.accounts.size) return;
+  type Day = { amount: number; points: number | null };
+  const allocated = new Map<Day, { total: number; detail: number; rows: Fact[] }>();
   for (const f of facts) {
     const id = upstream ? dailyLedger.routeAccount(f.key) : f.account;
     const account = id && quota.accounts.get(id);
     if (!account) continue;
-    f.weeklyQuota =
-      !f.quotaConflict && f.at <= account.through && f.cost?.unit === 'USD'
-        ? quotaShare(f.cost.amount, account.amount, account.points)
-        : null;
+    // Provider subscriptions use their gateway prices. Ordinary API receipts
+    // sharing a native account ID never participate, even after a login change.
+    const weight = account.kind === 'provider'
+      ? (f.cost?.unit === 'USD' ? f.cost.amount : null)
+      : f.quotaWeight;
+    if (weight === undefined) continue;
+    f.weeklyQuota = null;
+    if (f.quotaConflict || !(f.at <= account.through) || weight == null) continue;
+    const day = account.days.get(dailyLedger.usageDay(f.at, account.timezone));
+    if (!day) continue;
+    let batch = allocated.get(day);
+    if (!batch) allocated.set(day, (batch = { total: 0, detail: 0, rows: [] }));
+    // Settlements and their individual calls are alternative projections.
+    if (!f.detailOnly) batch.total += weight;
+    if (!f.settled) batch.detail += weight;
+    batch.rows.push(f);
+    f.weeklyQuota = quotaShare(weight, day.amount, day.points);
+  }
+  // Per-row checks alone miss many small receipts exceeding the denominator.
+  // Invalidate the inconsistent account-day instead of clipping or rescaling.
+  for (const [day, batch] of allocated) {
+    if (quotaShare(Math.max(batch.total, batch.detail), day.amount, day.points) == null)
+      for (const f of batch.rows) f.weeklyQuota = null;
   }
 }
 export function readInsights(query: InsightQuery, access?: InsightAccess) {

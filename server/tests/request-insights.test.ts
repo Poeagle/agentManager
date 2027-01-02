@@ -293,7 +293,7 @@ it('uses the full account period before filters and distinguishes partial, missi
   assignInsightQuota(facts, {
     revision: 1,
     priceVersion: 'fixture',
-    accounts: new Map([['a', { through: 2500, amount: 1.2, points: 5 }]]),
+    accounts: new Map([['a', { through: 2500, timezone:'UTC', kind:'provider', days:new Map([['1970-01-01',{amount:1.2,points:5}]]) }]]),
   });
   const report = summarizeInsights({ ...query, group: 'model' }, [], facts);
   expect(report.summary).toMatchObject({ weeklyQuota: 1, weeklyQuotaPartial: true });
@@ -412,4 +412,16 @@ it('distinguishes missing gateway engine evidence from an identified engine with
   const report = summarizeInsights({ ...query, group: 'engine' }, [], [legacy, { ...row(1400, 30), engine: 'freehand' }]);
   expect(report.groups.find(g => !g.id)).toMatchObject({ name: '未记录 Agent', requests: 1, cost: 0.12 });
   expect(report.summary.cost).toBe(0.24);
+});
+
+it('keeps daily allocations stable across filters and rejects an overdrawn day without capping valid resets',()=>{
+  const day=86400000;
+  const facts:Fact[]=[0,0,1,1,2,2,3].map((n,i)=>({...row(1000+day*n+i,10),account:'a',model:String(i)}));
+  const days=new Map([['1970-01-01',{amount:0.24,points:4}],['1970-01-02',{amount:0.12,points:8}],
+    ['1970-01-03',{amount:0.24,points:120}]]);
+  const basis={through:5*day,amount:0.60,points:132,days,timezone:'UTC',kind:'provider'} as const;
+  assignInsightQuota(facts,{revision:1,priceVersion:'fixture',accounts:new Map([['a',basis]])});
+  expect(facts.map(f=>f.weeklyQuota)).toEqual([2,2,null,null,60,60,null]);
+  const r=summarizeInsights({...query,until:5*day,model:'0'},[],facts);
+  expect(r.summary.weeklyQuota).toBe(2);
 });

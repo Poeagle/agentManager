@@ -414,10 +414,11 @@ it('publishes the period Codex and Grok denominators to analysis without includi
     const q=reports.insightQuotaSnapshot(Date.parse(date),Date.parse(checked_at));
     expect([...q.accounts.keys()]).toEqual(['account:one','provider:grok']);
     const hour=reports.insightQuotaSnapshot(Date.parse(date+'T01:00:00Z'),Date.parse(date+'T02:00:00Z'));
-    expect(hour.accounts.get('account:one')).toMatchObject({amount:10,points:2});
+    expect(hour.accounts.get('account:one')?.days.get(date)).toMatchObject({amount:10,points:2});
     for(const account of q.accounts.values()){
       expect(account.through).toBe(Date.parse(checked_at));
-      expect(account).toMatchObject({amount:30,points:3});
+      expect(account.days.get(date)).toEqual({amount:15,points:2});
+      expect(account.days.get('2027-01-03')).toEqual({amount:15,points:1});
     }
   }finally{
     await stopUsageReports();

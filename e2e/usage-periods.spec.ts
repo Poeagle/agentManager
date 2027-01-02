@@ -188,6 +188,23 @@ test('last month, user ranking, sampled requests and adjacent detail pages share
  const grid=dialog.getByRole('table',{name:'用量分布'});
  await dims.getByRole('button',{name:'用户'}).click();
  await expect(grid).toContainText('测试用户');
+ for(const width of [1366,390]){
+   await page.setViewportSize({width,height:780});
+   const cells=await grid.evaluate(table=>['thead th','tbody tr[data-rank] td'].map(selector=>{
+     const cell=table.querySelector(selector)!;
+     const box=cell.querySelector('input')!.getBoundingClientRect();
+     const range=document.createRange();
+     const text=cell.querySelector('.ri-name')??cell.lastChild!;
+     range.selectNodeContents(text);
+     const label=range.getBoundingClientRect();
+     return {left:label.left,gap:label.left-box.right,size:box.width,dy:Math.abs(label.top+label.height/2-box.top-box.height/2)};
+   }));
+   expect(cells[0].gap).toBeGreaterThanOrEqual(6);
+   expect(Math.max(...cells.map(c=>c.dy))).toBeLessThanOrEqual(2);
+   expect(cells[0].size).toEqual(cells[1].size);
+   expect(Math.abs(cells[0].left-cells[1].left)).toBeLessThan(1);
+ }
+ await page.setViewportSize(before);
  await expect(dims.getByRole('button',{name:'时间'})).toHaveCount(0);
  const totalLine=dialog.getByRole('slider',{name:'多指标趋势'}).getByRole('button',{name:'总 Token',exact:true});
  await expect(totalLine).toHaveAttribute('aria-pressed','true');

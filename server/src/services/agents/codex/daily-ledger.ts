@@ -1,5 +1,6 @@
 import {tokenColumns} from '../../../db/statistics-storage.js';
 import {usageDay} from './usage-time.js';
+import {subscriptionEstimate} from './subscription-report.js';
 import type {Fact} from '../../request-insights.js';
 import {usageRequestKey,usesUsageDatabase} from './usage-storage.js';
 import {receiptUsdEstimate} from './usage-credits.js';
@@ -199,8 +200,47 @@ function gatewayReceipts(db:Database.Database,projects=false) {
     WHERE j.identity='api' AND j.actor=@owner AND j.at>=@start AND j.at<@end AND ${unindexedGatewayReceipt}`;
 }
 
+// Subscription forwarding is a separate journal from API keys and native rollouts.
+// Use the ledger's active identity, never a path or key name as proof of ownership.
+function* sharedReceipts(db:Database.Database,params:{start:number;end:number;limit:number;owner:string},global:boolean):Generator<Fact>{
+  if(params.limit<=0||!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_sources'").get())return;
+  const rows=dailyStatement(db,`SELECT j.seq,j.account,j.at,j.model,j.tokens,j.estimate,j.requests,j.actor,
+    (SELECT CASE WHEN count(*)=1 THEN min(id) END FROM projects WHERE path=j.cwd AND j.cwd<>'') project
+    FROM codex_usage_sources s CROSS JOIN subscription_receipts j ON j.account=s.account AND j.identity=s.identity
+    WHERE (s.account='native' OR s.account LIKE 'account:%') AND j.identity NOT IN ('api','attempt')
+    AND j.at>=@start AND j.at<@end ${global?'':'AND j.actor=@owner AND j.customer_key_id IS NULL'}
+    ORDER BY j.at DESC LIMIT @limit`);
+  for(const row of rows.iterate(params) as Iterable<{seq:number;account:string;at:number;model:string|null;
+      tokens:string;estimate:string|null;requests:number;actor:string|null;project:string|null}>){
+    const tokens=JSON.parse(row.tokens);
+    const estimate=subscriptionEstimate(row,tokens);
+    yield {id:'g'+row.seq,account:row.account,at:row.at,model:row.model??undefined,tokens,requests:row.requests,
+      project:row.project??undefined,user:global?row.actor??undefined:undefined,key:'',
+      cost:estimate?{unit:'USD',amount:estimate.amount,breakdown:estimate.breakdown}:undefined,
+      quotaWeight:estimate?.amount??null};
+  }
+}
+
 export const dailyLedger = {
+  sharedReceipts,
   externalReceipts,
+  // Personal and tab queries must not import external rows or infer ownership.
+  // Resolve only an already-authorized receipt, at the account ledger tariff.
+  quotaLookup(db:Database.Database) {
+    if(!db.prepare("SELECT 1 FROM pragma_table_list WHERE name='codex_usage_records'").get())return;
+    const lookup=dailyStatement(db,`SELECT model,tier FROM codex_usage_records l
+      WHERE account=@account AND event_id=unhex(@key) AND day IS NOT NULL
+        AND (@account<>'native' OR provider IS NOT 'native') AND metadata->>'$._session'=@session
+        AND (@turn IS NULL OR metadata->>'$._turn' IS NULL OR metadata->>'$._turn'=@turn)
+        AND julianday(at)=julianday(@at) AND ${tokenColumns.map(k=>`${k} IS @${k}`).join(' AND ')}
+        AND NOT EXISTS(SELECT 1 FROM codex_usage_conflicts c WHERE c.account=l.account AND c.event_id=l.event_id)`);
+    return (account:string,key:string,fact:Fact)=>{
+      if(!fact.session)return null;
+      const row=lookup.get({account,key,session:fact.session,turn:fact.turn??null,at:new Date(fact.at).toISOString(),
+        ...Object.fromEntries(tokenColumns.map(k=>[k,fact.tokens[k]??null]))}) as {model:string|null;tier:string|null}|undefined;
+      return row ? receiptUsdEstimate(row.model,row.tier,fact.tokens)?.amount??null : null;
+    };
+  },
   warmReceipts(db: Database.Database,start:number,end:number,limit:number) {
     if(!usesUsageDatabase(db))return;
     for(const _row of externalRows(db,{start,end,limit},true)) { /* populate immutable archive blocks */ }
@@ -386,6 +426,8 @@ function* externalReceipts(
         continue;
       }
       existing.turn ??= turn;
+      if (existing.quotaWeight !== undefined)
+        existing.quotaWeight=receiptUsdEstimate(row.model,row.tier,t)?.amount??null;
       if(existing.unbound && !existing.user && !existing.agent && !existing.project) {
         const attribution=directory(row.cwd);
         existing.origin='平台外';
@@ -406,6 +448,7 @@ function* externalReceipts(
     yield {
       id: row.id,
       account: row.account,
+      quotaWeight: cost?.amount ?? null,
       session,
       turn,
       engine: 'codex',

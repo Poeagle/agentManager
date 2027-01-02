@@ -635,13 +635,6 @@ button.ri-inline {
   cursor: pointer;
   vertical-align: middle;
 }
-.ri-grid th input[type='checkbox'] {
-  min-height: 0;
-  width: 14px;
-  height: 14px;
-  margin: 0;
-  cursor: pointer;
-}
 .ri-body .ri-grid th button.ri-sort {
   padding: 1px 2px;
   min-width: 14px;
@@ -761,8 +754,9 @@ button.ri-inline {
 .ri-filter-tools .ri-apply {background:var(--accent);color:white}
 .ri-filter-tools .ri-apply:disabled {opacity:.6}
 .ri-picked {margin-left:auto;color:var(--accent);font-size:12px;white-space:nowrap}
-.ri-grid input.ri-row-check {min-height:0;vertical-align:middle;margin-right:10px}
+.ri-grid input.ri-row-check {min-height:0;vertical-align:middle;margin-right:8px}
 .ri-grid .ri-row-check + .ri-label {display:inline-flex;vertical-align:middle}
+.ri-grid .ri-row-check + .ri-label button.ri-name {padding-inline:0}
 .ri-grid tr[data-picked=true] td {background:color-mix(in srgb,var(--accent) 8%,var(--bg-primary))}
 .ri-grid tr[data-picked=true] td:first-child {color:var(--accent)}
 .ri-grid tr[data-rank]{user-select:none}
@@ -882,8 +876,8 @@ button.ri-inline {
 .ri-dialog .ri-phone-grid :is(th,td):nth-child(4) {width:22%;padding-right:4px}
 .ri-dialog .ri-phone-grid tr[data-index] td:first-child span {display:block;white-space:pre-line;line-height:1.12;font-size:0.94em}
 .ri-dialog .ri-phone-grid tbody tr[data-index] td {padding-block:1px}
-.ri-dialog .ri-phone-grid .ri-row-check {margin-right:4px}
-.ri-dialog .ri-phone-grid tbody tr[data-rank] .ri-label {max-width:calc(100% - 20px)}
+.ri-dialog .ri-phone-grid .ri-row-check {margin-right:6px}
+.ri-dialog .ri-phone-grid tbody tr[data-rank] .ri-label {max-width:calc(100% - 21px)}
 .ri-dialog .ri-phone-grid .ri-label {gap:2px;flex-wrap:nowrap}
 .ri-dialog .ri-phone-grid .ri-label .ri-name {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1 1 auto;font-size:inherit}
 .ri-dialog .ri-phone-grid th button.ri-sort {font-size:inherit;min-width:0;width:auto;padding:5px 0}

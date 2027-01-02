@@ -89,7 +89,7 @@ export function insightAgents(facts: Fact[], viewer?: string, known?: Set<string
   return { agents, accessibleAgents: Object.keys(agents) };
 }
 
-export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAccess, cap: number) {
+export function scopedReceipts(q: InsightQuery, { viewer, context, quota }: InsightAccess, cap: number) {
   const db = getDb(),
     global = q.scope === 'platform',
     tab = q.scope === 'tab';
@@ -112,6 +112,7 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
   const schemas = statisticsSchemas(db);
   let native: Iterable<InsightReceipt> = [];
   const indexed: [string, Fact, string?][] = [];
+  const quotaLookup = !global && quota?.accounts.size ? dailyLedger.quotaLookup(db) : undefined;
   let incomplete = false;
   if (tab) {
     const current = context && reportSource(context);
@@ -357,7 +358,8 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
       effort: fact.effort,
       tokens: fact.tokens,
       cost: fact.cost,
-      weeklyQuota: undefined,
+      // A current login does not turn historic API charges into subscription usage.
+      quotaWeight: fact.engine === dailyLedger.agent && !api ? null : undefined,
       unbound: fact.unbound,
       origin: undefined,
       context: undefined,
@@ -371,6 +373,11 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
     };
     facts.push(row);
     if (index) indexed.push([request, row, match]);
+    else if (row.quotaWeight === null && match && quotaLookup) {
+      const basis = quota?.accounts.get(env);
+      if (basis?.kind === 'subscription' && basis.days.has(dailyLedger.usageDay(row.at, basis.timezone)))
+        row.quotaWeight = quotaLookup(env, match, row);
+    }
   }
   for (const r of native) {
     append(nativeFact(r), r.source);
@@ -401,6 +408,11 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
         timing: m,
         key: inventory?.resolve(r.account, r.at) ?? '',
       });
+    }
+    for (const f of dailyLedger.sharedReceipts(db, { ...params, limit: params.limit - facts.length }, global)) {
+      f.account = account(dailyLedger.agent, f.account!);
+      f.project = permitted(f.project);
+      facts.push(f);
     }
   }
   if (global) {
