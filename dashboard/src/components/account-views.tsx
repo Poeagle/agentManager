@@ -1,7 +1,7 @@
 import {metricText} from './metric-text';
 import {metricColor} from '../lib/usage-color';
 import {createElement} from 'react';
-import {AccountRankingButton, type AccountReport} from './PhoneUsage';
+import {AnalysisButton} from './RequestInsights';
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { agentNativeId, sessionAgent, type AgentDescriptor } from '../lib/agents';
 import type { AuthStatus, MyPermissions, Session } from '../lib/api';
@@ -33,7 +33,7 @@ function SubscriptionCredits({id}: {id:string}) {
 function CodexAccount({session, phone, user, id:binding}: {id:string; session:Session; phone?:boolean; user:AuthStatus['user']}) {
   const isAdmin = user?.role === 'admin';
   const permissions = useQuery<MyPermissions>({queryKey:['rbac-me'], queryFn:skipToken});
-  const {query, providers, quotas, balances, keyBalances, grokAllowances} = useCodexProviderStatuses(isAdmin, binding);
+  const {query, providers, quotas, balances, grokAllowances} = useCodexProviderStatuses(isAdmin, binding);
   const provider = providers[0];
   const id = provider?.id ?? binding;
   const quota = quotas.get(id);
@@ -56,11 +56,7 @@ function CodexAccount({session, phone, user, id:binding}: {id:string; session:Se
     : provider.auth_mode === 'gemini'
       ? '订阅'
       : balance ? '余额 ' + (status.value ?? (balance.isPending ? '…' : '暂不可用')) : status.value;
-  return <SessionAccountStatus session={session} phone={phone} report={{
-    walletFailed:keyBalances.get(id)?.isError,
-    wallet:keyBalances.get(id)?.isError ? undefined : keyBalances.get(id)?.data,
-    id,quota:reading,mode:subscription?'quota':'balance',path:'/codex/environments/'+encodeURIComponent(id)+'/insights',
-  }} status={{
+  return <SessionAccountStatus session={session} phone={phone} id={id} subscription={subscription} status={{
     ...status, value, pointAmount, name:provider.name, plan:codexProviderPlan(provider, quota?.data?.quota),
   }}>
     {!phone && details && provider.auth_mode === 'account' && <SubscriptionCredits id={id} />}
@@ -77,20 +73,19 @@ function ClaudeAccount({session, phone, id, user}: {session:Session; phone?:bool
     return shared ? <CodexAccount id={shared.id} session={session} phone={phone} user={user}/>
       : <SessionAccountStatus session={session} phone={phone}/>;
   }
-  return <SessionAccountStatus session={session} phone={phone} status={status} report={status?.apiKeyId&&query.isPending?undefined:shared?{
-    walletFailed:status?.walletFailed,wallet:status?.keyWallet,id:shared.id,mode:'balance',path:'/codex/environments/'+encodeURIComponent(shared.id)+'/insights',
-  }:{
-    walletFailed:status?.walletFailed,wallet:status?.keyWallet,id,mode:'provider',path:'/claude/environments/'+encodeURIComponent(id)+'/insights',
-  }} />;
+  const accountId = status?.apiKeyId && query.isPending ? undefined : shared?.id ?? id;
+  return <SessionAccountStatus session={session} phone={phone} status={status} id={accountId} />;
 }
 
-function SessionAccountStatus({session, phone, status, report, children}: {session:Session; phone?:boolean; report?:AccountReport; status?:AccountStatus; children?:React.ReactNode}) {
+function SessionAccountStatus({session, phone, status, id, subscription, children}: {
+  session:Session; phone?:boolean; status?:AccountStatus; id?:string; subscription?:boolean; children?:React.ReactNode;
+}) {
   const auth=useQuery<AuthStatus>({queryKey:['auth-status'],queryFn:skipToken});
   const user=auth.data?.user;
   const access=useQuery<MyPermissions>({queryKey:['rbac-me'],queryFn:skipToken});
   const restricted=user?.role==='admin' && (access.isError || !hasPermission(access.data,'agent_api'));
   const name = phone ? status?.name || session.agent_account_label : session.agent_account_label || status?.name;
-  const amount = status?.value?.replace(/^余额 /, '') ?? (report?.mode==='quota'?'—':undefined);
+  const amount = status?.value?.replace(/^余额 /, '') ?? (subscription?'—':undefined);
   const pointLabel = status?.pointAmount && '本轮每点额度预估 ' + status.pointAmount;
   const point = status?.pointAmount && <span>{metricText(status.pointAmount, metricColor('amount',Number(status.pointAmount)))}</span>;
   const desktop = <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 text-ui-11 tabular-nums"
@@ -101,11 +96,16 @@ function SessionAccountStatus({session, phone, status, report, children}: {sessi
     {children}
     <AccountQuotaTime checkedAt={status?.checkedAt} />
   </span>;
-  if (restricted || !name || !report || !user || !amount || amount==='订阅') return !phone && name ? desktop : null;
-  return <AccountRankingButton key={JSON.stringify([report.path,report.mode,user.id,user.role])} name={name}
-    amount={<>{metricText(amount==='暂不可用'?'—':amount,status?.color)}{point && <> ({point})</>}</>}
-    amountLabel={pointLabel ? amount+'，'+pointLabel : amount}
-    account={report} userId={user.id} isAdmin={user.role==='admin'}>{!phone && desktop}</AccountRankingButton>;
+  if (restricted || !name || !id || !user || !amount || amount==='订阅') return !phone && name ? desktop : null;
+  const amountLabel = pointLabel ? amount+'，'+pointLabel : amount;
+  return <>
+    {phone && <span className="phone-account-name" title={name}>{name}</span>}
+    <AnalysisButton key={JSON.stringify([id,user.id,user.role])} scope="platform" account={id} name={name}
+      className={phone?'phone-account':'desktop-account'}
+      label={`${name} 当前会话剩余额度或余额 ${amountLabel}，查看账号用量分析`}>
+      {phone ? <span>{metricText(amount==='暂不可用'?'—':amount,status?.color)}{point && <> ({point})</>}</span> : desktop}
+    </AnalysisButton>
+  </>;
 }
 
 // Launch bindings are opaque and can differ from the account used for billing.
