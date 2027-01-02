@@ -102,7 +102,7 @@ it.each(['claude','codex'] as const)('keeps the %s answer visible under one disc
   expect(header).toHaveAttribute('aria-label','展开进展（2 条）');
   const footer=reply.querySelector('footer')!;
   expect(footer).toHaveTextContent('56s');
-  expect(footer.querySelector('time')).toHaveTextContent(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+  expect(footer.querySelector('time')).toHaveTextContent(/^\d{4}-\d{2}-\d{2} · \d{2}:\d{2}:\d{2}$/);
   expect(header.querySelectorAll('.session-chat-message-statistics')).toHaveLength(0);
   expect(container.querySelectorAll('.session-chat-agent-icon')).toHaveLength(1);
   expect(reply.querySelector('article[data-phase=final]')).toHaveTextContent('Verified');
@@ -113,7 +113,7 @@ it.each(['claude','codex'] as const)('keeps the %s answer visible under one disc
   const last=screen.getByLabelText('进展序号 2').closest('article')!;
   expect(last).toHaveTextContent('Verified');
   expect(last.querySelector('time')).toHaveAttribute('datetime',answer.timestamp);
-  expect(last).toHaveTextContent('Elapsed: 55s');
+  expect(last).toHaveTextContent('55s');
   expect(last.querySelector('.session-chat-message-statistics')).toHaveAttribute('title',expect.stringContaining('Total 300;'));
   expect(footer.querySelector('.session-chat-message-statistics')).toHaveAttribute('title',expect.stringContaining('Total 800;'));
   expect(screen.getByLabelText('进展序号 2').querySelector('svg')?.getAttribute('width'))
@@ -487,19 +487,19 @@ it.each(['claude','codex'] as const)('keeps %s progress on the same clock across
   const emit=(value:unknown)=>act(()=>Socket.latest.emit(value));
   emit(snapshot);
   const heading=container.querySelector('summary.session-chat-progress-toggle')!;
-  expect(heading).toHaveTextContent(/Elapsed: 2m 2[78]s/);
+  expect(heading).toHaveTextContent(/2m 2[78]s/);
   const segment={id:'late',tokens:null,requests:1,tool_calls:1,tool_rounds:1,complete:true,
     start_at:at(-32),last_request_at:at(-5),end_at:null,end_reason:null,elapsed_ms:null};
   const sendStats=(part:unknown,revision:number)=>emit({type:'statistics',native_id:'native',statistics:[
     {...segment,message_id:second.id,sequence:3,turn_id:'turn',segment:part,revision}]});
   sendStats(segment,1);
-  expect(heading).toHaveTextContent(/Elapsed: 2m 2[78]s/);
+  expect(heading).toHaveTextContent(/2m 2[78]s/);
   expect(heading.querySelector('time')).toHaveAttribute('datetime',at(-5));
   expect(heading.querySelector('time')).toHaveAttribute('title',expect.stringContaining('最近一次请求时间'));
-  expect(container.querySelector('.session-chat-progress-pending')).toHaveTextContent(/Elapsed: 2[12]s/);
+  expect(container.querySelector('.session-chat-progress-pending')).toHaveTextContent(/2[12]s/);
   sendStats({...segment,end_reason:'interrupted',end_at:at(0),elapsed_ms:32000},2);
   emit({...snapshot,busy:false,stage:'idle',activities:[]});
-  expect(heading).toHaveTextContent('Elapsed: 2m 28s');
+  expect(heading).toHaveTextContent('2m 28s');
   expect(heading).toHaveTextContent('Interrupted');
 });
 

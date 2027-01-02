@@ -2,7 +2,7 @@ import type {ReactNode} from 'react';
 import type {AgentDescriptor} from '../lib/agents';
 import {Circle,Loader2,SquareTerminal} from 'lucide-react';
 import type {ConversationStatistics,ConversationUsageUpdate} from '../lib/api';
-import {elapsedBetween,formatConversationTimestamp,formatElapsedEnglish} from '../lib/conversation-timing';
+import {compactTimestamp,elapsedBetween,formatConversationTimestamp,formatElapsedEnglish} from '../lib/conversation-timing';
 import {ConversationCardSummary} from './ConversationCard';
 import {ConversationStatisticsLabel} from './ConversationStatisticsLabel';
 import {englishActivity,type ConversationActivity} from './ConversationActivityLine';
@@ -28,8 +28,8 @@ export function ConversationProgressPending({agent,number,tool,onOpenTool,toolOp
   return <div className="session-chat-progress-entry session-chat-progress-pending" data-active="true" role="status" aria-label={`正在执行的进展 ${number}`}>
     <ProgressMarker agent={agent} number={number}/>
     <div className="session-chat-metadata-row"><span className="session-chat-message-meta">
-      {startedAt&&Number.isFinite(Date.parse(startedAt))?<time dateTime={startedAt} title="Progress start time; this update is still running">{formatConversationTimestamp(startedAt)}</time>:<span>Time pending</span>}
-      {showStatistics&&elapsed!==null&&<span className="session-chat-message-duration" data-hours={elapsed>=3600000} data-minutes={elapsed>=60000} title="Elapsed time since this progress update started">Elapsed: {formatElapsedEnglish(elapsed)}</span>}
+      {startedAt&&Number.isFinite(Date.parse(startedAt))?<time dateTime={startedAt} title="Progress start time; this update is still running">{compactTimestamp(startedAt)}</time>:<span>Time pending</span>}
+      {showStatistics&&elapsed!==null&&<span className="session-chat-message-duration" data-hours={elapsed>=3600000} data-minutes={elapsed>=60000} title="Elapsed time since this progress update started">{formatElapsedEnglish(elapsed)}</span>}
       {showStatistics&&(!statistics?.tokens&&!statistics?.interval?.tokens&&!hasLatestUsage&&!statistics?.requests&&!statistics?.tool_calls
         ? <span className="session-chat-message-statistics">等待用量回执</span>
         : <ConversationStatisticsLabel statistics={statistics} interval/>)}

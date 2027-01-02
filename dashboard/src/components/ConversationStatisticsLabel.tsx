@@ -71,7 +71,7 @@ export function UsageStatisticsLabel({value,description,shared=false,quotaPercen
  });
  const fieldEstimates=costs.some(Boolean)&&!!tokens;
  const fields=[
-  ['total',tokens?.total_tokens,undefined,<>{formatted(tokens?.total_tokens)}{costs.length>0&&<> ({estimate('amount','total')}{quotaText && <> | {quotaLabel}</>})</>}</>],
+  ['total',tokens?.total_tokens,undefined,<>{formatted(tokens?.total_tokens)}{costs.length>0&&<> ({estimate('amount','total')}{collapsible&&hit!==null&&<span className="usage-summary-hit"> | {metricText(hit.toFixed(2)+'%',cacheHitColor(hit))}</span>}{quotaText && <> | {quotaLabel}</>})</>}</>],
   ['input',combinedInput?totalInput:input,combinedInput?'上游未返回缓存明细。':undefined,<>{combinedInput?<>总输入 {formatted(totalInput)}</>:formatted(input)}{!combinedInput&&fieldEstimates&&<> ({estimate('input','uncached input')})</>}</>],
   ['cache',cached,`缓存命中率 ${hitText} · 总输入 ${formatUsageTokens(totalInput)} Token`,<>{formatted(cached)}{(cached!==null||fieldEstimates)&&<> ({fieldEstimates&&estimate('cache','cached input')}{cached!==null&&<>{fieldEstimates&&' | '}<span className="session-chat-cache-hit" {...hint(`Cache hit rate = cached input / input: ${hitText}${!complete?' (recorded requests only)':''}`)}>{metricText(hitText, cacheHitColor(hit))}</span></>})</>}</>],
   ['reasoning',tokens?.reasoning_output_tokens,'已含在输出中，不重复计费。',<>{formatted(tokens?.reasoning_output_tokens,'output')}{fieldEstimates&&<> ({estimate('reasoning','reasoning, included in output')})</>}</>],

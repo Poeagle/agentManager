@@ -49,7 +49,7 @@ for (const revised of [false,true]) test(revised
    await expect(chat.getByText('第一版结论',{exact:true})).toBeVisible();
    await expect(chat.locator('.session-chat-final-step .session-chat-message-statistics')).toHaveAttribute('title',/Total 200;/);
   } else {
-   await expect(finalUsage).toContainText('200 (—)｜130 (—)｜50 (— | 27.78%)｜5 (—)｜20 (—)');
+   await expect(finalUsage).toContainText('200 (— | 27.78%)｜130 (—)｜50 (— | 27.78%)｜5 (—)｜20 (—)');
    await expect(finalUsage).toHaveAttribute('title',/total input 180/);
    await expect(finalUsage).toContainText('1 round | 1 call');
   }

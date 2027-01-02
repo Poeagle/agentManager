@@ -1388,12 +1388,12 @@ describe('conversation send transaction', () => {
     const segment={id:'live-segment',start_at:stamp,end_at:null,end_reason:null,elapsed_ms:null,tokens:{total_tokens:10000,input_tokens:9000,cached_input_tokens:8000,reasoning_output_tokens:100,output_tokens:1000},requests:2,tool_calls:4,tool_rounds:3,complete:false};
     const step={segment_id:segment.id,after_message_id:prior.id,after_sequence:null,start_at:stamp,tokens:{total_tokens:1100,input_tokens:1000,cached_input_tokens:900,reasoning_output_tokens:50,output_tokens:100},requests:1,tool_calls:2,tool_rounds:1,complete:true,shared_messages:1,cost:{unit:'credits',amount:3.21,complete:true}};
     const progress={turn_id:'turn',...segment,segment,step};
-    act(()=>Socket.latest.emit({type:'progress_statistics',native_id:'native',progress}));const pendingStatistics=pending.querySelector('.session-chat-message-statistics')!;expect(pendingStatistics).toHaveTextContent('1.1K (0.13)｜100 (—)｜900 (— | 90%)｜50 (—)｜100 (—)');expect(pendingStatistics).toHaveTextContent('1 round | 2 calls');
+    act(()=>Socket.latest.emit({type:'progress_statistics',native_id:'native',progress}));const pendingStatistics=pending.querySelector('.session-chat-message-statistics')!;expect(pendingStatistics).toHaveTextContent('1.1K (0.13 | 90.00%)｜100 (—)｜900 (— | 90%)｜50 (—)｜100 (—)');expect(pendingStatistics).toHaveTextContent('1 round | 2 calls');
     act(()=>Socket.latest.emit({type:'statistics',native_id:'native',statistics:[{sequence:1,message_id:prior.id,turn_id:'turn',tokens:{total_tokens:200},requests:1,tool_calls:1,tool_rounds:1,complete:true,interval:{tokens:{total_tokens:200},requests:1,tool_calls:1,tool_rounds:1,complete:true,shared_messages:1}}]}));
-    expect(document.querySelector('[data-chat-message-id="prior-step"] .session-chat-message-statistics')).toHaveTextContent('200 (—)｜');expect(pendingStatistics).toHaveTextContent('1.1K (0.13)｜');
+    expect(document.querySelector('[data-chat-message-id="prior-step"] .session-chat-message-statistics')).toHaveTextContent('200 (—)｜');expect(pendingStatistics).toHaveTextContent('1.1K (0.13 | 90.00%)｜');
     const current={id:'streamed-step',role:'assistant',phase:'commentary',turn_id:'turn',text:'Current streamed text',timestamp:stamp,streaming:true};
     act(()=>Socket.latest.emit({type:'snapshot',messages:[prior,current],activities:[tool],busy:true,stage:'answering',turn_id:'turn',started_at:stamp}));
-    const bubble=document.querySelector('[data-chat-message-id="streamed-step"]')!;expect(bubble.querySelector('.session-chat-message-statistics')).toHaveTextContent('1.1K (0.13)｜');expect(bubble.querySelector('time')).toBeNull();
+    const bubble=document.querySelector('[data-chat-message-id="streamed-step"]')!;expect(bubble.querySelector('.session-chat-message-statistics')).toHaveTextContent('1.1K (0.13 | 90.00%)｜');expect(bubble.querySelector('time')).toBeNull();
     act(()=>Socket.latest.emit({type:'progress_statistics',native_id:'native',progress:{...progress,step:{...step,after_message_id:'wrong-boundary',tokens:{total_tokens:999999}}}}));
     expect(bubble.querySelector('.session-chat-message-statistics')).not.toHaveTextContent('1M');
   });
@@ -1451,7 +1451,7 @@ describe('conversation send transaction', () => {
     const timing=screen.getByRole('group',{name:'实时进展计时'});
     expect(timing.closest('.session-chat-composer')).toBeInTheDocument();
     expect(within(timing).getByText('Step 40s')).toHaveAttribute('title','Duration of the most recently completed tool step');
-    expect(within(header).getByText(/^Elapsed: /)).toHaveAttribute('title','Elapsed time for this progress segment');
+    expect(within(header).getByText(/^\d+m \d+s$/)).toHaveAttribute('title','Elapsed time for this progress segment');
     expect(header).not.toHaveTextContent('Step 40s');
     expect(timing).not.toHaveTextContent('Elapsed ');
     expect(timing).toHaveTextContent('unknown: —');
@@ -1461,14 +1461,14 @@ describe('conversation send transaction', () => {
     expect(timing).toHaveTextContent(/waiting: [45]s/);
     const segment={id:'segment-one',start_at:new Date(Date.now()-90000).toISOString(),end_at:null,elapsed_ms:null,end_reason:null,tokens:{total_tokens:392100},requests:1,tool_calls:2,tool_rounds:2,complete:true};
     act(()=>Socket.latest.emit({type:'statistics',native_id:'native',statistics:[{sequence:1,message_id:item.id,turn_id:'turn',tokens:{total_tokens:392100},requests:1,tool_calls:2,tool_rounds:2,complete:true,segment}]}));
-    expect(header).toHaveTextContent(/Elapsed: 1m (29|30)s/);
+    expect(header).toHaveTextContent(/1m (29|30)s/);
     act(()=>Socket.latest.emit({type:'progress_statistics',native_id:'other',progress:{turn_id:'turn',tokens:{total_tokens:999},tool_calls:9,tool_rounds:9,complete:true}}));expect(screen.queryByText(/token: 999/)).not.toBeInTheDocument();
     act(()=>Socket.latest.emit({type:'progress_statistics',native_id:'native',progress:{turn_id:'another-turn',tokens:{total_tokens:999},tool_calls:9,tool_rounds:9,complete:true,segment:{...segment,tokens:{total_tokens:999}}}}));expect(header.querySelector('.session-chat-message-statistics')).toHaveTextContent('392.1K (—)｜');expect(header).not.toHaveTextContent('999');
     act(()=>Socket.latest.emit({type:'progress_statistics',native_id:'native',progress:{turn_id:'turn',tokens:{total_tokens:400000},tool_calls:3,tool_rounds:2,complete:true,segment:{...segment,tokens:{total_tokens:400000},tool_calls:3}}}));await waitFor(()=>expect(header.querySelector('.session-chat-message-statistics')).toHaveTextContent('400K (—)｜—｜—｜—｜— · 1 round | 3 calls'));
     const ended={...segment,end_at:new Date().toISOString(),elapsed_ms:90000,end_reason:'interrupted',tokens:{total_tokens:400000},tool_calls:3};
     act(()=>Socket.latest.emit({type:'statistics',native_id:'native',statistics:[{sequence:1,message_id:item.id,turn_id:'turn',tokens:{total_tokens:400000},requests:1,tool_calls:3,tool_rounds:2,complete:true,segment:ended}]}));
     act(()=>Socket.latest.emit({type:'snapshot',messages:[item],busy:false,stage:'idle',turn_id:'turn'}));
-    expect(header.querySelector('.session-chat-message-statistics')).toHaveTextContent('400K (—)｜—｜—｜—｜— · 1 round | 3 calls');expect(header).toHaveTextContent('Elapsed: 1m 30s');expect(header).toHaveTextContent('Interrupted');expect(screen.queryByRole('group',{name:'实时进展计时'})).not.toBeInTheDocument();
+    expect(header.querySelector('.session-chat-message-statistics')).toHaveTextContent('400K (—)｜—｜—｜—｜— · 1 round | 3 calls');expect(header).toHaveTextContent('1m 30s');expect(header).toHaveTextContent('Interrupted');expect(screen.queryByRole('group',{name:'实时进展计时'})).not.toBeInTheDocument();
   });
   it('reconciles an executing Item and its Progress before and after the Item settles',async()=>{
     await mount();
@@ -1521,7 +1521,7 @@ describe('conversation send transaction', () => {
     expect(header.querySelector('.session-chat-message-statistics')).toBeNull();
     expect(footer.querySelector('.session-chat-message-statistics')).toHaveTextContent('97.4K (—)｜—｜—｜—｜— · 2 rounds | 4 calls');
     const last=header.closest('section')!.querySelector('article[data-phase=final]')!;
-    expect(last).toHaveTextContent('Elapsed: 55s');
+    expect(last).toHaveTextContent('55s');
     expect(last.querySelector('.session-chat-final-step')).not.toHaveTextContent('97.4K');
     expect(last.querySelector('.conversation-markdown')!.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(footer).toHaveTextContent('1m 0s');
@@ -1544,7 +1544,7 @@ describe('conversation send transaction', () => {
     const stats=[{sequence:1,message_id:first.id,turn_id:'turn',...firstPart,segment:firstPart},{sequence:2,message_id:second.id,turn_id:'turn',...secondPart,segment:secondPart}];
     vi.mocked(api.agent.conversation).mockResolvedValue({...existing,messages:[first,followup,second],statistics:stats} as unknown as ConversationPage);
     await mount();const headers=(await screen.findAllByRole('img',{name:'Progress',exact:true})).map(node=>node.closest('summary')!);
-    expect(headers[0].querySelector('.session-chat-message-statistics')).toHaveTextContent('1K (—)｜—｜—｜—｜— · 1 round | 2 calls');expect(headers[0]).toHaveTextContent('Elapsed: 10s');
+    expect(headers[0].querySelector('.session-chat-message-statistics')).toHaveTextContent('1K (—)｜—｜—｜—｜— · 1 round | 2 calls');expect(headers[0]).toHaveTextContent('10s');
     expect(headers[1].querySelector('.session-chat-message-statistics')).toHaveTextContent('300 (—)｜—｜—｜—｜— · 1 round | 1 call');expect(headers[1]).toHaveTextContent('Interrupted');expect(headers[1]).not.toHaveTextContent('1K');
   });
   it('reloads the baseline instead of dropping older messages when another reader replaced the history generation',async()=>{

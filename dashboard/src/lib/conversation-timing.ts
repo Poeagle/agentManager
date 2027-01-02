@@ -8,6 +8,10 @@ export function formatConversationTimestamp(timestamp: string | null | undefined
   return formatDisplayTimestamp(timestamp);
 }
 
+export function compactTimestamp(timestamp: string | null | undefined) {
+  return formatConversationTimestamp(timestamp).replace(' ', ' · ');
+}
+
 export function elapsedBetween(start: string | null | undefined, end: string | number | null | undefined): number | null {
   if (!start || end == null) return null;
   const from=eventTimeMs(start),to=typeof end==='number'?end:eventTimeMs(end);
@@ -115,6 +119,6 @@ export function conversationTimings(messages: ConversationMessage[]) {
   return result;
 }
 
-export function englishMetadataDuration(label:string){return label.replace('本轮耗时 ','Total time: ').replace('耗时 ','Elapsed: ').replace('距上次更新 ','Since last update: ').replace(/(\d+)时/g,'$1h ').replace(/(\d+)分/g,'$1m ').replace(/(\d+)秒/g,'$1s').trim();}
+export function englishMetadataDuration(label:string){return label.replace(/^(?:本轮耗时|耗时|距上次更新) /,'').replace(/(\d+)时/g,'$1h ').replace(/(\d+)分/g,'$1m ').replace(/(\d+)秒/g,'$1s').trim();}
 export function metadataDurationTitle(phase:ConversationMessage['phase']) {return phase==='final'?'Time from this task’s input or recorded execution start to the answer, including tools and retries.':'Time between native progress updates, including tools and waits; not text-generation time.';}
 export function metadataTimestampTitle(message:ConversationMessage,compact:boolean){return `${compact?'Progress completion time':'Native message time'}: ${formatConversationTimestamp(message.timestamp)} (Beijing time · ${displayTimeZone})`;}

@@ -62,7 +62,7 @@ describe('English message metadata',()=>{
  it('uses the same parentheses for every token count with API currency',()=>{
   const tokens={total_tokens:120,input_tokens:100,cached_input_tokens:60,reasoning_output_tokens:5,output_tokens:20};
   render(<ConversationStatisticsLabel statistics={{...base,tokens,cost:{amount:0.03,unit:'CNY',basis:'api',complete:true,breakdown:{input:0.01,cache:0.002,reasoning:0.001,output:0.018}}}}/>);
-  expect(label()).toHaveTextContent('120 (0.03)｜40 (0.01)｜60 (<0.01 | 60%)｜5 (<0.01)｜20 (0.02)');
+  expect(label()).toHaveTextContent('120 (0.03 | 60.00%)｜40 (0.01)｜60 (<0.01 | 60%)｜5 (<0.01)｜20 (0.02)');
  });
  it('does not split or duplicate a shared model request',()=>{
   render(<ConversationStatisticsLabel interval statistics={{...base,interval:{...interval,shared_messages:2}}}/>);expect(label()).toHaveTextContent('Shared request');expect(label()).toHaveAttribute('title',expect.stringContaining('2 updates share the same model request'));expect(label()).toHaveAttribute('title',expect.stringContaining('200 tokens'));
@@ -76,12 +76,12 @@ describe('English message metadata',()=>{
  it('shows cache hit percentage beside cached input and provides exact counters and pricing in the tooltip',()=>{
   const tokens={total_tokens:10200,input_tokens:10000,cached_input_tokens:9999,reasoning_output_tokens:50,output_tokens:200};
   render(<ConversationStatisticsLabel interval statistics={{...base,interval:{...interval,tokens,cost:{amount:3.21,unit:'credits',complete:true,rate_date:'2026-11-14'}}}}/>);
-  expect(label()).toHaveTextContent('10.2K (0.13)｜1 (—)｜10K (— | 99.99%)｜50 (—)｜200 (—)');expect(screen.getByText(reading('99.99%'))).toHaveAttribute('class','session-chat-cache-hit');expect(label()).toHaveAttribute('title',expect.stringContaining('Input 1 (uncached); Cache 9,999; total input 10,000'));expect(label()).toHaveAttribute('title',expect.stringContaining('included in Output'));
+  expect(label()).toHaveTextContent('10.2K (0.13 | 99.99%)｜1 (—)｜10K (— | 99.99%)｜50 (—)｜200 (—)');expect(screen.getByText(reading('99.99%'))).toHaveAttribute('class','session-chat-cache-hit');expect(label()).toHaveAttribute('title',expect.stringContaining('Input 1 (uncached); Cache 9,999; total input 10,000'));expect(label()).toHaveAttribute('title',expect.stringContaining('included in Output'));
  });
  it('shows the recorded cache rate for incomplete usage when total and output determine input',()=>{
   const tokens={total_tokens:1000,input_tokens:null,cached_input_tokens:800,reasoning_output_tokens:20,output_tokens:100};
   render(<ConversationStatisticsLabel interval statistics={{...base,interval:{...interval,coverage:'partial',reasons:['missing_usage'],complete:false,tokens}}}/>);
-  expect(label()).toHaveTextContent('1K (—)｜100｜800 (88.89%)｜20｜100');
+  expect(label()).toHaveTextContent('1K (— | 88.89%)｜100｜800 (88.89%)｜20｜100');
   expect(label()).toHaveAttribute('title',expect.stringContaining('total input 900; cache hit 88.89%'));
   expect(label()).toHaveAttribute('title',expect.stringContaining('有请求未上报完整用量'));
  });
@@ -93,7 +93,7 @@ describe('English message metadata',()=>{
  it('shows credit breakdown beside each token category',()=>{
   const tokens={total_tokens:1100,input_tokens:1000,cached_input_tokens:900,reasoning_output_tokens:20,output_tokens:100};
   render(<ConversationStatisticsLabel statistics={{...base,tokens,cost:{amount:3,unit:'credits',complete:true,breakdown:{input:1,cache:0.5,reasoning:0.3,output:1.5}}}}/>);
-  expect(label()).toHaveTextContent('1.1K (0.12)｜100 (0.04)｜900 (0.02 | 90%)｜20 (0.01)｜100 (0.06)');
+  expect(label()).toHaveTextContent('1.1K (0.12 | 90.00%)｜100 (0.04)｜900 (0.02 | 90%)｜20 (0.01)｜100 (0.06)');
   expect(document.querySelectorAll('.session-chat-estimated-cost')).toHaveLength(5);
   expect(document.querySelectorAll('.session-chat-estimated-cost--total')).toHaveLength(1);
   expect(screen.getByLabelText('Estimated uncached input (USD)')).not.toHaveClass('session-chat-estimated-cost--total');
@@ -128,17 +128,17 @@ describe('English message metadata',()=>{
   expect(label()).not.toHaveTextContent('等待用量回执');
  });
  it('uses English units and timing tooltips',()=>{
-  expect(englishMetadataDuration('本轮耗时 1时2分3秒')).toBe('Total time: 1h 2m 3s');expect(englishMetadataDuration('耗时 19秒')).toBe('Elapsed: 19s');expect(metadataDurationTitle('commentary')).toMatch(/^Time between/);expect(metadataTimestampTitle({id:'a',role:'assistant',text:'',timestamp:'2026-11-03T01:00:00Z'},true)).toMatch(/^Progress completion time:/);
+  expect(englishMetadataDuration('本轮耗时 1时2分3秒')).toBe('1h 2m 3s');expect(englishMetadataDuration('耗时 19秒')).toBe('19s');expect(metadataDurationTitle('commentary')).toMatch(/^Time between/);expect(metadataTimestampTitle({id:'a',role:'assistant',text:'',timestamp:'2026-11-03T01:00:00Z'},true)).toMatch(/^Progress completion time:/);
  });
 });
 it('updates each token category with its USD-equivalent estimate while a Progress is live',()=>{
  const tokens={total_tokens:1100000,input_tokens:1000000,cached_input_tokens:900000,reasoning_output_tokens:10000,output_tokens:100000};
  const statistics={...base,interval:{...interval,tokens,cost:{amount:1.29,unit:'USD',basis:'public_usd_reference',complete:true,rate_date:'2026-11-22',breakdown:{input:0.2,cache:0.09,reasoning:0.1,output:1}}}};
  const view=render(<ConversationStatisticsLabel interval statistics={statistics}/>);
- expect(label()).toHaveTextContent('1.1M (1.29)｜100K (0.20)｜900K (0.09 | 90%)｜10K (0.10)｜100K (1.00)');
+ expect(label()).toHaveTextContent('1.1M (1.29 | 90.00%)｜100K (0.20)｜900K (0.09 | 90%)｜10K (0.10)｜100K (1.00)');
  expect(label()).toHaveAttribute('title',expect.stringContaining('USD-equivalent estimate based on public model tariffs'));
  view.rerender(<ConversationStatisticsLabel interval statistics={{...statistics,interval:{...statistics.interval,cost:{...statistics.interval.cost,amount:1.58,breakdown:{input:0.3,cache:0.08,reasoning:0.2,output:1.2}}}}}/>);
- expect(label()).toHaveTextContent('1.1M (1.58)｜100K (0.30)｜900K (0.08 | 90%)｜10K (0.20)｜100K (1.20)');
+ expect(label()).toHaveTextContent('1.1M (1.58 | 90.00%)｜100K (0.30)｜900K (0.08 | 90%)｜10K (0.20)｜100K (1.20)');
 });
 
 it('shows each context reading against its own window without capping the percentage or treating segment totals as occupancy',()=>{
@@ -266,4 +266,13 @@ describe('answer price summary',()=>{
   expect(tip.getByRole('row',{name:'缓存 20 — —'})).toBeVisible();
   expect(tip.getByRole('row',{name:'输出 0 6 0'})).toBeVisible();
  });
+});
+
+it('shows a two-decimal cache rate with the compact total only for valid input counters',()=>{
+ const tokens={total_tokens:71800,input_tokens:71000,cached_input_tokens:70290,output_tokens:800};
+ const usage={...base,tokens,cost:{amount:0.01,unit:'USD' as const,basis:'api' as const,complete:true}};
+ const view=render(<ConversationStatisticsLabel statistics={usage}/>);
+ expect(label().querySelector('[data-usage="total"]')).toHaveTextContent('71.8K (0.01 | 99.00%)');
+ view.rerender(<ConversationStatisticsLabel statistics={{...usage,tokens:{...tokens,cached_input_tokens:null}}}/>);
+ expect(label().querySelector('[data-usage="total"]')).toHaveTextContent(/^71.8K \(0.01\)$/);
 });

@@ -17,7 +17,7 @@ it('renders one tool trigger with standard metadata and passes the selected invo
   const metadata=document.querySelector('.session-chat-metadata-row')!;
   expect(metadata).toHaveTextContent('等待用量回执');
   expect(metadata).not.toHaveTextContent('Est. USD');
-  expect(screen.getByText('Elapsed: 12s')).toBeVisible();
+  expect(screen.getByText('12s')).toBeVisible();
   const trigger=screen.getByRole('button',{name:/npm test/});
   expect(trigger).toHaveAttribute('aria-haspopup','dialog');
   expect(screen.queryByText('First output')).not.toBeInTheDocument();
@@ -73,7 +73,7 @@ it('hides unavailable elapsed time instead of displaying an empty timing placeho
  view.rerender(<ConversationProgressPending agent={agent} {...props} startedAt="invalid"/>);
  expect(document.querySelector('.session-chat-message-duration')).toBeNull();
  view.rerender(<ConversationProgressPending agent={agent} {...props} startedAt={startedAt}/>);
- expect(screen.getByText('Elapsed: 12s')).toBeVisible();
+ expect(screen.getByText('12s')).toBeVisible();
 });
 
 it('shows the latest native request token snapshot in the active Item',()=>{

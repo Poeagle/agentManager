@@ -62,7 +62,7 @@ test('chat hides tool logs, sends to the same live session without a terminal',a
   const progress=chat.getByRole('region',{name:'Codex 进展'});await expect(progress).toHaveCount(1);await expect(progress).toContainText('已核对项目结构');
   await expect(progress.getByLabel('进展序号 1')).toBeVisible();await expect(progress.getByLabel('进展序号 2')).toBeVisible();
   await expect(progress.getByLabel('进展完成时间')).toHaveCount(2);
-  for(const time of await chat.locator('time[datetime]:not(footer time)').all())await expect(time).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+  for(const time of await chat.locator('time[datetime]:not(footer time)').all())await expect(time).toHaveText(/^\d{4}-\d{2}-\d{2} · \d{2}:\d{2}:\d{2}$/);
   await page.mouse.move(0,0);
   const answerMeta=progress.locator('.session-chat-final-meta .session-chat-message-meta');
   await expect(answerMeta).toHaveCSS('opacity','1');
@@ -84,7 +84,7 @@ test('chat hides tool logs, sends to the same live session without a terminal',a
   await expect(progress).toContainText('检查已完成。');
   await expect(answerMeta).toContainText('56s');
   const finalStep=progress.locator('.session-chat-final-step .session-chat-message-meta');
-  await expect(finalStep).toContainText('Elapsed: 21s');
+  await expect(finalStep).toContainText('21s');
   await expect(finalStep.locator('.session-chat-message-statistics')).toHaveAttribute('title',/Total 300[;]/);
   const usageX=async (row:typeof progress)=>(await row.locator('.session-chat-message-statistics').boundingBox())!.x;
   expect(await usageX(finalStep)).toBeCloseTo(await usageX(progress.locator('.session-chat-progress-entry').first()),0);

@@ -4,7 +4,7 @@ import {eventTimeMs, formatDisplayTimestamp, displayTimeZone} from '../lib/displ
 import {useState} from 'react';
 import {ChevronRight} from 'lucide-react';
 import { cacheHitColor, type CacheDropFactor, type SessionCacheDrop, type SessionCacheSample } from '../lib/session-metadata';
-import { formatElapsed } from '../lib/conversation-timing';
+import { compactTimestamp, formatElapsed } from '../lib/conversation-timing';
 import { TableFrame, TableStateRow } from './table/DataTable';
 import { formatEstimatedTokenCost } from './estimated-token-cost';
 
@@ -17,11 +17,11 @@ export const factorNames: Record<CacheDropFactor, string> = {
   account: '账号变化', compact: '上下文压缩', input_size: '输入量变化',
 };
 
-export function MetadataTime({at, label='记录时间'}: {at: string | null | undefined; label?:string}) {
+export function MetadataTime({at, label='记录时间', compact=false}: {at: string | null | undefined; label?:string; compact?:boolean}) {
   const zone=displayTimeZone;
   if(!at || !Number.isFinite(eventTimeMs(at))) return <span>时间未知</span>;
   const display=formatDisplayTimestamp(at);
-  return <time dateTime={at} title={`${label} ${display}（${zone}）\n原始时间 ${at}`}>{display}</time>;
+  return <time dateTime={at} title={`${label} ${display}（${zone}）\n原始时间 ${at}`}>{compact?compactTimestamp(at):display}</time>;
 }
 
 function SampleTokens({sample, inline = false}: {sample: SessionCacheSample; inline?: boolean}) {

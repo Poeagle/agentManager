@@ -14,7 +14,7 @@ import { groupConversationProgress, replyAfter, isThinkingOnly, progressThinking
 import { questionReplyDisplayText } from '../lib/conversation-question-reply';
 import { makeConversationQuote, parseConversationQuote, shiftInputOffsets, splitQuotedInput, type ConversationQuote as QuoteData } from '../lib/conversation-quote';
 import { isWaitingConversationInput, type TimelineMessage } from '../lib/conversation-timeline';
-import { englishMetadataDuration, metadataDurationTitle, metadataTimestampTitle, completionTime, progressTiming, conversationTimings, elapsedBetween, formatConversationTimestamp, formatElapsedEnglish } from '../lib/conversation-timing';
+import { compactTimestamp, englishMetadataDuration, metadataDurationTitle, metadataTimestampTitle, completionTime, progressTiming, conversationTimings, elapsedBetween, formatConversationTimestamp, formatElapsedEnglish } from '../lib/conversation-timing';
 import { displayTimeZone } from '../lib/display-clock';
 import { AgentIcon } from './AgentIcon';
 import { AiMessageImages } from './AiMessageImages';
@@ -59,11 +59,11 @@ function FinalStepMetadata({message,previousStep}: {message:ConversationMessage;
   return <div className="session-chat-metadata-row session-chat-final-step">
     <span className="session-chat-message-meta">
       {completedAt && Number.isFinite(Date.parse(completedAt))
-        ? <time dateTime={completedAt} aria-label="最终答复完成时间">{formatConversationTimestamp(completedAt)}</time>
+        ? <time dateTime={completedAt} aria-label="最终答复完成时间">{compactTimestamp(completedAt)}</time>
         : <span className="session-chat-timestamp">Time pending</span>}
       <span className="session-chat-message-duration" data-hours={elapsed!=null && elapsed>=3600000}
         data-minutes={elapsed!=null && elapsed>=60000} title="Time from the last progress update to the final answer, including tools and waits.">
-        Elapsed: {elapsed===null?'—':formatElapsedEnglish(elapsed)}
+        {elapsed===null?'—':formatElapsedEnglish(elapsed)}
       </span>
       {/* Legacy snapshots contain only the total shown in the header. */}
       {stats?.interval ? <ConversationStatisticsLabel interval statistics={stats}/>
@@ -153,10 +153,10 @@ function StepStatus({count,active,final}: {count?:number;active:boolean;final?:b
 function ProgressSummary({agent,agentName,count,active,timestamp,timestampLabel,progress,progressScope='total',completed,interrupted,elapsedMs,showStatistics=true}:ProgressSummaryProps) {
   return <span className="session-chat-reply-info">
     <MessageIdentity agent={agent} agentName={agentName}/>
-    {showStatistics&&timestamp&&<span className="session-chat-timestamp" aria-label="进展时间"><MetadataTime at={timestamp} label={timestampLabel}/></span>}
+    {showStatistics&&timestamp&&<span className="session-chat-timestamp" aria-label="进展时间"><MetadataTime compact at={timestamp} label={timestampLabel}/></span>}
     {showStatistics&&(elapsedMs!=null
-      ? <time className="session-chat-progress-time" data-hours={elapsedMs>=3600000} data-minutes={elapsedMs>=60000} title="Elapsed time for this progress segment">Elapsed: {formatElapsedEnglish(elapsedMs)}</time>
-      : progressScope==='segment'&&<span className="session-chat-progress-time" title="Segment timing is unavailable">Elapsed: —</span>)}
+      ? <time className="session-chat-progress-time" data-hours={elapsedMs>=3600000} data-minutes={elapsedMs>=60000} title="Elapsed time for this progress segment">{formatElapsedEnglish(elapsedMs)}</time>
+      : progressScope==='segment'&&<span className="session-chat-progress-time" title="Segment timing is unavailable">—</span>)}
     <span className="session-chat-progress-usage">
       {showStatistics&&(progress||progressScope==='segment')&&<ConversationStatisticsLabel progress interval={!!progress&&!('segment' in progress)} statistics={progress?{...progress,sequence:0}:null}/>}
       {!active && (interrupted||completed) && <span>{interrupted?'Interrupted':'Completed'}</span>}
@@ -351,7 +351,7 @@ export const ConversationBubble = memo(function ConversationBubble({
     />
   );
   // User messages keep their timestamp in the full-message dialog.
-  const dateTime = message.role !== 'user' && observedAt && Number.isFinite(Date.parse(observedAt)) ? formatConversationTimestamp(observedAt) : null;
+  const dateTime = message.role !== 'user' && observedAt && Number.isFinite(Date.parse(observedAt)) ? compactTimestamp(observedAt) : null;
   const timestamp = observedAt && dateTime ? (
     <time className={isFinal?'session-chat-timestamp':undefined}
       aria-label={compact ? '进展完成时间' : undefined}
@@ -386,7 +386,7 @@ export const ConversationBubble = memo(function ConversationBubble({
         className="session-chat-message-duration" data-hours={/\d时/.test(durationLabel)} data-minutes={/\d分/.test(durationLabel)}
         title={metadataDurationTitle(message.phase)}
       >
-        {englishMetadataDuration(isFinal ? durationLabel.replace(/^本轮耗时 /, "") : durationLabel)}
+        {englishMetadataDuration(durationLabel)}
       </span>
     )}
     {message.role==='user'&&<InputDeliveryStatus message={message}/>}

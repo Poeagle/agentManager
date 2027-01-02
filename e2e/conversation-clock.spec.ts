@@ -20,11 +20,16 @@ test('progress uses Beijing time across reload, shows completion metadata and al
  try{
   await page.clock.setFixedTime(new Date(Date.parse(end)+skew));
   await page.route('**/api/settings',async route=>{const response=await route.fetch();const json=await response.json();if(route.request().method()==='GET')json.server_time=Date.parse(end);await route.fulfill({response,json});});
-  await page.goto('/');const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true}),time=chat.getByLabel('进展完成时间').first();await expect(time).toHaveText('2026-11-03 15:01:45');await expect(time).toHaveAttribute('datetime',end);
-  await page.reload();await expect(time).toHaveText('2026-11-03 15:01:45');await expect(time).toHaveAttribute('title',/Asia\/Shanghai/);
+  await page.goto('/');const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true}),time=chat.getByLabel('进展完成时间').first();await expect(time).toHaveText('2026-11-03 · 15:01:45');await expect(time).toHaveAttribute('datetime',end);
+  await page.reload();await expect(time).toHaveText('2026-11-03 · 15:01:45');await expect(time).toHaveAttribute('title',/Asia\/Shanghai/);
   const summaryTime=chat.getByLabel('进展时间').locator('time');
-  await expect(summaryTime).toHaveText('2026-11-03 15:01:45');
+  await expect(summaryTime).toHaveText('2026-11-03 · 15:01:45');
   await expect(summaryTime).toHaveAttribute('datetime',end);
+  const step=chat.locator('.session-chat-progress-entry').first();
+  await expect(step).not.toContainText('Elapsed:');
+  for(const field of ['.session-chat-message-duration','.conversation-usage-slot']){
+    expect(await step.locator(field).evaluate(node=>getComputedStyle(node,'::before').content)).toBe('"·"');
+  }
   await expect(summaryTime).toHaveAttribute('title',/Asia\/Shanghai/);
   const user=chat.locator('.session-chat-message.user').first();
   await expect(user.locator('time')).toHaveCount(0);
@@ -39,15 +44,15 @@ test('progress uses Beijing time across reload, shows completion metadata and al
   const elapsed = chat.locator('summary .session-chat-progress-time');
   const duration = (Date.parse(end) - Date.parse(start)) / 1000;
   await expect.poll(() => elapsed.evaluate((node, duration) => {
-    const match = /^Elapsed: (\d+)m (\d+)s$/.exec(node.textContent ?? '');
+    const match = /^(\d+)m (\d+)s$/.exec(node.textContent ?? '');
     if (!match) return false;
     const seconds = Number(match[1]) * 60 + Number(match[2]);
     return seconds >= duration && seconds <= duration + Math.floor(performance.now() / 1000);
   }, duration)).toBe(true);
-  await expect(chat.locator('.session-chat-progress-entry .session-chat-message-duration')).toHaveText('Elapsed: 1m 45s');
+  await expect(chat.locator('.session-chat-progress-entry .session-chat-message-duration')).toHaveText('1m 45s');
   const message={id:'live-time',role:'assistant',phase:'commentary',turn_id:'turn',text:'正在输出的进展内容',streaming:true,timestamp:start,statistics:{complete:false,requests:1,tool_calls:2,tool_rounds:1,tokens:{total_tokens:500}}};
   push({type:'snapshot',messages:[message],busy:true,stage:'answering',turn_id:'turn'});const live=chat.locator('[data-chat-message-id="live-time"]');await expect(live).toContainText('正在输出');await expect(live.locator('time')).toHaveCount(0);await expect(live.locator('.session-chat-message-statistics')).toContainText('≥500');await chat.getByLabel('收起进展（2 条）').click();await expect(live).toBeHidden();
-  push({type:'snapshot',messages:[{...message,streaming:false,timestamp:'2026-11-03T07:01:50Z',text:'进展已经完整输出。'}],busy:true,stage:'tools',turn_id:'turn'});await expect(live).toBeHidden();await chat.getByLabel('展开进展（2 条）').click();await expect(live.getByLabel('进展完成时间')).toHaveText('2026-11-03 15:01:50');await expect(live.locator('.session-chat-message-statistics')).toContainText('≥1 round | ≥2 calls');await expect(live.locator('.session-chat-message-duration')).toHaveText('Elapsed: 5s');
+  push({type:'snapshot',messages:[{...message,streaming:false,timestamp:'2026-11-03T07:01:50Z',text:'进展已经完整输出。'}],busy:true,stage:'tools',turn_id:'turn'});await expect(live).toBeHidden();await chat.getByLabel('展开进展（2 条）').click();await expect(live.getByLabel('进展完成时间')).toHaveText('2026-11-03 · 15:01:50');await expect(live.locator('.session-chat-message-statistics')).toContainText('≥1 round | ≥2 calls');await expect(live.locator('.session-chat-message-duration')).toHaveText('5s');
   const alignment=await live.evaluate(node=>{
     const icon=node.parentElement!.querySelector('.session-chat-progress-marker svg')!.getBoundingClientRect();
     const time=node.querySelector('.session-chat-metadata-row time')!.getBoundingClientRect();

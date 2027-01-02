@@ -96,7 +96,7 @@ test('live progress owns tool updates and result previews while public history s
     }
   };
   await checkColumns();
-  await expectElapsed(heading,/Elapsed: (\d+)m (\d+)s/,now-180000);
+  await expectElapsed(heading,/(\d+)m (\d+)s/,now-180000);
   const usage=(await heading.locator('.session-chat-message-statistics').boundingBox())!;
   const steps=(await heading.locator('.session-chat-progress-count').boundingBox())!;
   const spinner=(await heading.getByRole('img',{name:'In progress'}).boundingBox())!;
@@ -129,7 +129,7 @@ test('live progress owns tool updates and result previews while public history s
     .toHaveCSS('color', 'rgb(22, 163, 74)');
   await progress.screenshot({path:testInfo.outputPath('progress-colors.png')});
   await expect(ticker).toContainText('Run command · npm run build');await expect(chat.locator('.session-chat-progress-toggle')).not.toContainText(/npm run build|calling:/);
-  await expect(chat.locator('.session-chat-progress-entry').getByText('Elapsed: 1m 46s',{exact:true})).toBeVisible();
+  await expect(chat.locator('.session-chat-progress-entry').getByText('1m 46s',{exact:true})).toBeVisible();
   await expect(timing).not.toContainText('npm run build');
   const long='调用工具 · tools / exec_command · '+Array.from({length:18},()=> '本轮实时工具活动').join(' ');
   push?.(frame([activity('one','运行命令 · npm run build'),activity('two',long)]));
