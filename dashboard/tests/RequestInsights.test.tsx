@@ -102,7 +102,7 @@ it('locks the daily entry to Beijing today without a date picker', async () => {
     midnight(clock('Asia/Shanghai')(Number(q.get('until')) - 1).slice(0, 10), 'Asia/Shanghai'),
   );
 });
-it('keeps global filters selectable, retains the active grouping on single and multi selection', async () => {
+it('hides a picker-locked grouping until a second model is selected', async () => {
   const dims = await open({ scope: 'platform' });
   expect(dims.getByRole('button', { name: 'Provider' })).toBeVisible();
   fireEvent.click(dims.getByRole('button', { name: '模型' }));
@@ -111,7 +111,7 @@ it('keeps global filters selectable, retains the active grouping on single and m
     fireEvent.click(screen.getByRole('button',{name:'应用'}));
   await waitFor(() => expect(requests.at(-1)?.get('model')).toBe('A'));
   expect(requests.at(-1)?.has('group')).toBe(false);
-  expect(screen.getByRole('button',{name:'模型',exact:true})).toBeVisible();
+  await waitFor(() => expect(screen.queryByRole('button',{name:'模型',exact:true})).toBeNull());
   fireEvent.click(screen.getByRole('button',{name:'模型筛选'}));
   fireEvent.click(screen.getByLabelText('B'));
   fireEvent.click(screen.getByRole('button',{name:'应用'}));

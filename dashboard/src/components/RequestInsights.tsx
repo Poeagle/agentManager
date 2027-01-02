@@ -786,13 +786,15 @@ export function RequestInsights({
       : { from: '', to: '', rolling: true };
   });
   const [initialPeriod] = useState(period);
+  // Keep the active checkbox list open after the first click so a second row can be picked.
+  const [rowSelection, setRowSelection] = useState<Dimension>();
   const [undo, setUndo] = useState<
-    Array<{ filters: Filters; zoom?: Bounds; period: typeof period; now: number }>
+    Array<{ filters: Filters; rowSelection?: Dimension; zoom?: Bounds; period: typeof period; now: number }>
   >([]);
   const [notice, setNotice] = useState('');
   function remember() {
     setNotice('');
-    setUndo((old) => [...old.slice(-19), { filters, zoom, period, now }]);
+    setUndo((old) => [...old.slice(-19), { filters, rowSelection, zoom, period, now }]);
   }
   function restore() {
     const last = undo.at(-1);
@@ -800,6 +802,7 @@ export function RequestInsights({
     reset();
     setNotice('');
     setFilters(last.filters);
+    setRowSelection(last.rowSelection);
     setPeriod(last.period);
     setZoom(last.zoom);
     tick(last.now);
@@ -809,6 +812,7 @@ export function RequestInsights({
     remember();
     reset();
     setFilters(fixed?.filters ?? {});
+    setRowSelection(undefined);
     setZoom(undefined);
     setPeriod(initialPeriod);
   }
@@ -958,7 +962,7 @@ export function RequestInsights({
     window.addEventListener('keydown', escape, true);
     return () => window.removeEventListener('keydown', escape, true);
   }, [zoom]);
-  function apply(f: Filters) {
+  function apply(f: Filters, row?: Dimension) {
     if (!withinLimit(f)) {
       setNotice('单项最多选 100 个，筛选内容过长时请减少选择');
       return;
@@ -969,6 +973,7 @@ export function RequestInsights({
     remember();
     reset();
     setFilters(f);
+    setRowSelection(row);
   }
   function dates(from: string, to: string, rolling: boolean) {
     remember();
@@ -989,6 +994,7 @@ export function RequestInsights({
   dimensions.push('engine');
   const selectable = dimensions.filter((k) => !locked[k]);
   const options = selectable.filter((key) => {
+    if (filters[key]?.length === 1 && key !== rowSelection) return false;
     return (
       key === group ||
       !!filters[key]?.length ||
@@ -1263,7 +1269,7 @@ export function RequestInsights({
               report={report}
               group={displayed}
               filters={filters}
-              apply={apply}
+              apply={(f) => apply(f, selectedGroup.current)}
               options={['time', ...options]}
               changeGroup={(k) => {
                 selectedGroup.current = k;
