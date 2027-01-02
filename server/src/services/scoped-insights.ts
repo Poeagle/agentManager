@@ -78,9 +78,9 @@ function keyWindows() {
 }
 
 // Receipt attribution alone does not grant access to a tab or its saved label.
-export function insightAgents(facts: Fact[], viewer?: string) {
+export function insightAgents(facts: Fact[], viewer?: string, known?: Set<string>) {
   const agents: Record<string, string> = Object.create(null);
-  const ids = [...new Set(facts.map((f) => f.agent).filter(Boolean))];
+  const ids = known ? [...known] : [...new Set(facts.map((f) => f.agent).filter(Boolean))];
   if (!viewer || !ids.length) return { agents, accessibleAgents: [] };
   const sessions = getDb()
     .prepare(
@@ -452,8 +452,15 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
     facts.sort((a, b) => b.at - a.at);
     facts.length = cap;
   }
-  const ids = (field: 'agent' | 'project' | 'user') =>
-    JSON.stringify([...new Set(facts.map((f) => f[field]).filter(Boolean))]);
+  const distinct = { agent: new Set<string>(), project: new Set<string>(), user: new Set<string>() };
+  const used = new Set<string>();
+  for (const f of facts) {
+    if (f.agent) distinct.agent.add(f.agent);
+    if (f.project) distinct.project.add(f.project);
+    if (f.user) distinct.user.add(f.user);
+    if (f.account) used.add(f.account);
+  }
+  const ids = (field: keyof typeof distinct) => JSON.stringify([...distinct[field]]);
   const labels = (sql: string, field: 'agent' | 'project' | 'user') =>
     Object.fromEntries(
       (db.prepare(sql).all(ids(field)) as { id: string; name: string }[]).map((r) => [r.id, r.name]),
@@ -462,20 +469,20 @@ export function scopedReceipts(q: InsightQuery, { viewer, context }: InsightAcce
     ...labels('SELECT id,name FROM projects WHERE id IN (SELECT value FROM json_each(?))', 'project'),
     'virtual:superAgent': 'superAgent',
   };
-  const { agents, accessibleAgents } = insightAgents(facts, viewer);
+  const { agents, accessibleAgents } = insightAgents(facts, viewer, distinct.agent);
   names.agent = agents;
   if (global)
     names.user = labels(
       'SELECT id,username name FROM users WHERE id IN (SELECT value FROM json_each(?))',
       'user',
     );
-  const used = new Set(facts.map((f) => f.account));
   names.account = Object.fromEntries(engines.filter((e) => used.has(e.id)).map((e) => [e.id, e.name]));
-  for (const f of facts) {
-    if (!global && f.agent && !tab && !Object.hasOwn(names.agent!, f.agent) && !channels.has(f.agent))
-      f.agent = undefined;
-    if (f.agent && channels.has(f.agent)) names.agent![f.agent] = channels.get(f.agent)!;
-    if (q.account && f.account === (groups.get(q.account) ?? q.account)) f.account = q.account;
-  }
+  for (const id of distinct.agent) if (channels.has(id)) names.agent[id] = channels.get(id)!;
+  const alias = q.account && groups.get(q.account);
+  if ((!global && !tab) || alias)
+    for (const f of facts) {
+      if (!global && f.agent && !tab && !Object.hasOwn(names.agent, f.agent)) f.agent = undefined;
+      if (alias && f.account === alias) f.account = q.account;
+    }
   return { keys, names, facts, partial: partial || incomplete, accessibleAgents };
 }

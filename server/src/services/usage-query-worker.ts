@@ -96,7 +96,14 @@ const read=db.transaction(({id,query}:UsageRequest):UsageReply=>{
 });
 
 parentPort!.on('message',(request:UsageRequest)=>{
-  try { parentPort!.postMessage(read(request)); }
+  try {
+    const reply=read(request);
+    // Release the SQLite snapshot before serializing. A large nested report
+    // crosses the worker boundary once, without cloning thousands of JS objects.
+    if(request.query.kind==='insights' && request.query.params.breakdowns && reply.result?.kind==='insights')
+      reply.result.data=JSON.stringify(reply.result.data);
+    parentPort!.postMessage(reply);
+  }
   catch(error){
     console.error('Usage query failed',request.query.kind,(error as NodeJS.ErrnoException).code);
     parentPort!.postMessage({id:request.id});

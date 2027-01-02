@@ -16,7 +16,7 @@ type Query = {kind:'warm';now:number} | {kind:'insights';params:InsightQuery;vie
   | {kind:'list';tabs:Tab[]}
   | {kind:'report';tab:Tab;params:TabUsageReportQuery}
   | {kind:'tab';tab:Tab};
-type Result = {kind:'warm'} | {kind:'insights';data:InsightReport} | {kind:'list';data:ReturnType<typeof readSessionListUsage>} | {kind:'report';data:UsageReportPage|null}
+type Result = {kind:'warm'} | {kind:'insights';data:InsightReport|string} | {kind:'list';data:ReturnType<typeof readSessionListUsage>} | {kind:'report';data:UsageReportPage|null}
   | {kind:'daily';data:DailySnapshot;access:string|null} | {kind:'tab';data:ReturnType<typeof readTabUsage>};
 export type UsageRequest = {id:number;query:Query};
 export type UsageReply = {id:number;result?:Result};

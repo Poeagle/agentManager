@@ -1,5 +1,10 @@
 import { it, expect } from 'vitest';
-import { assignInsightQuota, parseInsights, summarizeInsights, type Fact } from '../src/services/request-insights.js';
+import {
+  assignInsightQuota,
+  parseInsights,
+  summarizeInsights,
+  type Fact,
+} from '../src/services/request-insights.js';
 const query = parseInsights({ from: '1000', until: '61000', interval: 'request' })!;
 function row(at: number, t: number): Fact {
   return {
@@ -285,15 +290,85 @@ it('uses the full account period before filters and distinguishes partial, missi
     { ...row(3000, 20), account: 'a', model: 'two' },
     { ...row(4000, 20), account: 'api', model: 'other' },
   ];
-  assignInsightQuota(facts, { revision: 1, priceVersion: 'fixture', accounts: new Map([['a', { through: 2500, amount:1.2, points:5 }]]) });
+  assignInsightQuota(facts, {
+    revision: 1,
+    priceVersion: 'fixture',
+    accounts: new Map([['a', { through: 2500, amount: 1.2, points: 5 }]]),
+  });
   const report = summarizeInsights({ ...query, group: 'model' }, [], facts);
   expect(report.summary).toMatchObject({ weeklyQuota: 1, weeklyQuotaPartial: true });
-  expect(report.points.map(p => p.weeklyQuota)).toEqual([0.5, 0.5, null, undefined]);
-  expect(report.groups.find(g => g.id === 'two')).toMatchObject({ weeklyQuota: 0.5, weeklyQuotaPartial: true });
+  expect(report.points.map((p) => p.weeklyQuota)).toEqual([0.5, 0.5, null, undefined]);
+  expect(report.groups.find((g) => g.id === 'two')).toMatchObject({
+    weeklyQuota: 0.5,
+    weeklyQuotaPartial: true,
+  });
   const filtered = summarizeInsights({ ...query, model: 'one', interval: 'minute' }, [], facts);
   expect(filtered.summary.weeklyQuota).toBe(0.5);
   expect(filtered.rows[0].weeklyQuota).toBe(0.5);
   expect(filtered.summary.weeklyQuotaPartial).toBeUndefined();
-  const multi=summarizeInsights(query,[],[facts[0],{...facts[1],account:'b'}]);
-  expect(multi.summary).toMatchObject({weeklyQuota:null,weeklyQuotaMixed:true});
+  const multi = summarizeInsights(query, [], [facts[0], { ...facts[1], account: 'b' }]);
+  expect(multi.summary).toMatchObject({ weeklyQuota: null, weeklyQuotaMixed: true });
+});
+
+it('bundles exact independent rankings for a period including omitted calls and sampled requests', () => {
+  const facts = Array.from({ length: 5100 }, (_, i) => ({
+    ...row(1000 + i, 30),
+    agent: 't' + (i % 5),
+    user: 'u' + (i % 3),
+    model: 'm' + (i % 2),
+    session: 's' + (i % 7),
+  }));
+  const params = parseInsights({
+    scope: 'platform',
+    from: 1000,
+    until: 61000,
+    interval: 'request',
+    breakdowns: '1',
+  });
+  expect(params).toBeTruthy();
+  const result = summarizeInsights(params!, [], facts);
+  expect(result.limited).toBe(true);
+  for (const group of ['user', 'agent', 'model', 'session'] as const) {
+    const single = summarizeInsights({ ...query, scope: 'platform', group }, [], facts);
+    expect(result.breakdowns?.[group]?.groups).toEqual(single.groups);
+  }
+  expect(parseInsights({ breakdowns: '2' })).toBeNull();
+});
+
+it('preserves aggregate denominators, request pages, duplicate timestamps and incomplete evidence in grouped reports', () => {
+  const facts: Fact[] = Array.from({ length: 240 }, (_, i) => ({
+    ...row(1000 + Math.floor(i / 2), 10 + i),
+    id: String(i),
+    timing: undefined,
+    account: 'one',
+    weeklyQuota: i % 7 === 0 ? null : 0.125,
+    project: i < 180 ? 'p' : 'q',
+    user: 'viewer',
+    engine: 'engine',
+    cost: { unit: 'USD', amount: 0.125 },
+    tools: i % 3 === 0 ? 1 : undefined,
+  }));
+  facts.push({ ...row(3400, 2), settled: true, requests: 3 });
+  const base = { ...query, scope: 'platform' as const, limit: 90, page: 2 };
+  const bundled = summarizeInsights({ ...base, interval: 'day', breakdowns: true }, [], facts);
+  const calls = summarizeInsights(base, [], facts);
+  const projection = bundled.requestSeries!;
+  expect(projection).toMatchObject({
+    rows: calls.rows,
+    count: calls.count,
+    page: calls.page,
+    partial: calls.partial,
+    unplaced: calls.unplaced,
+    omittedRequests: calls.omittedRequests,
+    limited: calls.limited,
+  });
+  expect(projection.points).toEqual(calls.points);
+  for (const group of ['user', 'agent', 'project', 'session', 'account'] as const) {
+    const one = summarizeInsights({ ...base, interval: 'day', group }, [], facts);
+    if (!one.options[group]?.length) continue;
+    expect(bundled.breakdowns?.[group]?.groups).toEqual(one.groups);
+    expect(projection.ids[group]).toHaveLength(calls.points.length);
+  }
+  expect(parseInsights({ breakdowns: '1', group: 'user' })).toBeNull();
+  expect(parseInsights({ breakdowns: '1', scope: 'tab', agent: 'tab', timeline: '1' })).toBeNull();
 });

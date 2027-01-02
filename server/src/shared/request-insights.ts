@@ -20,9 +20,22 @@ export type Facet = (typeof facets)[number];
 export const scopes = ['upstream', 'platform', 'mine', 'tab'] as const;
 export type Scope = (typeof scopes)[number];
 export type Group = Facet | 'key' | 'upstream';
+export const reportDimensions = [
+  'model',
+  'project',
+  'agent',
+  'account',
+  'engine',
+  'session',
+  'key',
+  'upstream',
+  'user',
+  'origin',
+] as const satisfies readonly Group[];
 export type InsightQuery = Partial<Record<Facet, string>> & {
   scope: Scope;
   timeline?: true;
+  breakdowns?: true;
   multi?: Partial<Record<Group, string[]>>;
   group?: Group;
   key?: string;
@@ -104,6 +117,24 @@ export interface InsightRow extends Partial<Record<Facet, string>>, InsightMetri
 }
 export interface InsightReport {
   timeline?: AgentTimeline;
+  /** Same filtered period. Only observed requests appear in this projection. */
+  requestSeries?: Pick<
+    InsightReport,
+    'points' | 'rows' | 'count' | 'page' | 'unplaced' | 'omittedRequests' | 'partial' | 'limited'
+  > & {
+    ids: Partial<Record<Group, string[]>>;
+  };
+  breakdowns?: Partial<
+    Record<
+      Group,
+      {
+        groups: InsightReport['groups'];
+        moreGroups: boolean;
+        /** One id reuses point metrics. Multiple contributors have an independent ranking. */
+        points: Array<string | { groups: InsightReport['groups']; moreGroups: boolean }>;
+      }
+    >
+  >;
   accessibleAgents?: string[];
   timezone: string;
   interval: Exclude<Interval, 'auto'>;

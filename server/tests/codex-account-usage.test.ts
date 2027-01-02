@@ -1338,8 +1338,8 @@ it('matches account receipts only by scoped request identity; a reused ID cannot
  const db=getDb(), start=Date.parse('2026-02-02'),id=usageRequestKey('r')!;
  const add=db.prepare(`INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,model,tokens,at) VALUES(?,?,'2026-02-02','/home/cli/work','gpt-6.1-sol',?,?)`);
  for(const account of ['native','account:second'])add.run(account,id,JSON.stringify({_session:'same',_turn:'turn-'+account,input_tokens:12,cached_input_tokens:10,output_tokens:2,total_tokens:14}),new Date(start).toISOString());
- const platform={id:'one',at:start,key:'',requests:1,account:'native',session:'same',tokens:{total_tokens:14},turn:undefined};
- const rows=[...dailyLedger.externalReceipts(db,{start,end:start+1000,limit:10},new Map([['r',platform]]))];
+ const platform={id:'one',at:start,key:'',requests:1,account:'native',session:'same',tokens:{input_tokens:12,cached_input_tokens:10,output_tokens:2,total_tokens:14},turn:undefined};
+ const rows=[...dailyLedger.externalReceipts(db,{start,end:start+1000,limit:10},new Map([['r',platform]]),()=>{throw Error('unexpected conflict')})];
  expect(rows.map(r=>r.account)).toEqual(['account:second']);
  expect(platform.turn).toBe('turn-native');
 });

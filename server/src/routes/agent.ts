@@ -1,3 +1,4 @@
+import { compressUsageReport } from './usage-compression.js';
 import {registerManagedEngines,registerSubscriptionRoutes} from './codex-management.js';
 import {sessionAgentId} from '../services/agents/registry.js';
 import { keyInventory } from '../services/agents/api-keys.js';
@@ -103,7 +104,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.124.0',
+    version:'7.125.0',
     updatedAt:'2027-01-02',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -1316,7 +1317,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     }));
     return {agents:management,upstreams:listUpstreams(),apiEngines:agents.filter(a=>getAgent(a.id).management.initializeApiKey).map(a=>a.id)};
   });
-  app.get<{Querystring:Record<string,unknown>}>('/agent-management/upstreams/insights',async(req,reply)=>{
+  app.get<{Querystring:Record<string,unknown>}>('/agent-management/upstreams/insights',{onSend:compressUsageReport},async(req,reply)=>{
     const query=parseInsights(req.query);
     if(!query)return reply.code(400).send({error:'Invalid insights query'});
     const viewer=req.user!.id;
@@ -1335,7 +1336,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const data=await queryInsights(query,viewer,session??undefined);
     if(!stillAuthorizedRead(req)||snapshot()!==access||session&&!canReturnSessionRead(req,session))return reply.code(403).send({error:'Permission changed'});
     if(!restricted&&!requirePermission(req,reply,'settings','read'))return;
-    return reply.header('Cache-Control','private, no-store').send(data);
+    return reply.header('Cache-Control','private, no-store').type('application/json; charset=utf-8').send(data);
   });
   app.put('/agent-management/upstreams',async(req,reply)=>{
     if(!requirePermission(req,reply,'settings','write'))return;
