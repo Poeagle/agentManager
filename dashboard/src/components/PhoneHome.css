@@ -1553,7 +1553,7 @@
 .api-origin span { color: var(--text-primary); font-weight: 400; }
 .api-origin span:first-child { white-space: normal; overflow-wrap: anywhere; margin-right: auto; text-align: left; }
 .api-ranking .api-projects tr > :first-child { position: sticky; left: 0; width: auto; min-width: 105px; max-width: 16em; }
-.api-ranking .api-projects tbody th { background: var(--bg-primary); font-weight: 500; box-shadow: 1px 0 var(--border); }
+.api-ranking .api-projects tbody th { background: var(--bg-primary); font-weight: 500; }
 .api-ranking .api-projects thead th:first-child { z-index: 2; }
 
 .api-ranking .api-projects .ranking-cost { font-weight: 400; }

@@ -1222,6 +1222,7 @@ test('shared API project ranking shows calls and separates retained history in P
       const platform=dialog.getByRole('row',{name:/平台预估/});
       const actual=dialog.getByRole('row',{name:/上游实扣/});
       const project=dialog.getByRole('row',{name:/Demo Project/});
+      await expect(project.getByRole("rowheader")).toHaveCSS("box-shadow","none",{timeout:1500});
       const totals=dialog.getByRole('table',{name:'今日用量对比'});
       await expect(dialog.getByRole('table')).toHaveCount(2);
       await expect(totals.getByText('https://example.test')).toBeInViewport({ratio:1});
