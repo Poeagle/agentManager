@@ -1,14 +1,16 @@
-import { historySignature, searchDocuments, dropHistoryIndex, warmHistoryIndex } from './history-index.js';
+import { prepareSearchRow, searchPrepared, type PreparedRow, historySignature, searchDocuments, dropHistoryIndex, warmHistoryIndex } from './history-index.js';
+import { turnAt,type TurnLookup } from './history-turns.js';
+import { messageFiles } from './agent-artifacts.js';
 import { parseBriefContext } from '../shared/conversation-brief.js';
-import { parseSearch, type SearchQuery, type SearchRow } from '../shared/history-search.js';
+import { parseSearch, type SearchQuery, type SearchRow, type HistoryFile } from '../shared/history-search.js';
 import { archiveCipherOverhead, archiveCiphertext, archiveEncryptionEnabled, openArchive, sealArchive } from './archive-encryption.js';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, rename, rm, type FileHandle } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
-import { basename, join, relative } from 'node:path';
+import { basename, join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { StringDecoder } from 'node:string_decoder';
-import { legacyTabStorageRoot, preserveReferencedTabAttachments, tabFileDirectory, tabStoragePath, tabStorageRoot, tabUserFile } from './tab-storage.js';
+import { legacyTabStorageRoot, preserveReferencedTabAttachments, tabFileDirectory, tabStoragePath, tabStorageRoot } from './tab-storage.js';
 import { automaticConversationContext } from '../shared/conversation-context.js';
 import type { AgentContext, AgentMessage, AgentStatistics } from './agents/types.js';
 import { canonicalStoragePath } from './attachment-storage.js';
@@ -30,10 +32,10 @@ type CompactMark = {kind:'compact';id:string;timestamp:string|null;at:number;pos
   before_tokens:number|null;after_tokens:number|null;before_window?:number;after_window?:number;duration_ms:number|null};
 type Source = { inlineStatistics?: true; compactions?:CompactMark[]; end?: Boundary; number: number; key: string; generation: string | null; head: string | null };
 type Block = { bytes: number; chars: number };
-type Entry = { signature?: string; statistics?: AgentStatistics; clientId?: string; id: string; kind: Kind; timestamp: string | null; start: number; bytes: number; files?: string[]; blocks?: Block[] };
+type Entry = { turnKey?:string; signature?: string; statistics?: AgentStatistics; clientId?: string; id: string; kind: Kind; timestamp: string | null; start: number; bytes: number; files?: string[]; media?: HistoryFile[]; blocks?: Block[] };
 type Index = { encrypted?: true; bytes: number; sources: Source[]; entries: Entry[] };
 type CaptureResult = 'saved' | 'empty' | 'unavailable' | 'unsupported';
-type MemoryQuery = { mode?: 'fulltext'; before?: string; limit: number; q?: string; regex?: string; from?: string; to?: string; from_entry?: number; to_entry?: number };
+type MemoryQuery = { mode?: 'fulltext' | 'literal'; before?: string; limit: number; q?: string; regex?: string; from?: string; to?: string; from_entry?: number; to_entry?: number };
 type Match = { index: number; text_offset: number; text: string; next_offset: number | null };
 
 export const tabMemoryLimits = { page_size: 20, preview_chars: 600, message_chars: 6000 } as const;
@@ -147,6 +149,10 @@ async function saveIndex(path: string, index: Index) {
       await file.close();
     }
     await rename(temporary, join(path, 'index.json'));
+    if (snapshots.has(path)) {
+      forgetSnapshot(path);
+      void warmTabHistory(basename(path)).catch(()=>{});
+    }
     await syncDirectory(path);
   } finally {
     await rm(temporary, { force: true });
@@ -438,7 +444,7 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
       if (!current()) return 'unsupported';
       const page = await readConversation({ ...session, native_session_id: nativeId, project_path: projectPath,
         cli_type: session.cli_type ?? null, claude_session_id: session.claude_session_id ?? null, codex_session_id: session.codex_session_id ?? null },
-      { before, limit: 80, plainText: true, includeGeneratedImages });
+      { before, limit: 80, plainText: true, includeGeneratedImages: true, storageTabId: archiveTabId });
       if (!page.available && generation === undefined) return 'unavailable';
       if (!page.available || (generation !== undefined && (page.reset || generation !== page.generation))) {
         throw Error('原会话历史在归档时变化，请重试。');
@@ -477,7 +483,12 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
           continue;
         }
         const content = publicText(message);
-        if (!content?.text.trim()) continue;
+        if (!content) continue;
+        const media = messageFiles(archiveTabId, message);
+        if (!content.text.trim()) {
+          if (!media.length) continue;
+          content.text = media[0].kind==='image'?'[图片]':'[文件]';
+        }
         if (!spool) {
           await ensureDirectory(memoryRoot(), true);
           await ensureDirectory(path, true);
@@ -486,14 +497,11 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
         const body = Buffer.from(content.text, 'utf8');
         if (body.length > maxMessageBytes) throw Error('单条消息超出归档可读范围，已保留原会话。');
         const time = message.timestamp ? Date.parse(message.timestamp) : NaN;
-        const files = (message.attachments ?? []).flatMap(item => {
-          const file = tabUserFile(item.path);
-          return file && file.id === session.id ? [relative(path, file.path)] : [];
-        });
         const entry: Entry = { id, kind: content.kind,
+          ...(message.turn_id && {turnKey:createHash('sha256').update(message.turn_id).digest('hex').slice(0,32)}),
           ...(inline && content.kind === 'final' && message.statistics ? { statistics: message.statistics } : {}),
           ...(!session.project_id && message.client_id ? { clientId: message.client_id } : {}), timestamp: Number.isFinite(time) ? new Date(time).toISOString() : null,
-          start: spoolBytes, bytes: body.length, ...(files.length ? { files } : {}) };
+          start: spoolBytes, bytes: body.length, ...(media.length ? { media } : {}) };
         if (!session.project_id && message.turn_id) channelTurns.set(entry,message.turn_id);
         pending.push(entry);
         if (index.encrypted) spoolBytes = await writeEncryptedEntry(spool, path, 'spool', entry, body);
@@ -796,6 +804,7 @@ export async function transferTabConversationMemory(context: AgentContext, nativ
 export async function removeTabConversationMemory(tabId: string) {
   const path = tabPath(tabId);
   await writeArchive(path, async () => {
+    forgetSnapshot(path);
     dropHistoryIndex(tabId);
     await preserveReferencedTabAttachments(tabId);
     const cached = indexCache.get(path);
@@ -869,63 +878,262 @@ async function regexMatches(
   }
 }
 
-// A candidate key is local to one immutable archive entry. Bodies are always
-// read and authenticated again when the index returns a possible match.
-function archivedDocs(path:string,entries:Entry[],read:ReturnType<typeof pageReader>){
-  return entries.map(entry=>({id:entry.id, timestamp:entry.timestamp,kind:entry.kind,
-    key:archiveSearchKey(path,entry),signature:entry.signature,read:async()=>(await read(entry)).toString('utf8')}));
-}
+// Search snapshots contain public messages only. Identity, permissions and the
+// native binding are checked by the route on every use. Re-read metadata when
+// either file changes, including same-size rewrites with restored mtime.
+type SearchSnapshot = { stamp: string; index: Index; rows: Map<string, PreparedRow>; cost: number };
+const snapshots = new Map<string, SearchSnapshot>();
+const warming = new Map<string, Promise<void>>();
+const snapshotBudget = 64 * 1024 * 1024;
+let snapshotBytes = 0;
 
-export async function searchPrevious(context:AgentContext,query:SearchQuery,before?:string,files=false){
-  const id=context.session.id!,path=tabPath(id),archive=await readIndex(path);
-  const current=archive.sources.find(s=>s.key===sourceKey(context))?.number;
-  let end=before?archivePositions(archive).byId.get(before):archive.entries.length;
-  if(end===undefined)return null;
-  const entries:Entry[]=[];
-  let bytes=0;
-  while(end>0&&entries.length<scanLimit){
-    const entry=archive.entries[end-1];
-    if(parseInt(entry.id,10)===current){end--;continue;}
-    if(bytes+entry.bytes>scanBytes)break;
-    entries.push(entry);bytes+=entry.bytes;end--;
+function forgetSnapshot(path: string) {
+  const old = snapshots.get(path);
+  if (old) {
+    snapshotBytes -= old.cost;
+    snapshots.delete(path);
   }
-  if(!entries.length)return {rows:[],links:[],before:null};
-  const file=await openRegular(dialogueFile(path,archive));
-  try{
-    const docs=archivedDocs(path,entries,pageReader(file,path,!!archive.encrypted,entries));
-    const result=await searchDocuments(id,docs,query,files);
-    return {...result,rows:result.rows.map(row=>({...row,id:'archive-'+row.id})),before:end?entries.at(-1)!.id:null};
-  }finally{await file.close();}
+}
+async function searchStamp(path: string, encrypted: boolean) {
+  const files = await Promise.all(
+    [join(path, 'index.json'), join(path, encrypted ? 'conversation.enc' : 'conversation.md')].map((file) =>
+      lstat(file, { bigint: true }).catch(() => undefined),
+    ),
+  );
+  if (!files.every((file) => file?.isFile())) return;
+  return files.map((file) => `${file!.dev}:${file!.ino}:${file!.size}:${file!.ctimeNs}`).join('/');
+}
+async function currentSnapshot(path: string) {
+  const old = snapshots.get(path);
+  if (!old) return;
+  const stamp = await searchStamp(path, !!old.index.encrypted);
+  if (old !== snapshots.get(path)) return;
+  forgetSnapshot(path);
+  if (stamp !== old.stamp || !!old.index.encrypted !== archiveEncryptionEnabled()) return;
+  snapshots.set(path, old);
+  snapshotBytes += old.cost;
+  return old;
 }
 
-export async function archiveWindow(context:AgentContext,message:string){
-  const path=tabPath(context.session.id!),archive=await readIndex(path);
-  const at=archivePositions(archive).byId.get(message);
-  const source=archive.sources.find(s=>s.number===parseInt(message,10));
-  if(at===undefined||!source||source.key===sourceKey(context))return null;
-  const file=await openRegular(dialogueFile(path,archive));
-  try{
-    const rows:SearchRow[]=[];
-    const entries=archive.entries.slice(Math.max(0,at-4),at+5).filter(e=>parseInt(e.id,10)===source.number);
-    const read=pageReader(file,path,!!archive.encrypted,[...entries].reverse());
-    for(const e of entries){
-      const bytes=e.id===message?e.bytes:Math.min(e.bytes,32768);
-      const data=await read(e,bytes);
-      rows.push({id:'archive-'+e.id,kind:e.kind,timestamp:e.timestamp,text:bytes<e.bytes?new StringDecoder('utf8').write(data)+'…':data.toString('utf8')});
+export function warmTabHistory(id: string): Promise<void> {
+  const path = tabPath(id);
+  const pending = warming.get(path);
+  if (pending) return pending;
+  if (warming.size >= 2) return Promise.resolve();
+  const work = loadSnapshot(path).finally(() => warming.delete(path));
+  warming.set(path, work);
+  return work;
+}
+
+async function loadSnapshot(path: string) {
+  if (await currentSnapshot(path)) return;
+  const stamp = await searchStamp(path, archiveEncryptionEnabled());
+  if (!stamp) return;
+  const index = await readIndex(path);
+  const metadata = await lstat(join(path, 'index.json'));
+  let cost = metadata.size * 4 + index.entries.length * 256;
+  const limit = snapshotBudget / 4;
+  if (!index.entries.length || cost > limit) return;
+  const file = await openRegular(dialogueFile(path, index));
+  const rows = new Map<string, PreparedRow>();
+  try {
+    const entries = index.entries.slice(-8192).reverse();
+    const read = pageReader(file, path, !!index.encrypted, entries);
+    let slice = performance.now();
+    for (const entry of entries) {
+      if (cost + entry.bytes * 6 > limit || entry.bytes > 512 * 1024) break;
+      const text = (await read(entry)).toString('utf8');
+      const prepared = prepareSearchRow({
+        id: entry.id,
+        kind: entry.kind,
+        timestamp: entry.timestamp,
+        text,
+        files: archivedFiles(entry),
+      });
+      if (cost + prepared.cost > limit) break;
+      rows.set(entry.id, prepared);
+      cost += prepared.cost;
+      if (performance.now() - slice >= 3) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        slice = performance.now();
+      }
+    }
+  } finally {
+    await file.close();
+  }
+  if (!rows.size || stamp !== (await searchStamp(path, !!index.encrypted))) return;
+  forgetSnapshot(path);
+  snapshots.set(path, { stamp, index, rows, cost });
+  snapshotBytes += cost;
+  while (snapshotBytes > snapshotBudget || snapshots.size > 64) forgetSnapshot(snapshots.keys().next().value!);
+}
+
+function archivedFiles(entry: Entry): HistoryFile[] | undefined {
+  if (entry.media) return entry.media;
+  // Older indexes stored only relative attachment paths.
+  return entry.files?.slice(0, 8).flatMap((value) => {
+    if (!/^attachments\/[^/]+$/.test(value)) return [];
+    const path = basename(value);
+    return [
+      {
+        store: 'attachments' as const,
+        path,
+        name: path,
+        kind: /\.(png|jpe?g|webp|gif)$/i.test(path) ? ('image' as const) : ('file' as const),
+      },
+    ];
+  });
+}
+
+function archivedDocs(path: string, entries: Entry[], read: ReturnType<typeof pageReader>, media = false) {
+  return entries.map((entry) => ({
+    id: entry.id,
+    timestamp: entry.timestamp,
+    kind: entry.kind,
+    files: media ? archivedFiles(entry) : undefined,
+    key: archiveSearchKey(path, entry),
+    signature: entry.signature,
+    read: async () => (await read(entry)).toString('utf8'),
+  }));
+}
+
+export async function searchPrevious(
+  context: AgentContext,
+  query: SearchQuery,
+  before?: string,
+  files = false,
+  media = false,
+  includeCurrent = false,
+  turns?: TurnLookup,
+) {
+  const id = context.session.id!,
+    path = tabPath(id);
+  const snapshot = await currentSnapshot(path);
+  const archive = snapshot?.index ?? (await readIndex(path));
+  if (!snapshot && archive.entries.length) void warmTabHistory(id).catch(() => {});
+  const current = includeCurrent ? undefined : archive.sources.find((s) => s.key === sourceKey(context))?.number;
+  let end = before ? archivePositions(archive).byId.get(before) : archive.entries.length;
+  if (end === undefined) return null;
+  // Reuse a verified index across sparse pages. Keep dense-result cursors
+  // identical on cold and hot reads.
+  const started = performance.now();
+  for (let batch = 0; ; batch++) {
+    const entries: Entry[] = [];
+    let bytes = 0;
+    while (end > 0 && entries.length < scanLimit) {
+      const entry = archive.entries[end - 1];
+      if (parseInt(entry.id, 10) === current) {
+        end--;
+        continue;
+      }
+      if (bytes + entry.bytes > scanBytes) break;
+      entries.push(entry);
+      bytes += entry.bytes;
+      end--;
+    }
+    if (!entries.length) return { rows: [], links: [], before: null };
+    let result;
+    if (snapshot?.rows.has(entries.at(-1)!.id)) {
+      result = searchPrepared(
+        entries.map((e) => snapshot.rows.get(e.id)!),
+        query,
+        files,
+        media,
+      );
+    } else {
+      const file = await openRegular(dialogueFile(path, archive));
+      try {
+        const docs = archivedDocs(path, entries, pageReader(file, path, !!archive.encrypted, entries), media);
+        result = await searchDocuments(id, docs, query, files);
+      } finally {
+        await file.close();
+      }
+    }
+    if (end && !result.rows.length && !result.links.length && batch < 15 && performance.now() - started < 50) continue;
+    if (turns && result.rows.length) {
+      // Locate the pair from metadata. Only materialize the few selected turns.
+      const part = (entry: Entry) => ({
+        id: 'archive-' + entry.id,
+        read: async () => {
+          const cached = snapshot?.rows.get(entry.id);
+          if (cached) return cached.row.text;
+          const handle = await openRegular(dialogueFile(path, archive));
+          try {
+            const read = pageReader(handle, path, !!archive.encrypted, [entry]);
+            const buffer = await read(entry, Math.min(entry.bytes, 16384));
+            return new StringDecoder('utf8').write(buffer);
+          } finally {
+            await handle.close();
+          }
+        },
+      });
+      const { byId } = archivePositions(archive);
+      for (const row of result.rows)
+        turns.pairs.set('archive-' + row.id, turnAt(archive.entries, byId.get(row.id)!, part, true));
+    }
+    return {
+      ...result,
+      rows: result.rows.map((row) => ({ ...row, id: 'archive-' + row.id })),
+      before: end ? entries.at(-1)!.id : null,
+    };
+  }
+}
+
+export async function archiveWindow(context: AgentContext, message: string, media = false) {
+  const path = tabPath(context.session.id!),
+    archive = await readIndex(path);
+  const at = archivePositions(archive).byId.get(message);
+  const source = archive.sources.find((s) => s.number === parseInt(message, 10));
+  if (at === undefined || !source) return null;
+  const file = await openRegular(dialogueFile(path, archive));
+  try {
+    const rows: SearchRow[] = [];
+    const entries = archive.entries
+      .slice(Math.max(0, at - 4), at + 5)
+      .filter((e) => parseInt(e.id, 10) === source.number);
+    const read = pageReader(file, path, !!archive.encrypted, [...entries].reverse());
+    for (const e of entries) {
+      const bytes = e.id === message ? e.bytes : Math.min(e.bytes, 32768);
+      const data = await read(e, bytes);
+      rows.push({
+        id: 'archive-' + e.id,
+        ...(media && { files: archivedFiles(e) }),
+        kind: e.kind,
+        timestamp: e.timestamp,
+        text: bytes < e.bytes ? new StringDecoder('utf8').write(data) + '…' : data.toString('utf8'),
+      });
     }
     return rows;
-  }finally{await file.close();}
+  } finally {
+    await file.close();
+  }
 }
 
 export async function listTabConversationMemory(tabId: string, query: MemoryQuery) {
   if (query.regex) {
-    try { new RegExp(query.regex, 'iu'); }
-    catch { throw new TabMemoryRegexError('无效的正则表达式'); }
+    try {
+      new RegExp(query.regex, 'iu');
+    } catch {
+      throw new TabMemoryRegexError('无效的正则表达式');
+    }
   }
   const path = tabPath(tabId);
-  const archive = await readIndex(path);
+  const snapshot = query.q ? await currentSnapshot(path) : undefined;
+  const archive = snapshot?.index ?? (await readIndex(path));
+  // Keep one verified index snapshot across sparse pages. Never treat an
+  // intermediate empty batch as a negative result. Regex has its own deadline.
+  const start = performance.now();
+  for (let batch = 1; ; batch++) {
+    const result = await archiveBatch(path, archive, query, snapshot);
+    if (!query.q || result?.messages.length || !result?.next_before || batch >= 16 || performance.now() - start >= 500)
+      return result;
+    query = { ...query, before: result.next_before };
+  }
+}
+
+async function archiveBatch(path: string, archive: Index, query: MemoryQuery, snapshot?: SearchSnapshot) {
   const { entries } = archive;
-  const before = query.before === undefined ? entries.length : archivePositions(archive).byId.get(query.before) ?? -1;
+  const before = query.before === undefined ? entries.length : (archivePositions(archive).byId.get(query.before) ?? -1);
   if (before < 0) return null;
   const from = query.from ? Date.parse(query.from) : undefined;
   const to = query.to ? Date.parse(query.to) : undefined;
@@ -935,12 +1143,13 @@ export async function listTabConversationMemory(tabId: string, query: MemoryQuer
   const relevant: { entry: Entry; number: number }[] = [];
   const searching = !!(term || query.regex);
   const maxEntries = searching ? scanLimit : query.limit;
-  let bytes = 0, hasOlder = false;
+  let bytes = 0,
+    hasOlder = false;
   for (let index = last - 1; index >= first; index--) {
     const entry = entries[index];
     const time = entry.timestamp ? Date.parse(entry.timestamp) : null;
-    if ((from !== undefined && (time === null || time < from)) ||
-      (to !== undefined && (time === null || time >= to))) continue;
+    if ((from !== undefined && (time === null || time < from)) || (to !== undefined && (time === null || time >= to)))
+      continue;
     if (relevant.length >= maxEntries || (searching && bytes + entry.bytes > scanBytes)) {
       hasOlder = true;
       break;
@@ -952,23 +1161,43 @@ export async function listTabConversationMemory(tabId: string, query: MemoryQuer
   if (!ranges.length) return { messages: [], next_before: null };
   const matches: Match[] = [];
   let scanned = 0;
-  const file = await openRegular(dialogueFile(path, archive));
-  const read=pageReader(file,path,!!archive.encrypted,ranges.map(r=>r.entry));
+  const cached = snapshot && ranges.every(({ entry }) => snapshot.rows.has(entry.id));
+  const file = cached ? undefined : await openRegular(dialogueFile(path, archive));
+  const read = file
+    ? pageReader(
+        file,
+        path,
+        !!archive.encrypted,
+        ranges.map((r) => r.entry),
+      )
+    : async (entry: Entry) => Buffer.from(snapshot!.rows.get(entry.id)!.row.text);
   try {
     if (query.regex) {
-      const found = await regexMatches(read, query.regex, ranges.map(range => range.entry), query.limit);
+      const found = await regexMatches(
+        read,
+        query.regex,
+        ranges.map((range) => range.entry),
+        query.limit,
+      );
       matches.push(...found.matches);
       scanned = found.scanned;
     } else if (term) {
-      const queryText=query.mode==='fulltext'?parseSearch(term):{terms:[term],quoted:[term]};
-      const docs=archivedDocs(path,ranges.map(r=>r.entry),read);
-      const hits=await searchDocuments(tabId,docs,queryText,false,query.mode ?? 'literal',query.limit);
-      scanned=ranges.length;
-      for(const hit of hits.rows){
-        const index=docs.findIndex(d=>d.id===hit.id);
-        const offset=Math.max(0,hit.match.start-100);
-        matches.push({index,text_offset:offset,...excerpt(hit.text,offset,tabMemoryLimits.preview_chars)});
-        if(matches.length>=query.limit){scanned=index+1;break;}
+      const queryText = query.mode === 'literal' ? { terms: [term], quoted: [term] } : parseSearch(term);
+      const docs = archivedDocs(
+        path,
+        ranges.map((r) => r.entry),
+        read,
+      );
+      const hits = await searchDocuments(basename(path), docs, queryText, false, query.mode ?? 'fulltext', query.limit);
+      scanned = ranges.length;
+      for (const hit of hits.rows) {
+        const index = docs.findIndex((d) => d.id === hit.id);
+        const offset = Math.max(0, hit.match.start - 100);
+        matches.push({ index, text_offset: offset, ...excerpt(hit.text, offset, tabMemoryLimits.preview_chars) });
+        if (matches.length >= query.limit) {
+          scanned = index + 1;
+          break;
+        }
       }
     } else {
       for (const [index, { entry }] of ranges.entries()) {
@@ -981,9 +1210,13 @@ export async function listTabConversationMemory(tabId: string, query: MemoryQuer
         if (matches.length >= query.limit) break;
       }
     }
-  } finally { await file.close(); }
+  } finally {
+    await file?.close();
+  }
   return {
-    messages: matches.map(({ index, ...preview }) => ({ ...entryInfo(ranges[index].entry, ranges[index].number), ...preview })).reverse(),
+    messages: matches
+      .map(({ index, ...preview }) => ({ ...entryInfo(ranges[index].entry, ranges[index].number), ...preview }))
+      .reverse(),
     next_before: hasOlder || scanned < ranges.length ? ranges[scanned - 1].entry.id : null,
   };
 }

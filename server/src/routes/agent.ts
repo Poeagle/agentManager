@@ -3,7 +3,7 @@ import {sessionAgentId} from '../services/agents/registry.js';
 import { keyInventory } from '../services/agents/api-keys.js';
 import { knowledgeKeywordHelp } from './agent-docs-inputs.js';
 import { programTimeoutHelp, scheduleValueHelp } from '../shared/schedule.js';
-import {registerHistorySearch} from './history-search.js';
+import {registerHistorySearch,warmConversationSearch} from './history-search.js';
 import {registerDiagramRoutes} from './diagrams.js';
 import { projectChannelInputs } from '../services/platform-ai/channel-inputs.js';
 import { cancelChannelSubmission } from '../services/platform-ai/store.js';
@@ -100,7 +100,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'7.108.0',
+    version:'7.109.0',
     updatedAt:'2027-01-02',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, diagram rendering, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted projects in Agents, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -121,7 +121,7 @@ export function getAgentApiContract() {
       channels: 'Agent API permissions cover channel conversations. The Channels browser connection settings use the separate channels write grant for personal provider connections. Shared connections and custom outbound gateways require platform settings and role-management write grants.',
       projects: 'GET /api/projects returns visible projects plus tool_access. Project instance levels are read, write and delete. The project level caps any direct agent grant; conversation creation and program execution remain separate flags.',
       sessions: 'An agent creator with project write access may also delete their own agent; project read access makes it read-only. A direct agent grant gives read, write or delete within the project ceiling. Unshared peer agents remain private. Agent grants do not confer account control or project-wide access. Administrators can monitor and interact with permitted sessions, but DELETE /api/sessions/:id may kill only their own session.',
-      conversationArchive: 'Browser POST conversation/search returns excerpts or an archive window. The browser uses signed-in user access. GET /api/sessions/:id/conversation/archive is browser-only for the signed-in agent owner. A final row may include statistics.conclusion for that answer. Compact rows may include before_window and after_window in tokens. Boundary usage covers the whole segment. Agents can use history.global for same-user cross-project retrieval and history.search/read for individual public archives.',
+      conversationArchive: 'Browser POST conversation/search returns excerpts or an archive window. The browser uses signed-in user access. GET /api/sessions/:id/conversation/archive is browser-only for the signed-in agent owner. A final row may include statistics.conclusion for that answer. Compact rows may include before_window and after_window in tokens. Boundary usage covers the whole segment. Agents start with history.find, use history.global only when requested or needed for same-user cross-project retrieval and history.search/read for individual public archives.',
       scheduledTasks: 'Scheduled tasks, their run history, and existing-session targets are always restricted to the logged-in user.',
       promptEnhancer: 'Prompt enhancement can target only an agent created by the logged-in user. Its LLM configuration and API key require platform settings write permission and are never exposed by this API.',
       createSession: 'The project must already be registered. Supply project_id and its matching project_path; project_path alone is resolved only when it exactly matches a registered project. Codex Engine access is checked against the current user, including per-user overrides.',
@@ -770,11 +770,19 @@ export function getAgentApiContract() {
         request:{jsonrpc:{type:'2.0',required:true},method:{type:'string',required:true,description:'MCP method, including initialize, tools/list and tools/call'}},
         response:{result:'MCP protocol result. tools/list includes action enums, typed fields and key hints. Action-specific requirements and detailed field help are available via platform_api.describe_tool. Tool calls preserve the agent API result and receipts. Invalid arguments return isError, status_code=400 and fields in structuredContent. Argument errors include usage with an example and field hints or available actions. Replace sample IDs and values. HTTP errors preserve the status code and available recovery information.'},
         errors:{401:'Invalid agent credential or permission revoked',403:'Origin or peer outside the local runtime boundary',405:'Only POST is supported for this stateless endpoint',413:'MCP request exceeds 384 KiB'}},
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/memory/find',resource:'history',operations:['find'],keywords:['检索当前 agent 历史','查找之前上传的截图','找回之前生成的图片','查历史文件','搜索对话和制品'],
+        description:'Default search for this agent only. Default dialogue includes messages and linked files. Use all or artifacts to include the artifact directory. Match public dialogue across native sessions and archives, sent file names, generated images and artifact paths. Use global only when requested or needed beyond this agent.',
+        request:{q:{type:'string',required:true},category:{type:'all | dialogue | attachments | artifacts',required:false},cursor:{type:'string',required:false}},
+        response:{results:'Dialogue results group matches by turn. text locates the match. turn.question and turn.answer contain up to 600 characters each, truncated, hit and optional archive message_id. Missing sides are null. Pass hit to context or file.',complete:'False when more pages or partial sources remain. Follow more using the same query and category.',more:'Per-source continuation or partial reason'}},
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/memory/file',resource:'history',operations:['file'],keywords:['读取历史附件','查看当时上传的截图','读取生成图片'],
+        description:'Read an authorized file linked to a find/global or context hit. Uses a zero-based files index, default 0. Returns up to 24 KiB per chunk. Requires file access. Re-search on 409.',
+        request:{hit:{type:'string',required:true},index:{type:'integer',required:false},offset:{type:'integer',required:false},encoding:{type:'utf8 | base64',default:'base64',required:false}},
+        response:{content:'File chunk in the requested encoding',next_offset:'Next byte offset or null',name:'Original display name'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/memory/global',resource:'history',operations:['global'],keywords:['全局搜索', '全平台检索', '跨项目搜索', '搜索所有agent', '检索历史会话', '查找制品'],
-        description:'Search owned agents in accessible projects, their public dialogue, working notes, artifacts and visible knowledge. Continue with next_cursor across agents and more for deeper pages. A tab filter selects agent-local sources.',
-        request:{q:{type:'string',required:true},category:{type:'all | agents | dialogue | memory | artifacts',required:false},tab_id:{type:'string',required:false},project_id:{type:'string',required:false},cursor:{type:'string',required:false}}},
+        description:'Dialogue hits include the question and final answer as in find. Only when requested or needed beyond this agent, search owned agents in accessible projects, their public dialogue, working notes, sent attachments, artifacts and visible knowledge. Continue with next_cursor across agents and more for deeper pages. A tab filter selects agent-local sources.',
+        request:{q:{type:'string',required:true},category:{type:'all | agents | dialogue | memory | attachments | artifacts',required:false},tab_id:{type:'string',required:false},project_id:{type:'string',required:false},cursor:{type:'string',required:false}}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/memory/context',resource:'history',operations:['context'],keywords:['阅读搜索命中上下文'],
-        description:'Open a history.global hit. Returns public rows or 409 if the conversation changed.',
+        description:'Open a history.find or history.global hit. Rows with associated files include a hit for history.file. Returns public rows or 409 if the conversation changed.',
         request:{hit:{type:'string',required:true},q:{type:'string',required:false}}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/memory/artifacts',resource:'history',operations:['artifacts'],keywords:['列出制品', '交付物目录'],
         description:'Browse one owned agent directory. Continue with next_offset.',
@@ -796,8 +804,8 @@ export function getAgentApiContract() {
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/memory', resource: 'history', operations: ['search'],keywords:['回查 agent 对话记忆', '搜索历史对话', '简要压缩前的会话'],
         description:'List recent archived user, Progress, and Final message previews for the current or specified owned agent. Results are chronological within each page. MCP history.search defaults to 3 compact previews. Pass limit for full metadata. Use the returned next_before token to read older matches.',
         request: {
-          tab_id:{type:'string',required:false},mode:{type:'fulltext',required:false,description:'Multi-term search with quoted phrases, from:me, from:ai and after:YYYY-MM-DD. Requires q.'},
-          q:{type:'string',required:false,description:'Literal keyword, up to 160 characters. Omit or leave blank to browse.'},
+          tab_id:{type:'string',required:false},mode:{type:'fulltext | literal',required:false,description:'Default fulltext. Use literal for substring search. Multi-term search with quoted phrases, from:me, from:ai and after:YYYY-MM-DD. Requires q.'},
+          q:{type:'string',required:false,description:'Keywords, up to 160 characters. Omit or leave blank to browse.'},
           regex:{type:'string',required:false,description:'Unicode regular expression instead of q, up to 160 characters'},
           from:{type:'ISO date or datetime',required:false}, to:{type:'ISO date or datetime, exclusive',required:false},
           from_entry:{type:'integer',required:false}, to_entry:{type:'integer',required:false,description:'Inclusive 1-based message number'},
@@ -1983,6 +1991,8 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       socket.send(JSON.stringify({type:'unavailable',reason:'等待原生实时会话连接'}));socket.close(1000);return;
     }
     const adapter=agentForSession(session),context=sessionAgentContext(session),nativeId=nativeConversationId(session)!;
+    if (req.user.id===session.created_by_user_id && !managedTabTransport(req) && !req.apiKeyGrants)
+      warmConversationSearch(session,presentConversationMessages);
     const projection=new ConversationProjection();
     let commandActivities:ConversationActivity[]=[];
     let stopFile:(()=>void)|undefined;

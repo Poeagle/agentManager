@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { sessionPresenter } from '../services/session-labels.js';
 import { z } from 'zod';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { userCanReadArchivedOwnedSession, userProjectIds } from '../auth.js';
 import { getDb } from '../db/index.js';
 import { agentDocsTabAccessible } from '../services/agent-docs.js';
@@ -9,20 +9,27 @@ import { workingMemory } from '../services/agent-working-memory.js';
 import { listArtifacts, readArtifact } from '../services/agent-artifacts.js';
 import { routeDenial } from '../services/feature-permissions.js';
 import { getSession, type Session } from '../services/session-manager.js';
-import { sessionReadBinding } from '../services/session-identity.js';
+import { nativeConversationId, sessionReadBinding } from '../services/session-identity.js';
 import { sessionRecordDeletionState } from '../services/session-record-deletion.js';
 import {
   canUsePrivateKnowledgeTab,
   claimPrivateKnowledgeTab,
   searchTabKnowledge,
 } from '../services/shared-knowledge.js';
-import { listTabConversationMemory } from '../services/tab-conversation-memory.js';
 import {
   canReadChannelConversation,
   channelConversationForSession,
   privateKnowledgeAllowedForTab,
 } from '../services/platform-ai/channel-tabs.js';
-import { parseSearch, readingMatch } from '../shared/history-search.js';
+import { turnAt, type TurnLookup, type TurnPart } from '../services/history-turns.js';
+import {
+  searchInput,
+  type SearchCursor,
+  type SearchPage,
+  parseSearch,
+  readingMatch,
+  weightedRank,
+} from '../shared/history-search.js';
 import { presentConversationMessages } from './agent.js';
 import { tabId } from './agent-docs-inputs.js';
 import { contextWindow, historyCursor, search } from './history-search.js';
@@ -44,6 +51,12 @@ function canRetrieve(actor: Actor) {
 // IDs and continuations are hints, never capabilities. Check both ends again
 // after any asynchronous index, archive or file work.
 export function retrievalTarget(actor: Actor, id: string) {
+  if (id !== actor.source.id && !canRetrieve(actor)) return;
+  return ownedTarget(actor, id);
+}
+// A batch checks the source once before and after the scan. Each target still
+// has independent ownership, channel, project and deletion checks at both ends.
+function ownedTarget(actor: Actor, id: string) {
   const target = getSession(id);
   if (
     !target ||
@@ -57,7 +70,6 @@ export function retrievalTarget(actor: Actor, id: string) {
     if (!channel || !canReadChannelConversation(channel, actor.userId)) return;
   }
   if (!agentDocsTabAccessible(target) && !userCanReadArchivedOwnedSession(actor.userId, id)) return;
-  if (id !== actor.source.id && !canRetrieve(actor)) return;
   return target;
 }
 export function stillReadable(actor: Actor, prior: Session) {
@@ -78,7 +90,7 @@ const offset = z
   .regex(/^\d{1,15}$/)
   .transform(Number)
   .default(0);
-const area = z.enum(['all', 'agents', 'dialogue', 'artifacts', 'memory']);
+const area = z.enum(['all', 'agents', 'dialogue', 'artifacts', 'attachments', 'memory']);
 const query = z.string().trim().min(1).max(160);
 const page = z.strictObject({
   q: query,
@@ -86,6 +98,9 @@ const page = z.strictObject({
   project_id: tabId.optional(),
   category: area.default('all'),
   cursor: z.string().max(16384).optional(),
+});
+const localPage = page.omit({ project_id: true, tab_id: true }).extend({
+  category: z.enum(['all', 'dialogue', 'artifacts', 'attachments']).default('dialogue'),
 });
 const continuation = z.strictObject({
   filter: z.string(),
@@ -108,7 +123,7 @@ function decode(value: string) {
 const around = z.strictObject({
   tab_id: tabId,
   id: z.string().regex(/^(?:archive-\d+-)?[a-f0-9]{32}$/),
-  native: z.string().min(1).max(2048),
+  native: z.string().min(1).max(2048).nullable(),
   cursor: historyCursor.optional(),
 });
 const fileAllowed = (actor: Actor) => !routeDenial('GET', '/api/files/artifacts', actor.userId, true);
@@ -149,6 +164,34 @@ export function registerAgentRetrieval(app: FastifyInstance, scope: (req: Fastif
       return reply.code(404).send({ error: '找不到交付物' });
     return { ...data, tab_id: target.id };
   });
+  app.get('/memory/file', async (req, reply) => {
+    const input = z
+      .strictObject({
+        hit: z.string().max(16384),
+        index: z
+          .string()
+          .regex(/^[0-7]$/)
+          .transform(Number)
+          .default(0),
+        offset,
+        encoding: z.enum(['utf8', 'base64']).default('base64'),
+      })
+      .safeParse(req.query);
+    const hit = around.safeParse(input.success ? decode(input.data.hit) : null);
+    if (!input.success || !hit.success) return reply.code(400).send({ error: '文件位置无效' });
+    const actor = scope(req),
+      { tab_id, id, native, cursor } = hit.data;
+    const target = retrievalTarget(actor, tab_id);
+    if (!target || !fileAllowed(actor)) return reply.code(404).send({ error: '找不到文件' });
+    // Resolve only files actually associated with the authorized public message.
+    const window = await contextWindow(target, true, { around: id, native, cursor }, presentConversationMessages, true);
+    if (!window) return reply.code(409).send({ error: '对话已变化，请重新搜索' });
+    const file = window.rows.find((row) => row.id === id)?.files?.[input.data.index];
+    const data = file && (await readArtifact(tab_id, file.path, input.data.offset, input.data.encoding, file.store));
+    if (!data || !stillReadable(actor, target) || !fileAllowed(actor))
+      return reply.code(404).send({ error: '找不到文件' });
+    return { ...data, tab_id, name: file.name, kind: file.kind };
+  });
   app.get('/memory/context', async (req, reply) => {
     const input = z.strictObject({ hit: z.string().max(16384), q: query.optional() }).safeParse(req.query);
     const hit = around.safeParse(input.success ? decode(input.data.hit) : null);
@@ -157,22 +200,38 @@ export function registerAgentRetrieval(app: FastifyInstance, scope: (req: Fastif
       { tab_id, id, native, cursor } = hit.data;
     const target = retrievalTarget(actor, tab_id);
     if (!target) return reply.code(404).send({ error: '找不到对话' });
+    const media = fileAllowed(actor);
     const result = await contextWindow(
       target,
       true,
       { around: id, native, cursor, query: input.data.q },
       presentConversationMessages,
+      media,
     );
-    if (!stillReadable(actor, target)) return reply.code(404).send({ error: '找不到对话' });
+    if ((media && !fileAllowed(actor)) || !stillReadable(actor, target))
+      return reply.code(404).send({ error: '找不到对话' });
     if (!result) return reply.code(409).send({ error: '对话已变化，请重新搜索' });
-    return { tab_id, project_id: target.project_id, ...result };
+    return {
+      tab_id,
+      project_id: target.project_id,
+      ...result,
+      rows: result.rows.map((row) => ({
+        ...row,
+        ...(row.files?.length && { hit: encode({ ...hit.data, id: row.id }) }),
+      })),
+    };
   });
-  app.get('/memory/global', async (req, reply) => {
-    const parsed = page.safeParse(req.query);
-    if (!parsed.success) return reply.code(400).send({ error: '全局检索参数无效' });
-    const { q, tab_id, project_id, category, cursor } = parsed.data;
+  app.get('/memory/find', (req, reply) => lookup(req, reply, true));
+  app.get('/memory/global', (req, reply) => lookup(req, reply, false));
+  async function lookup(req: FastifyRequest, reply: FastifyReply, local: boolean) {
+    const actor = scope(req);
+    const parsed = local ? localPage.safeParse(req.query) : page.safeParse(req.query);
+    if (!parsed.success) return reply.code(400).send({ error: '历史检索参数无效' });
+    const { q, category, cursor } = parsed.data;
+    const tab_id = local ? actor.source.id : 'tab_id' in parsed.data ? parsed.data.tab_id : undefined;
+    const project_id = 'project_id' in parsed.data ? parsed.data.project_id : undefined;
     const fingerprint = createHash('sha256')
-      .update(JSON.stringify([q, category, project_id]))
+      .update(JSON.stringify([actor.source.id, local, q, category, project_id]))
       .digest('base64url');
     const next = (data: object) => encode({ ...data, filter: fingerprint });
     const state = continuation.safeParse(
@@ -181,9 +240,8 @@ export function registerAgentRetrieval(app: FastifyInstance, scope: (req: Fastif
     if (!state.success || state.data.filter !== fingerprint || (cursor && state.data.tab !== tab_id))
       return reply.code(400).send({ error: '请沿用原检索范围与游标' });
     const mark = state.data;
-    const actor = scope(req);
-    if (!canRetrieve(actor)) return reply.code(403).send({ error: '当前会话无法读取个人历史' });
-    const projects = [...userProjectIds(actor.userId)].sort();
+    if (!local && !canRetrieve(actor)) return reply.code(403).send({ error: '当前会话无法读取个人历史' });
+    const projects = local ? [] : [...userProjectIds(actor.userId)].sort();
     if (project_id && !projects.includes(project_id)) return reply.code(404).send({ error: '找不到项目' });
     const targets = tab_id
       ? [{ id: tab_id, position: 1 }]
@@ -199,24 +257,36 @@ export function registerAgentRetrieval(app: FastifyInstance, scope: (req: Fastif
     const filter = parseSearch(q),
       include = (kind: string) => category === 'all' || category === kind;
     const match = (text: string) => readingMatch(text, filter.terms, filter.quoted);
-    const files = include('artifacts') && fileAllowed(actor) && !filter.role && filter.after === undefined;
+    const media = fileAllowed(actor);
+    if (!media && (category === 'attachments' || category === 'artifacts'))
+      return reply.code(403).send({ error: '无文件读取权限' });
+    const files = include('artifacts') && media && !filter.role && filter.after === undefined;
+    const attachments = category === 'attachments';
     const history = include('dialogue');
     const results: Record<string, unknown>[] = [];
+    const scores = new Map<Record<string, unknown>, number>();
+    const action = local ? 'find' : 'global';
     const present = sessionPresenter(actor.userId);
     const scanned: Session[] = [];
     const more: Record<string, unknown>[] = [];
     const started = Date.now();
     let before = mark.before,
       position = 0;
+    // Use the same order before slicing a dense page and when merging agents.
+    const time = (value: unknown) => (typeof value === 'string' ? Date.parse(value) || 0 : 0);
+    function compareHits(a: Record<string, unknown>, b: Record<string, unknown>) {
+      return (scores.get(a) ?? 40) - (scores.get(b) ?? 40) || time(b.timestamp) - time(a.timestamp);
+    }
     async function inspect(id: string) {
-      const target = retrievalTarget(actor, id);
+      const target = ownedTarget(actor, id);
       if (!target || (project_id && target.project_id !== project_id)) return;
       scanned.push(target);
       const label = { tab_id: id, project_id: target.project_id, name: present(target).tab_name };
       if (!mark.page && !mark.skip && mark.directory === undefined) {
-        if (include('agents') && !filter.role && filter.after === undefined && match(label.name))
+        if (!local && include('agents') && !filter.role && filter.after === undefined && match(label.name))
           results.push({ ...label, kind: 'agent' });
         if (
+          !local &&
           include('memory') &&
           !filter.role &&
           filter.after === undefined &&
@@ -237,7 +307,7 @@ export function registerAgentRetrieval(app: FastifyInstance, scope: (req: Fastif
         const deferred = (directory: string, offset: number, skip = 0) =>
           more.push({
             tab_id: id,
-            action: 'global',
+            action,
             cursor: next({ before: 1, project: 0, tab: id, directory, offset, skip }),
           });
         let found = 0;
@@ -271,52 +341,116 @@ export function registerAgentRetrieval(app: FastifyInstance, scope: (req: Fastif
         }
         for (const item of folders) deferred(item.directory, item.offset);
       }
-      if ((!history && !files) || mark.directory !== undefined) return;
-      let cursor = mark.page,
-        skip = mark.skip ?? 0,
-        remaining = 6;
-      for (let step = 0; step < 5 && !reply.raw.destroyed; step++) {
-        const page = await search(target, true, { query: q, files, cursor }, presentConversationMessages).catch(
-          () => undefined,
-        );
-        if (page === undefined || (page && (!page.native || (page.partial && !cursor?.archive && !page.rows.length)))) {
-          if (history) {
-            const archive = await listTabConversationMemory(id, { mode: 'fulltext', q, limit: 5 });
-            for (const message of archive?.messages ?? [])
-              results.push({ ...label, kind: 'archive', message_id: message.id, text: message.text });
-            if (archive?.next_before)
-              more.push({ tab_id: id, action: 'search', mode: 'fulltext', before: archive.next_before });
-          }
-          if (!page || page.partial) more.push({ tab_id: id, partial: page?.partial ?? '部分对话暂不可读' });
-          return;
+      if ((!history && !files && !attachments && category !== 'artifacts') || mark.directory !== undefined) return;
+      const turns: TurnLookup = { native: [], pairs: new Map() };
+      const matches: { row: SearchPage['rows'][number]; cursor?: SearchCursor }[] = [];
+      const links = new Set<string>();
+      const limit = local ? 12 : 6;
+      let cursor = mark.page;
+      const native = nativeConversationId(target);
+      // Rank a bounded batch before slicing. A full page of recent fuzzy hits
+      // should not hide a precise archived answer. Resume within the same batch.
+      for (let step = 0; step < (local ? 20 : 8) && !reply.raw.destroyed; step++) {
+        const page = await search(
+          target,
+          true,
+          { query: q, files, cursor },
+          presentConversationMessages,
+          media,
+          turns,
+        ).catch(() => undefined);
+        if (
+          !cursor?.archive &&
+          (page === undefined || (page && (!page.native || (page.partial && !page.rows.length))))
+        ) {
+          if (!page || page.partial) more.push({ tab_id: id, partial: page?.partial ?? '部分原生记录暂不可读' });
+          cursor = { native, archive: true, generation: null, fallback: true };
+          continue;
         }
         if (!page) {
-          more.push({ tab_id: id, partial: '对话已变化，请重新检索' });
-          return;
+          more.push({ tab_id: id, partial: page === undefined ? '部分对话暂不可读' : '对话已变化，请重新检索' });
+          cursor = undefined;
+          break;
         }
         if (page.partial) more.push({ tab_id: id, action: 'search', mode: 'fulltext', partial: page.partial });
-        const hits: Record<string, unknown>[] = [];
-        if (history)
-          for (const row of page.rows)
-            hits.push({
-              ...label,
-              kind: row.kind,
-              text: row.text,
-              timestamp: row.timestamp,
-              hit: encode({ tab_id: id, id: row.id, native: page.native, cursor }),
-            });
-        for (const path of new Set(page.links)) hits.push({ ...label, kind: 'link', path });
-        const selected = hits.slice(skip, skip + remaining);
-        results.push(...selected);
-        remaining -= selected.length;
-        skip += selected.length;
-        if (skip < hits.length) break;
-        if (!page.next) return;
-        cursor = page.next;
-        skip = 0;
-        if (!remaining || Date.now() - started > 800) break;
+        for (const row of page.rows) {
+          if (!history && !row.files?.some((file) => file.store === (attachments ? 'attachments' : 'artifacts')))
+            continue;
+          matches.push({ row, cursor });
+        }
+        for (const path of page.links) links.add(path);
+        const inArchive = cursor?.archive;
+        cursor = page.next ?? undefined;
+        if (!cursor) break;
+        // If compaction removed the original messages from the active history,
+        // also consult this binding's retained archive on a native miss.
+        if (!inArchive && cursor.archive && !mark.page && !matches.length) cursor = { ...cursor, fallback: true };
+        if ((inArchive && matches.length >= limit) || Date.now() - started > 800) break;
       }
-      more.push({ tab_id: id, action: 'global', cursor: next({ before: 1, project: 0, tab: id, page: cursor, skip }) });
+      const chronological = turns.native.reverse();
+      const positions = new Map(chronological.map((row, i) => [row.id, i]));
+      const ranked = matches
+        .map(({ row, cursor }) => {
+          const at = positions.get(row.id);
+          const turn =
+            at === undefined
+              ? turns.pairs.get(row.id)
+              : turnAt(chronological, at, (r) => ({ id: r.id, cursor: r.cursor, read: async () => r.text }));
+          const score = weightedRank(row.match, row.kind === 'progress' ? 0 : 1);
+          return { row, cursor, turn, score };
+        })
+        .sort((a, b) => a.score - b.score || time(b.row.timestamp) - time(a.row.timestamp));
+      const seen = new Set<string>();
+      const unique = ranked.filter(({ row, turn }) => {
+        const identity = turn?.question?.id ?? turn?.answer?.id ?? row.id;
+        if (seen.has(identity)) return false;
+        seen.add(identity);
+        return true;
+      });
+      const skip = mark.skip ?? 0;
+      async function excerpt(part?: TurnPart, user = false) {
+        if (!part) return null;
+        const raw = await part.read();
+        const text = user ? searchInput(raw) : raw;
+        return {
+          text: text.slice(0, 600),
+          truncated: text.length > 600,
+          hit: encode({ tab_id: id, id: part.id, native, cursor: part.cursor }),
+          ...(part.id.startsWith('archive-') && { message_id: part.id.slice(8) }),
+        };
+      }
+      for (const { row, cursor, turn, score } of unique.slice(skip, skip + limit)) {
+        const item = {
+          ...label,
+          kind: cursor?.fallback && cursor.generation === null ? 'archive' : row.kind,
+          role: row.kind === 'user' ? 'user' : 'assistant',
+          phase: row.kind,
+          text: row.text,
+          timestamp: row.timestamp,
+          ...(row.files?.length && { files: row.files }),
+          ...(row.id.startsWith('archive-') && { message_id: row.id.slice(8) }),
+          hit: encode({ tab_id: id, id: row.id, native, cursor }),
+          ...(turn && { turn: { question: await excerpt(turn.question, true), answer: await excerpt(turn.answer) } }),
+        };
+        scores.set(item, score);
+        results.push(item);
+      }
+      for (const path of [...links].slice(Math.max(0, skip - unique.length), Math.max(0, skip + limit - unique.length)))
+        results.push({ ...label, kind: 'link', path });
+      const within = skip + limit < unique.length + links.size;
+      if (within || cursor) {
+        more.push({
+          tab_id: id,
+          action,
+          cursor: next({
+            before: 1,
+            project: 0,
+            tab: id,
+            page: within ? mark.page : cursor,
+            skip: within ? skip + limit : 0,
+          }),
+        });
+      }
     }
     for (; position < Math.min(24, targets.length) && !reply.raw.destroyed; position += 4) {
       const group = targets.slice(position, Math.min(position + 4, 24));
@@ -356,30 +490,31 @@ export function registerAgentRetrieval(app: FastifyInstance, scope: (req: Fastif
           partial: data.body_search_limited,
         });
     }
-    const current = userProjectIds(actor.userId);
+    const current = local ? new Set<string>() : userProjectIds(actor.userId);
     if (
-      !canRetrieve(actor) ||
-      (files && !fileAllowed(actor)) ||
+      (local ? !stillReadable(actor, actor.source) : !canRetrieve(actor)) ||
+      (media && !fileAllowed(actor)) ||
       scanned.some((s) => {
-        const now = retrievalTarget(actor, s.id);
+        const now = ownedTarget(actor, s.id);
         return !now || sessionReadBinding(now) !== sessionReadBinding(s);
       }) ||
       searched.some((id) => id && !current.has(id))
     )
       return reply.code(403).send({ error: '检索期间权限或会话已变化，请重新查询' });
-    if ((results.length || more.length) && !claimPrivateKnowledgeTab(actor.source.id, actor.userId))
+    if (!local && (results.length || more.length) && !claimPrivateKnowledgeTab(actor.source.id, actor.userId))
       return reply.code(403).send({ error: '会话权限已变化' });
     const order = new Map(targets.map((target, index) => [target.id, index]));
     const compare = (a: Record<string, unknown>, b: Record<string, unknown>) =>
       (order.get(String(a.tab_id)) ?? -1) - (order.get(String(b.tab_id)) ?? -1);
-    results.sort(compare);
+    results.sort((a, b) => compareHits(a, b) || compare(a, b));
     more.sort(compare);
+    const hasNext = !tab_id && (position < targets.length || end < scopes.length);
     return {
+      complete: !hasNext && !more.length,
       results,
       more,
       scanned: scanned.length,
-      next_cursor:
-        !tab_id && (position < targets.length || end < scopes.length) ? next({ before, project: end }) : null,
+      next_cursor: hasNext ? next({ before, project: end }) : null,
     };
-  });
+  }
 }

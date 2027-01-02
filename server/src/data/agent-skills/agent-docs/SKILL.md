@@ -32,7 +32,7 @@ MCP 清单保留动作和字段，已知参数可直接调用。参数不确定�
 | 查本人未读消息与项目角标 | [站内通知](references/api.md#站内通知与程序结果已读) | 用 `notification.list` 查未读和待处理项 |
 | 设置渠道通知、QQ 私聊、企微中途回复与通知续接 | [通知设置](references/notices.md) · [渠道发信与回执](references/channels.md) | 指定聊天先查 `agents.channel_targets`，获准后用 `agents.channel_send` 并核对投递回执。原聊天中途回复用 `agents.channel_update` |
 | 管理定时任务、程序调用平台 API 与 AI 多阶段编排 | `scheduled_tasks.create / update / runs`。[选择方式与检查配置](references/scheduled-tasks.md) · [程序授权](references/program-api.md) · [编排](references/workflow.md) · [核对运行及实时日志](references/run-results.md) | 默认绑定发消息的 agent，核对目标与时区、实际轮次和最终答复或程序结果 |
-| 全文检索本 agent 对话或核对旧交付、跨项目查找制品和记忆 | [归档](references/memory.md)用 `history.global / context` 跨 agent 查找，`history.search / read` 读归档，`history.artifacts / artifact` 查制品。[只读验收](references/mcp.md#核对已有交付) | 对照原需求、最终消息和实际文件 |
+| 全文检索本 agent 对话或核对旧交付、跨项目查找制品和记忆 | [归档](references/memory.md)先用 `history.find` 查本 agent，仅用户指定或确有需要时用 `history.global`。`context / file` 查原话和附件，`search / read` 读归档，`artifacts / artifact` 查制品。[只读验收](references/mcp.md#核对已有交付) | 对照原需求、最终消息和实际文件 |
 | 记忆和 Skill | 主动记录可复用的结论，任务结束前复盘补漏。用户明确要求记住时用 `retention=requested`。跨项目读写和梦境始终传同一 `project_id`。查平台级 Skill 用 `skill.list` 按来源区分内置和平台共享。仅搜共享会漏掉内置。[查找与授权](references/knowledge-use.md) · [下载 Skill 文件](references/knowledge-use.md#下载-skill-资源) · [写入](references/knowledge-write.md) · [长期偏好与纠正](references/knowledge-write.md#长期偏好与纠正) · [梦境自动整理与撤销](references/knowledge.md) | 核对作用域、版本和读者权限 |
 | 记录、查询或清理反馈 | [反馈操作](references/agent-feedback.md)先补齐并复核交付，按触发条件提交三项线索，按授权查询和清理 | 核对记录 ID 与版本 |
 | 权限与分享 | 查 `user.features` 或 `agent.grant`，Engine 权限和共享 Key 绑定查 `user.codex_accounts`。[分层授权](references/access.md#分层权限与分享) | 读回有效权限和共享范围 |

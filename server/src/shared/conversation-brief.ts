@@ -36,7 +36,7 @@ export interface BriefContext {
 
 const START = '以下是上一会话的记录节选，可能不完整，仅供当前需求参考：\n<agentmanager_brief_context>\n';
 export const BRIEF_TURN_LIMIT = 5;
-export const CONVERSATION_HISTORY_HINT = '用 platform_api（action=invoke_tool, tool=history），arguments.action=global 传 query 跨项目查本人的 agent、对话、记忆和制品，context 打开命中。arguments.action=search 查归档，默认本 agent，可传 tab_id。arguments.action=read 按 message_id 读正文。';
+export const CONVERSATION_HISTORY_HINT = '用 platform_api（action=invoke_tool, tool=history），arguments.action=find 传 query 查本 agent 对话及附件。仅用户指定或确有需要时用 arguments.action=global 跨 agent 查本人历史，可传 tab_id。context 看上下文，file 读附件。arguments.action=search 查归档。arguments.action=read 按 message_id 读正文。';
 const CLOSE = '\n</agentmanager_brief_context>';
 const REQUEST = '\n\n当前需求：\n';
 export const BRIEF_END = CLOSE + REQUEST;

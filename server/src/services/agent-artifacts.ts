@@ -1,7 +1,27 @@
 import { constants } from 'node:fs';
 import { lstat, open, opendir, realpath } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
-import { tabArtifactDirectory, tabUserFile } from './tab-storage.js';
+import type { AgentMessage } from './agents/types.js';
+import type { HistoryFile } from '../shared/history-search.js';
+import { tabArtifactDirectory, tabFileDirectory, tabUserFileLocation, tabUserFile } from './tab-storage.js';
+
+// Only retain references inside the stable agent's store. The message is not
+// authority to read a path. Recheck the directory and the opened file on read.
+export function messageFiles(id: string, message: AgentMessage): HistoryFile[] {
+  const items =
+    message.role === 'user'
+      ? (message.attachments ?? [])
+      : message.generated_image
+        ? [{ ...message.generated_image, kind: 'image' as const }]
+        : [];
+  return items.slice(0, 8).flatMap((item) => {
+    const file = tabUserFileLocation(item.path);
+    if (!file || file.id !== id || file.kind !== (message.role === 'user' ? 'attachments' : 'artifacts')) return [];
+    const path = relative(tabFileDirectory(id, file.kind), file.path).split(sep).join('/');
+    if (path.length > 2048 || path.split('/').some((p) => !p || p.startsWith('.'))) return [];
+    return [{ store: file.kind, path, name: item.name.slice(0, 256), kind: item.kind }];
+  });
+}
 
 export async function listArtifacts(id: string, directory: string, offset: number, aborted: () => boolean) {
   const root = tabArtifactDirectory(id);
@@ -46,12 +66,19 @@ export async function listArtifacts(id: string, directory: string, offset: numbe
   return { files, directories };
 }
 
-export async function readArtifact(id: string, name: string, offset: number, encoding: 'utf8' | 'base64') {
-  const root = tabArtifactDirectory(id);
-  if (!root) return;
+export async function readArtifact(
+  id: string,
+  name: string,
+  offset: number,
+  encoding: 'utf8' | 'base64',
+  store: HistoryFile['store'] = 'artifacts',
+) {
+  const artifacts = tabArtifactDirectory(id);
+  if (!artifacts) return;
+  const root = store === 'artifacts' ? artifacts : tabFileDirectory(id, store);
   const path = join(root, name);
   const file = tabUserFile(path);
-  if (file?.id !== id || file.kind !== 'artifacts') return;
+  if (file?.id !== id || file.kind !== store) return;
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(
     () => undefined,
   );

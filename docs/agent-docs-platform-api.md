@@ -1,5 +1,7 @@
 # `agent-docs` 全平台能力设计
 
+7.109.0 新增 `GET /api/agent-docs/memory/find` 和 `GET /api/agent-docs/memory/file`。`history.find` 用 `q`（MCP 用 `query`）默认查本 agent 的对话和关联文件名。指定 `category=attachments` 查输入，`artifacts` 查输出，`all` 合并。`find` 和 `global` 的对话结果按轮次合并，`turn.question` 和 `turn.answer` 各含最多 600 字原文、`truncated` 和 `hit`，缺失侧为 null。`history.file` 以 `hit` 和从零开始的 `index` 读取文件，默认 base64，按字节 `offset` 续读。文件权限单独校验。引用过期返回 409，不可读返回 403 或 404。`global` 增加 `attachments`。查询结果包含 `complete`、`more` 和 `next_cursor`。`history.search` 默认多词全文，旧的字面匹配改传 `mode=literal`。见[使用示例](../server/src/data/agent-skills/agent-docs/references/memory.md)。
+
 7.108.0 监控读权限可通过 `monitor.resources` 查询磁盘总量、已用和可用字节。macOS 的 `used_bytes` 按总量减可用空间计算，`volume_used_bytes` 保留挂载卷占用。监控页和资源推送使用同一采样。`monitor.breakdown` 新增可选的 `progressive=true`，仅适用于 `kind=disk`。扫描中返回 `scanning=true`、`partial=true` 和已完成的目录。完成后 `scanning` 缺省，`partial` 表示读取受限或超时。详见[磁盘占用](../server/src/data/agent-skills/agent-docs/references/monitor.md#磁盘占用)。
 
 7.107.0 明确 `session.input` 在 Codex 共享引擎准备阶段失败时返回 409 和 `submission=rejected`。提交后回执不确定时返回 503 和 `submission=unknown`，通过原生记录核对。
@@ -320,7 +322,7 @@ MCP 按 Agent 需要完成的任务开放操作，例如查 agent 进展或读�
 | 定时任务管理 | 创建、调整、启停和手动运行 | 复用定时任务接口。同一会话可关联多个任务，发送请求按会话串行提交。MCP 和 Python 共用按 `request_id` 查询的操作回执。 |
 | 跨项目共享知识 | 搜索或读取明确指定项目的记忆、Skill 及文件 | `memory` 和 `skill` 使用 `project_id` 选择目标项目并重新校验权限。本人对目标项目有写权限时可按 `history` 回查保留版本。 |
 
-用户在网页按权限跨项目和 agent 搜索。agent 通过 `history.global` 查本人各项目及 agent，按返回的标识读取。服务端也为通用 API 的原生历史、简要上下文、历史输出及对话流核对来源。其他 agent 的状态、协作摘要和主动回传的消息继续按原有权限提供，不能用协作入口翻阅更早的记录。
+用户在网页按权限跨项目和 agent 搜索。agent 默认用 `history.find`，用户指定或任务需要时通过 `history.global` 查本人各项目及 agent，按返回的标识读取。服务端也为通用 API 的原生历史、简要上下文、历史输出及对话流核对来源。其他 agent 的状态、协作摘要和主动回传的消息继续按原有权限提供，不能用协作入口翻阅更早的记录。
 
 agent 协作和近期进展、项目与平台记忆、Skill 目录与文件、同用户对话及制品已有 MCP 工具。账号配置、权限变更、浏览器布局、文件等网页能力可按目录使用同一用户身份调用。首次初始化、登录和退出浏览器沿用原交互。运行时上报和后台签名回调标为内部入口。
 

@@ -56,7 +56,7 @@ it('packs only the five newest rounds and adds the history lookup guide before t
   expect(parsed.context).toMatchObject({history_hint: CONVERSATION_HISTORY_HINT});
   expect(parsed.input).toBe('下一项需求');
   expect(result.input).toContain('tool=history');
-  expect(result.input).toContain('arguments.action=global');
+  expect(result.input).toMatch(/arguments.action=find.*用户指定或确有需要.*arguments.action=global/);
   expect(result.input).toContain('arguments.action=search');
   expect(result.input).toContain('arguments.action=read 按 message_id');
   const {history_hint, ...stored} = parsed.context;

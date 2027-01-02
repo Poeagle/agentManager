@@ -174,7 +174,7 @@ export async function encodeConversationImages(attachments: ConversationAttachme
 
 /** Embedded image inputs in older transcripts have neither the upload path
  * nor the browser's ID. A repeated prompt alone cannot identify its images. */
-export async function recoverConversationImageAttachments(sessionId:string,nativeId:string|null,messageId:string,projectPath:string,text:string,digests:string[]) {
+export async function recoverConversationImageAttachments(sessionId:string,nativeId:string|null,messageId:string,projectPath:string,text:string,digests:string[],storageId=sessionId) {
   const db=getDb();
   const linked=nativeId && db.prepare(`SELECT a.input_text,a.attachments FROM conversation_input_links l
     JOIN conversation_attachments a USING (session_id,client_id)
@@ -196,7 +196,7 @@ export async function recoverConversationImageAttachments(sessionId:string,nativ
       let remaining=10*MIB, verified=true;
       for(const [index,image] of images.entries()) {
         const path=await realpath(image.path);
-        if(!validAttachmentPath(sessionId,path,projectPath)){verified=false;break;}
+        if(!validAttachmentPath(storageId,path,projectPath)){verified=false;break;}
         const data=await readImageBytes(path,remaining);
         if(createHash('sha256').update(data).digest('hex')!==digests[index]){verified=false;break;}
         remaining-=data.length;

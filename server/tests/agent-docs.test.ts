@@ -1030,6 +1030,10 @@ it('finds projects without agents and reads another accessible project’s publi
       JSON.parse((await promisify(execFile)('python3', [script(file), ...args], { env, timeout: 5000 })).stdout);
     expect(await python('agent-docs/scripts/platform_api.py', 'describe-tool', 'memory', 'add'))
       .toMatchObject({via:'direct',example:{action:'add'}, inputSchema:{required:expect.arrayContaining(['request_id','item_id'])}});
+    expect(await python('agent-docs/scripts/platform_api.py','find-history','--query','Remote entry'))
+      .toMatchObject({scanned:1,results:[]});
+    expect(await python('agent-docs/scripts/platform_api.py','read-tab-memory','--literal','--query','Remote entry'))
+      .toMatchObject({messages:[]});
     expect(await python('agent-docs/scripts/platform_api.py','global-search','--query','Remote entry','--category','memory','--project-id','q'))
       .toMatchObject({results:[{id:'remote-entry',project_id:'q'}]});
     expect(await python('agent-docs/scripts/platform_api.py', 'read-project', 'no-tab')).toMatchObject({ project: { id: 'no-tab' } });
@@ -5455,6 +5459,12 @@ it('discovers and searches owned agents, archives, notes and nested artifacts ac
     const replace=async(request_id:string,base_revision:number,notes:string)=>(await peer.callTool({name:'memory',arguments:{action:'replace_working',request_id,base_revision,notes}})).structuredContent;
     const catalog=await app.inject({url:base+'/apis',headers:header('dev-two'),query:{q:'全局搜索'}});
     expect(catalog.json().endpoints).toContainEqual(expect.objectContaining({endpoint_id:'GET '+base+'/memory/global'}));
+    for (const [action,q] of [['find','查找之前上传的截图'],['file','读取历史附件']]) {
+      const task=await app.inject({url:base+'/apis',headers:header('dev-two'),query:{q}});
+      expect(task.json().endpoints).toContainEqual(expect.objectContaining({endpoint_id:'GET '+base+'/memory/'+action}));
+      const described=await source.callTool({name:'platform_api',arguments:{action:'describe_tool',tool:'history',tool_action:action}});
+      expect(described.structuredContent?.example).toMatchObject({action});
+    }
     const instructions=async()=>JSON.stringify(await sessionPlatformTools(manager.getSession(tab_id)!));
     const saved=await replace('save',0,'atlas notes');
     expect(await instructions()).toContain('atlas notes');
@@ -5569,6 +5579,8 @@ it('blocks files and meter independently and discards results after ownership ch
   saveFeatureLimits('user_id',member,{usage:'none',files:'none'});
   expect((await get('/meter')).statusCode).toBe(403);
   expect((await get('/memory/artifacts?tab_id=test')).statusCode).toBe(403);
+  expect((await get('/memory/file?hit=invalid')).statusCode).toBe(403);
+  expect((await get('/memory/find?category=attachments&q=fixture')).statusCode).toBe(403);
   vi.spyOn(history,'readConversation').mockImplementation(async()=>{
     getDb().prepare("UPDATE sessions SET created_by_user_id=? WHERE id='test'").run(other);
     return {available:true,generation:'fixture',has_more:false,reset:false,statistics:[],metadata:null,cache_drops:[],
@@ -5613,4 +5625,242 @@ it('skips transient add and update, protects explicit requests from dreams',asyn
   expect((await post(0,'requested')).json()).toMatchObject({item:{revision:1}});
   expect((await post(1,'skip')).json()).toEqual({skipped:true});
   expect((await app.inject({url:base+'/knowledge/dreams?scope=project',headers:header('dev-one')})).json().inventory.memories).toBe(0);
+});
+
+it('finds current and earlier messages locally, ranks exact above fuzzy and only expands scope on request', async () => {
+  const { captureTabConversationMemory } = await import('../src/services/tab-conversation-memory.js');
+  const read = vi.spyOn(history, 'readConversation').mockImplementation(async (session) => ({
+    available: true,
+    generation: 'fixture',
+    has_more: false,
+    reset: false,
+    statistics: [],
+    metadata: null,
+    cache_drops: [],
+    messages: [{ id: 'a'.repeat(32), role: 'user', text: `缓存 命中 ${session.id}`, timestamp: null }],
+  }));
+  await captureTabConversationMemory(sessionAgentContext(manager.getSession('dev-one')!));
+  getDb().prepare("UPDATE sessions SET native_session_id='new-conversation' WHERE id='dev-one'").run();
+  const headers = header('dev-one');
+  read.mockClear();
+  read.mockResolvedValueOnce({
+    available: true,
+    generation: 'fixture',
+    has_more: false,
+    reset: false,
+    statistics: [],
+    metadata: null,
+    cache_drops: [],
+    messages: [{ id: 'b'.repeat(32), role: 'user', text: '缓慢存储 内容命中', timestamp: null }],
+  });
+  const get = async (query: Record<string, string>) => app.inject({ url: base + '/memory/find', headers, query });
+  const res = await get({ q: '缓存 命中' });
+  expect(res.statusCode).toBe(200);
+  expect(res.json()).toMatchObject({
+    scanned: 1,
+    results: [{ text: '缓存 命中 dev-one' }, { text: '缓慢存储 内容命中' }],
+    complete: true,
+  });
+  expect(read.mock.calls.map(([s]) => s.id)).toEqual(['dev-one']);
+  expect((await get({ q: '缓存', tab_id: 'dev-two' })).statusCode).toBe(400);
+  const global = await app.inject({
+    url: base + '/memory/global',
+    headers,
+    query: { q: '缓存', category: 'dialogue' },
+  });
+  expect(global.json().results).toContainEqual(expect.objectContaining({ tab_id: 'different-project' }));
+  expect(global.body).not.toContain('different-owner');
+});
+
+it('retrieves sent screenshots and generated pictures by name before and after switching, with file permissions', async () => {
+  const { captureTabConversationMemory } = await import('../src/services/tab-conversation-memory.js');
+  const { tabFileDirectory } = await import('../src/services/tab-storage.js');
+  getDb().prepare("UPDATE projects SET path=path||'/repo'").run();
+  const tabId = 'dev-two';
+  const upload = join(tabFileDirectory(tabId, 'attachments', true), 'paste-uuid.png');
+  const output = join(tabFileDirectory(tabId, 'artifacts', true), 'generated-image-digest.png');
+  await writeFile(upload, 'input');
+  await writeFile(output, 'output');
+  const fixture = {
+    available: true,
+    generation: 'fixture',
+    has_more: false,
+    reset: false,
+    statistics: [],
+    metadata: null,
+    cache_drops: [],
+  };
+  const read = vi.spyOn(history, 'readConversation').mockResolvedValue({
+    ...fixture,
+    messages: [
+      {
+        id: 'a'.repeat(32),
+        role: 'user',
+        text: '看看这张图',
+        timestamp: null,
+        attachments: [{ kind: 'image', name: '鲸鱼截图.png', path: upload }],
+      },
+      {
+        id: 'b'.repeat(32),
+        role: 'assistant',
+        phase: 'commentary',
+        text: '',
+        timestamp: null,
+        generated_image: { name: '鲸鱼海报.png', path: output },
+      },
+    ],
+  });
+  const clients = mcpClients(await app.listen({ host: '127.0.0.1', port: 0 }));
+  try {
+    const local = await clients.connect(tabId),
+      peer = await clients.connect('dev-one');
+    const invoke = async (args: object, client = local) =>
+      (
+        await client.callTool({
+          name: 'platform_api',
+          arguments: { action: 'invoke_tool', tool: 'history', arguments: args },
+        })
+      ).structuredContent as any;
+    for (const archive of [false, true]) {
+      if (archive) {
+        await captureTabConversationMemory(sessionAgentContext(manager.getSession(tabId)!));
+        read.mockResolvedValue({ ...fixture, messages: [] });
+        // In-place compaction can leave only the archive with the original upload.
+        expect(await invoke({ action: 'find', query: '鲸鱼截图' })).toMatchObject({
+          results: [{ files: [{ name: '鲸鱼截图.png' }] }],
+        });
+        getDb().prepare("UPDATE sessions SET native_session_id='next' WHERE id=?").run(tabId);
+      }
+      const result = await invoke({ action: 'find', query: '鲸鱼截图' });
+      expect(result).toMatchObject({ results: [{ tab_id: tabId, files: [{ name: '鲸鱼截图.png', kind: 'image' }] }] });
+      const hit = result.results[0].hit;
+      expect(await invoke({ action: 'file', hit, encoding: 'base64' }, peer)).toMatchObject({
+        content: Buffer.from('input').toString('base64'),
+      });
+      expect(await invoke({ action: 'file', hit, index: 3 })).toMatchObject({ status_code: 404 });
+      expect(await invoke({ action: 'file', hit, path: '../private' })).toMatchObject({ status_code: 400 });
+      if (archive) {
+        read.mockRejectedValueOnce(Error('unavailable'));
+        expect(await invoke({ action: 'find', category: 'attachments', query: '鲸鱼截图' })).toMatchObject({
+          complete: false,
+          results: [{ files: [{ name: '鲸鱼截图.png' }], hit: expect.any(String) }],
+        });
+      }
+      const image = await invoke({ action: 'global', query: '鲸鱼海报', tab_id: tabId }, peer);
+      expect(image.results[0].files[0].name).toBe('鲸鱼海报.png');
+      expect(await invoke({ action: 'file', hit: image.results[0].hit, encoding: 'base64' })).toMatchObject({
+        content: Buffer.from('output').toString('base64'),
+      });
+      expect(
+        (await invoke({ action: 'context', hit })).rows.some((r: any) => r.files?.[0]?.name === '鲸鱼截图.png'),
+      ).toBe(true);
+      if (archive) {
+        getDb().prepare('UPDATE sessions SET created_by_user_id=? WHERE id=?').run(other, tabId);
+        expect(await invoke({ action: 'file', hit }, peer)).toMatchObject({ status_code: 404 });
+      }
+    }
+  } finally {
+    await clients.close();
+  }
+});
+
+it('returns the question and final together from either side of a turn across native and archive pages', async () => {
+  const { captureTabConversationMemory, warmTabHistory } = await import('../src/services/tab-conversation-memory.js');
+  const tabId = 'dev-one',
+    headers = header(tabId);
+  const messages = Array.from({ length: 125 }, (_, i) => ({
+    id: i.toString(16).padStart(32, '0'),
+    timestamp: null,
+    turn_id: i < 123 ? 'one' : 'two',
+    role: i === 0 || i === 123 ? ('user' as const) : ('assistant' as const),
+    phase: i === 122 || i === 124 ? ('final' as const) : ('commentary' as const),
+    text:
+      i === 0
+        ? '共同词 询问山峰'
+        : i === 122
+          ? '共同词 结论海拔'
+          : i === 123
+            ? '另一个问题'
+            : i === 124
+              ? '另一条结果'
+              : `进展 ${i}`,
+  }));
+  const fixture = {
+    available: true,
+    generation: 'fixture',
+    has_more: false,
+    reset: false,
+    statistics: [],
+    metadata: null,
+    cache_drops: [],
+  };
+  const reader = vi
+    .spyOn(history, 'readConversation')
+    .mockImplementation(async (_session, options) =>
+      options?.before
+        ? { ...fixture, messages: messages.slice(0, 45) }
+        : { ...fixture, messages: messages.slice(45), has_more: true },
+    );
+  const find = async (q: string) => (await app.inject({ url: base + '/memory/find', query: { q }, headers })).json();
+  for (const stage of ['native', 'cold', 'warm']) {
+    if (stage === 'cold') {
+      await captureTabConversationMemory(sessionAgentContext(manager.getSession(tabId)!));
+      getDb().prepare("UPDATE sessions SET native_session_id='after-switch' WHERE id=?").run(tabId);
+      reader.mockResolvedValue({
+        ...fixture,
+        messages: [{ id: 'f'.repeat(32), role: 'user', timestamp: null, text: '未答复请求' }],
+      });
+    }
+    if (stage === 'warm') await warmTabHistory(tabId);
+    for (const q of ['from:me 询问山峰', 'from:ai 结论海拔', '共同词', '"进展 65"']) {
+      const result = await find(q);
+      expect(result, stage + q).toMatchObject({
+        complete: true,
+        results: [{ turn: { question: { text: messages[0].text }, answer: { text: messages[122].text } } }],
+      });
+      const hit = result.results[0].turn.answer.hit;
+      expect((await app.inject({ url: base + '/memory/context', query: { hit }, headers })).json().rows).toContainEqual(
+        expect.objectContaining({ text: messages[122].text }),
+      );
+    }
+  }
+  expect((await find('未答复请求')).results[0].turn.answer).toBeNull();
+});
+
+it('keeps an older precise match ahead of a page of newer fuzzy hits and can resume without loss', async () => {
+  const { captureTabConversationMemory } = await import('../src/services/tab-conversation-memory.js');
+  const fixture = {
+    available: true,
+    generation: 'fixture',
+    has_more: false,
+    reset: false,
+    statistics: [],
+    metadata: null,
+    cache_drops: [],
+  };
+  const reader = vi
+    .spyOn(history, 'readConversation')
+    .mockResolvedValue({
+      ...fixture,
+      messages: [{ id: 'a'.repeat(32), role: 'user', text: '缓存原话', timestamp: null }],
+    });
+  await captureTabConversationMemory(sessionAgentContext(manager.getSession('dev-one')!));
+  getDb().prepare("UPDATE sessions SET native_session_id='newer' WHERE id='dev-one'").run();
+  const headers = header('dev-one');
+  reader.mockResolvedValue({
+    ...fixture,
+    messages: Array.from({ length: 16 }, (_, i) => ({
+      id: i.toString(16).repeat(32),
+      role: 'user' as const,
+      text: '缓慢存储 ' + i,
+      timestamp: null,
+    })),
+  });
+  const find = async (cursor?: string) =>
+    (await app.inject({ url: base + '/memory/find', query: { q: '缓存', ...(cursor && { cursor }) }, headers })).json();
+  const first = await find();
+  expect(first.results[0].text).toBe('缓存原话');
+  const next = await find(first.more[0].cursor);
+  expect(next.complete).toBe(true);
+  expect(new Set([...first.results, ...next.results].map((item) => item.text)).size).toBe(17);
 });

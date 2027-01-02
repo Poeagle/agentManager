@@ -657,7 +657,7 @@ describe('fresh conversation in the same agent',()=>{
     });
     const launchInstructions = vi.mocked(prepareFreshCodexConversation).mock.calls[0][5];
     expect(launchInstructions).toContain(identity);
-    expect(launchInstructions).toMatch(/history 用 global.*search 查归档.*read 按 message_id/);
+    expect(launchInstructions).toMatch(/history 用 find.*用户指定或确有需要.*global.*search 查归档.*read 按 message_id/);
     expect(launchInstructions).not.toContain('归档问题');
    }
    if (operation === 'reload') expect(configureStreamingPlatformSkills).toHaveBeenCalledWith(

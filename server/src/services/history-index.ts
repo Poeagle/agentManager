@@ -6,6 +6,7 @@ import {
   plain,
   readingMatch,
   type SearchQuery,
+  type SearchMatch,
   type SearchRow,
   type SearchPage,
 } from '../shared/history-search.js';
@@ -15,7 +16,7 @@ import {
 type Document = Omit<SearchRow, 'text'> & { key: string; signature?: string; read: () => Promise<string> };
 type IndexEntry = { row: number; cost: number };
 const pageLimit = 16 * 1024 * 1024;
-type NativePage = { rows: SearchRow[]; generation: string | null; before?: string; hasMore: boolean };
+type NativePage = { prepared?: PreparedRow[]; rows: SearchRow[]; generation: string | null; before?: string; hasMore: boolean };
 const pages = new Map<string, { page: NativePage; size: number }>();
 let pageBytes = 0;
 // Cache only normalized public rows, never tool events or raw native JSON.
@@ -28,15 +29,18 @@ export function nativeSearchPage(tab: string, revision: string, before?: string,
     return old.page;
   }
   if (!page) return;
-  const size = key.length * 2 + 256 + page.rows.reduce((sum, r) => sum + r.text.length * 2 + 256, 0);
+  if (page.rows.reduce((sum,row)=>sum+row.text.length,0)>pageLimit/16) return;
+  const prepared=page.rows.map(prepareSearchRow);
+  const size = key.length * 2 + 256 + prepared.reduce((sum,r)=>sum+r.cost,0);
   if (size > pageLimit / 4) return;
-  pages.set(key, { page, size });
+  pages.set(key, { page:{...page,prepared}, size });
   pageBytes += size;
   while (pageBytes > pageLimit || pages.size > 512) {
     const [id, value] = pages.entries().next().value!;
     pages.delete(id);
     pageBytes -= value.size;
   }
+  return pages.get(key)?.page;
 }
 const limit = 32 * 1024 * 1024;
 let index: ReturnType<typeof createIndex> | undefined;
@@ -242,6 +246,87 @@ function archiveCandidates(terms: string[]) {
   };
 }
 
+// Hot search works on the same public text as the disk path. Keep the raw
+// text for archive offsets, and prepare folded text once, outside the query.
+export function prepareSearchRow(row: SearchRow) {
+  const visible = plain(row.kind === 'user' ? searchInput(row.text) : row.text);
+  const folded = fold(visible);
+  const names = row.files?.map((file) => file.name).join(' ');
+  const links: { name: string; path: string }[] = [];
+  let overflow = false;
+  if (row.kind !== 'user')
+    for (const link of linkNames(row.text)) {
+      if (links.length === 200) {
+        overflow = true;
+        break;
+      }
+      links.push(link);
+    }
+  const bits = new Uint32Array(16);
+  for (const value of [folded, fold(names ?? ''), ...links.map((link) => fold(link.name))]) {
+    for (let i = 0; i < value.length; i++) {
+      const code = value.charCodeAt(i);
+      bits[(code >>> 5) & 15] |= 1 << (code & 31);
+    }
+  }
+  const cost =
+    640 +
+    2 * (row.text.length + visible.length + folded.length + (names?.length ?? 0)) +
+    (row.files?.reduce((sum, file) => sum + 2 * (file.path.length + file.name.length) + 160, 0) ?? 0) +
+    links.reduce((sum, link) => sum + 2 * (link.name.length + link.path.length) + 128, 0);
+  return { row, visible, folded, names, links, overflow, bits, cost };
+}
+export type PreparedRow = ReturnType<typeof prepareSearchRow>;
+
+export function searchPrepared(rows: Iterable<PreparedRow>, query: SearchQuery, files: boolean, media: boolean) {
+  const hits: SearchPage['rows'] = [],
+    links: string[] = [];
+  const chars = query.terms.join('');
+  outer: for (const item of rows) {
+    const { row, visible, folded, names, bits } = item;
+    if (!matchesFilter(query, row.kind === 'user' ? 'user' : 'assistant', row.timestamp)) continue;
+    if (!files || !item.overflow)
+      for (let i = 0; i < chars.length; i++) {
+        const code = chars.charCodeAt(i);
+        if (!(bits[(code >>> 5) & 15] & (1 << (code & 31)))) continue outer;
+      }
+    if (files)
+      for (const link of item.overflow ? linkNames(row.text) : item.links) {
+        if (links.length >= 200) break;
+        if (readingMatch(link.name, query.terms, query.quoted)) links.push(link.path);
+      }
+    let text = visible;
+    let match = readingMatch(folded, query.terms, query.quoted, true);
+    if (media && names && (!match || match.rank >= 2)) {
+      const combined = visible + ' ' + names;
+      const withFiles = readingMatch(combined, query.terms, query.quoted);
+      if (withFiles && (!match || withFiles.rank < match.rank)) {
+        text = combined;
+        match = withFiles;
+      }
+    }
+    if (!match || !text) continue;
+    hits.push(preview(row, text, match, media));
+  }
+  return { rows: hits, links };
+}
+
+function preview(row: Omit<SearchRow, 'text'>, text: string, match: SearchMatch, media: boolean) {
+  const start = Math.max(0, match.start - 40);
+  return {
+    id: row.id,
+    kind: row.kind,
+    timestamp: row.timestamp,
+    ...(media && row.files?.length && { files: row.files }),
+    text: text.slice(start, start + 250),
+    match: {
+      ...match,
+      start: match.start - start,
+      hits: match.hits.map(([a, b]): [number, number] => [a - start, b - start]),
+    },
+  };
+}
+
 export async function searchDocuments(
   tab: string,
   docs: Document[],
@@ -259,8 +344,19 @@ export async function searchDocuments(
   // page (including unread entries past the continuation cursor).
   const fresh = new Map<Document, string>();
   let flags: Uint8Array;
-  if (maxRows !== undefined && mode !== 'preview' && !files) {
-    const possible = archiveCandidates(literal === undefined ? query.terms : [literal]);
+  if (
+    !files &&
+    ((maxRows !== undefined && mode !== 'preview') || (mode === 'preview' && candidates.some((doc) => doc.signature)))
+  ) {
+    // Markdown normalization can insert spaces. Other visible characters
+    // must occur in the original or the associated file names.
+    const possible = archiveCandidates(
+      literal !== undefined
+        ? [literal]
+        : mode === 'preview'
+          ? query.terms.map((term) => term.replaceAll(' ', ''))
+          : query.terms,
+    );
     flags = Uint8Array.from(candidates, (doc) => (possible(doc.signature) ? candidate : excluded));
   } else {
     const key = (d: Document) => tab + '\0' + d.key;
@@ -287,7 +383,7 @@ export async function searchDocuments(
   let slice = Date.now();
   const required = query.terms;
   for (const [i, doc] of candidates.entries()) {
-    if (flags[i] === excluded) continue;
+    if (flags[i] === excluded && !doc.files?.length) continue;
     if (Date.now() - slice >= 5) {
       await new Promise((resolve) => setImmediate(resolve));
       slice = Date.now();
@@ -299,7 +395,7 @@ export async function searchDocuments(
         if (readingMatch(name, query.terms, query.quoted)) links.push(path);
       }
     }
-    const text = mode !== 'preview' ? raw : plain(doc.kind === 'user' ? searchInput(raw) : raw);
+    let text = mode !== 'preview' ? raw : plain(doc.kind === 'user' ? searchInput(raw) : raw);
     // Exact FTS hits still need verification (grams can occur far apart).
     let match;
     if (literal !== undefined) {
@@ -309,19 +405,28 @@ export async function searchDocuments(
     } else {
       const precise = flags[i] === preciseCandidate ? readingMatch(text, required, required) : null;
       match = precise ?? readingMatch(text, required, query.quoted);
+      if (doc.files?.length && (!match || match.rank >= 2)) {
+        const names = doc.files.map((file) => file.name).join(' ');
+        const combined = text + ' ' + names;
+        const withFiles = readingMatch(combined, required, query.quoted);
+        if (withFiles && (!match || withFiles.rank < match.rank)) {
+          match = withFiles;
+          text = combined;
+        }
+      }
     }
     if (!match || !text) continue;
-    const start = Math.max(0, match.start - 40);
-    rows.push({
-      id: doc.id,
-      kind: doc.kind,
-      timestamp: doc.timestamp,
-      text: mode !== 'preview' ? text : text.slice(start, start + 250),
-      match:
-        mode !== 'preview'
-          ? match
-          : { ...match, start: match.start - start, hits: match.hits.map(([a, b]) => [a - start, b - start]) },
-    });
+    rows.push(
+      mode === 'preview'
+        ? preview(doc, text, match, true)
+        : {
+            id: doc.id,
+            kind: doc.kind,
+            timestamp: doc.timestamp,
+            text,
+            match,
+          },
+    );
     if (maxRows !== undefined && rows.length >= maxRows) break;
   }
   return { rows, links };

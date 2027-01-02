@@ -527,3 +527,135 @@ it('never lets an older in-flight write erase a newer visible revision or its re
   expect((await getKnowledge(scope, 'memory', 'fixture'))?.content).toBe('newer visible\n');
   expect(getDb().prepare('SELECT count(*) FROM knowledge_writeback').pluck().get()).toBe(0);
 });
+
+it('reaches an old multi-term hit beyond two empty archive batches by default and preserves literal mode', async () => {
+  await enableEncryption();
+  const { context, id } = tab();
+  const text = '200K做压缩时，原来那段上下文能命中缓存吗';
+  vi.spyOn(dialogue, 'readConversation').mockResolvedValue(source([text, ...Array(260).fill('无关内容')]));
+  await captureTabConversationMemory(context);
+  const query = { q: '200K做压缩 缓存', limit: 3 };
+  expect(await listTabConversationMemory(id, { q: '200K做压缩', limit: 3 })).toMatchObject({
+    messages: [{ text }],
+    next_before: null,
+  });
+  expect(await listTabConversationMemory(id, query)).toMatchObject({ messages: [{ text }], next_before: null });
+  expect(await listTabConversationMemory(id, { ...query, mode: 'literal' })).toMatchObject({
+    messages: [],
+    next_before: null,
+  });
+});
+
+it('searches a prewarmed encrypted archive without reopening message bodies and detects in-place changes', async () => {
+  await enableEncryption();
+  const { warmTabHistory } = await import('../src/services/tab-conversation-memory.js');
+  const target = tab();
+  const texts = Array.from({ length: 960 }, (_, i) => `对话${i} 用户测试文档，这是隔离数据。`.repeat(6));
+  texts[0] = '某一笔准确命中的费用 报表';
+  const page = source(texts);
+  const conversations = {
+    ...page,
+    messages: page.messages.map((row, i) => i % 2 ? { ...row, role: 'assistant' as const, phase: 'final' as const } : row),
+  };
+  const reader = vi.spyOn(dialogue, 'readConversation').mockResolvedValue(conversations);
+  await captureTabConversationMemory(target.context);
+  getDb().prepare("UPDATE sessions SET native_session_id='next' WHERE id=?").run(target.id);
+  reader.mockResolvedValue(source(['最近一条提问']));
+  const session = getDb().prepare('SELECT * FROM sessions WHERE id=?').get(target.id) as AgentSession;
+  const headers = {
+    authorization: 'Bearer ' + agentDocsLaunch(session)!.environment.AGENT_MANAGER_COLLABORATION_SESSION,
+  };
+  const app = Fastify();
+  app.addHook('onRequest', authHook);
+  await app.register(agentDocsRoutes, { prefix: '/api' });
+  const q = '准确命中 费用';
+  const run = async () => app.inject({ url: '/api/agent-docs/memory/find', query: { q }, headers });
+  const bench = process.env.BENCH_AGENT_HISTORY === '1';
+  const locator = await import('../src/services/prompt-context.js');
+  const nativeFile = join(database.dir, 'native.fixture');
+  writeFileSync(nativeFile, 'one message');
+  vi.spyOn(locator, 'nativeConversationFile').mockResolvedValue({ path: nativeFile, kind: 'codex' });
+  reader.mockClear();
+  try {
+    const origin = bench ? await app.listen({ host: '127.0.0.1', port: 0 }) : '';
+    const tcp = async (action: 'find' | 'global', category = 'dialogue') => {
+      const response = await fetch(origin + '/api/agent-docs/mcp', {
+        method: 'POST',
+        headers: { ...headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: {
+            name: 'platform_api',
+            arguments: { action: 'invoke_tool', tool: 'history', arguments: { action, category, query: q } },
+          },
+        }),
+      });
+      const data = ((await response.json()) as any).result.structuredContent;
+      expect(data.complete).toBe(true);
+      expect(data.results).toHaveLength(action === 'find' ? 1 : 7);
+      expect(data.results[0].text).toBe(texts[0]);
+      expect(data.results[0].turn.answer.text).toBe(texts[1]);
+    };
+    if (bench) {
+      const start = performance.now();
+      await tcp('find');
+      console.info('first TCP request ms', performance.now() - start);
+    }
+    const start = performance.now();
+    await warmTabHistory(target.id);
+    if (bench) console.info('remaining warm ms', performance.now() - start);
+    const opened = vi.spyOn(fs, 'open');
+    opened.mockClear();
+    const result = await run();
+    expect(result.json()).toMatchObject({ complete: true, results: [{ text: texts[0],turn:{answer:{text:texts[1]}} }] });
+    expect(opened.mock.calls.filter(([name]) => String(name).endsWith('conversation.enc'))).toHaveLength(0);
+    expect((await run()).json().results).toHaveLength(1);
+    expect(reader).toHaveBeenCalledTimes(1);
+    if (bench) {
+      const measure = async (name: string, call: () => Promise<unknown>) => {
+        const times = [];
+        for (let i = -5; i < 100; i++) {
+          const start = performance.now();
+          await call();
+          if (i >= 0) times.push(performance.now() - start);
+        }
+        times.sort((a, b) => a - b);
+        console.info(name, { p50: times[49], p95: times[94], max: times[99] });
+      };
+      await measure('archive', () => listTabConversationMemory(target.id, { q, limit: 3 }));
+      await measure('find', run);
+      await measure('local TCP', () => tcp('find'));
+      for (let i = 0; i < 6; i++) {
+        const id = `peer-${i}`;
+        getDb()
+          .prepare(
+            "INSERT INTO sessions(id,project_id,task,status,mode,cli_type,agent_id,native_session_id,created_by_user_id) VALUES(?,'project','fixture','running','session','codex','codex',?,?)",
+          )
+          .run(id, id, owner);
+        const peer = getDb().prepare('SELECT * FROM sessions WHERE id=?').get(id) as AgentSession;
+        reader.mockResolvedValueOnce(conversations);
+        await captureTabConversationMemory(sessionAgentContext(peer));
+        getDb().prepare("UPDATE sessions SET native_session_id='next-'||id WHERE id=?").run(id);
+        await warmTabHistory(id);
+      }
+      await measure('global TCP', () => tcp('global'));
+      await measure('all TCP', () => tcp('global', 'all'));
+    }
+    writeFileSync(nativeFile, 'new');
+    reader.mockResolvedValue(source(['原生追加内容']));
+    expect(
+      (await app.inject({ url: '/api/agent-docs/memory/find', query: { q: '原生追加内容' }, headers })).json().results,
+    ).toHaveLength(1);
+    const path = join(tabStoragePath(target.id), 'conversation.enc');
+    const data = readFileSync(path);
+    data[0] ^= 1;
+    writeFileSync(path, data);
+    const changed = await run();
+    expect(changed.body).not.toContain(texts[0]);
+    expect(changed.json().complete).toBe(false);
+  } finally {
+    await app.close();
+  }
+}, 15000);

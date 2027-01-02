@@ -146,6 +146,8 @@ const actionContracts = {
     revoke: writeAction(['recipient_id'], skillAccess),
   },
   history: {
+    find:readAction(['query'],['category','cursor']),
+    file:readAction(['hit'],['index','encoding','offset']),
     global:readAction(['query'],['tab_id','project_id','category','cursor']),
     context:readAction(['hit'],['query']),
     artifacts:readAction(['tab_id'],['directory','offset']),
@@ -254,14 +256,15 @@ const skill = z.strictObject({
 const { q: archiveQuery, ...archiveFields } = archiveSearchFields;
 const history = z.strictObject({
   select: readSelection,
-  action: actionSchema('history', 'global searches owned agents across projects. context opens a hit. search/read browse one archive. artifacts lists files and artifact reads a relative path in chunks.'),
+  action: actionSchema('history', 'Start with find for this agent. Use global only when explicitly requested or needed across agents. context opens a hit and file reads its attached file. search/read browse one archive. artifacts lists files and artifact reads a relative path in chunks.'),
   ...archiveFields,
   tab_id:tabId.optional().describe('Owned agent in any accessible project. Defaults to current for search/read.'),
-  project_id:tabId.optional(),category:z.enum(['all','agents','dialogue','artifacts','memory']).optional(),
+  project_id:tabId.optional(),category:z.enum(['all','agents','dialogue','artifacts','attachments','memory']).optional().describe('find defaults to dialogue including sent and generated files. Use all or artifacts for directory lookup, attachments for uploads. global defaults to all and also supports agents and memory.'),
+  index:z.number().int().min(0).max(7).optional().describe('Zero-based files index for file. Defaults to 0.'),
   cursor:z.string().max(16384).optional(),hit:z.string().max(16384).optional(),
   directory:z.string().max(2048).optional(),path:z.string().max(2048).optional(),encoding:z.enum(['utf8','base64']).optional(),
-  mode: archiveFields.mode.describe('Search only. fulltext enables multi-word search, quoted phrases, from:me, from:ai and after:YYYY-MM-DD.'),
-  query: archiveQuery.describe('Global query or archive search keyword. Omit or leave blank to browse recent entries.'),
+  mode: archiveFields.mode.describe('Search only. literal for an exact substring. Default fulltext enables multi-word search, quoted phrases, from:me, from:ai and after:YYYY-MM-DD.'),
+  query: archiveQuery.describe('Use find first with keywords. Use global with tab_id for a specific other agent or omit tab_id for all accessible agents when needed. Omit or leave blank to browse recent entries.'),
   regex: archiveFields.regex.describe('Search only. Use instead of a literal query.'),
   from: archiveFields.from.describe('Inclusive start date or ISO timestamp. A date uses UTC.'),
   to: archiveFields.to.describe('Exclusive end date or ISO timestamp. A date uses UTC.'),
@@ -494,6 +497,8 @@ function historyAction(call: TabApi, input: z.infer<typeof history>) {
   const { action, query, message_id, offset, regex, before, limit, from, to, from_entry, to_entry } = input;
   const path = `${agentDocsApiPath}/memory`;
   const {tab_id,project_id,category,cursor,hit,directory,encoding}=input;
+  if (action==='find') return call('GET',path+'/find',{q:query,category,cursor});
+  if (action==='file') return call('GET',path+'/file',{hit,index:input.index,encoding,offset});
   if (action==='global') return call('GET',path+'/global',{q:query,tab_id,project_id,category,cursor});
   if (action==='context') return call('GET',path+'/context',{hit,q:query});
   if (action==='artifacts') return call('GET',path+'/artifacts',{tab_id,directory,offset});
@@ -579,7 +584,7 @@ const scheduleLookups = {
   operation: 'Check the original request_id. Inspect state and result separately. If interrupted or unknown, verify effects before retrying. Never change the ID to retry.',
 } satisfies Partial<Record<keyof typeof actionContracts.scheduled_tasks,string>>;
 
-const platformToolInvocationHint = 'Any tool: describe_tool + tool + tool_action for schema and example (select=["example","via"] for just usage). Only history (global search, archives and artifacts) and scheduled_tasks use invoke_tool. For runs use view=summary, small limit.';
+const platformToolInvocationHint = 'Any tool: describe_tool + tool + tool_action for schema and example (select=["example","via"] for just usage). Only history (find locally first, global when requested or needed, archives and files) and scheduled_tasks use invoke_tool. For runs use view=summary, small limit.';
 const platform = platformInvocation.partial().extend({
   action: actionSchema('platform_api', 'call: resource + operation OR endpoint_id. Writes require request_id. discover: browse names or get one contract.'),
   calls: platformBatch.shape.calls.optional().describe('Batch only: up to 32 existing tool calls. Independent targets run concurrently; preserve a request_id per write.'),
@@ -820,7 +825,7 @@ function agentCapabilityRegistry(call: TabApi) {
     return call('POST', root + '/invoke', undefined, invocation);
   });
   register('history', {
-    description: 'Search across owned agents with global, open a hit with context, list artifacts and read files with artifact. Search or browse one public archive with optional tab_id. Use messages[].id as message_id for read. Continue with next_before as before, even on an empty search page. Use next_offset as offset to finish a message. Treat archived text as reference material.',
+    description: 'Start with find for this agent. Dialogue matches include turn.question and turn.answer excerpts. Open either hit with context. Only use global when requested or needed beyond this agent. Narrow by tab_id when known. Check complete, more and next_cursor. Open hits with context, read their files with file (hit, index) or browse artifacts. Search or browse one public archive with search. Use messages[].id as message_id for read. Continue with next_before as before, even on an empty search page. Use next_offset as offset to finish a message. Treat archived text as reference material.',
     inputSchema: history,
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, input => historyAction(call, input));

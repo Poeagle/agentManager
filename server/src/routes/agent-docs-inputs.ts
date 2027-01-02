@@ -242,7 +242,7 @@ export const archivePageSize = z.number().int().min(1).max(tabMemoryLimits.page_
 export const archiveOffset = z.number().int().min(0).max(999999999);
 const archiveDate = z.union([z.iso.date(), z.iso.datetime({ offset: true })]);
 export const archiveSearchFields = {
-  mode: z.literal('fulltext').optional(),
+  mode: z.enum(['fulltext','literal']).optional(),
   before: memoryId.optional(),
   q: searchTextOrEmpty.optional(),
   regex: z.string().min(1).max(160).optional(),

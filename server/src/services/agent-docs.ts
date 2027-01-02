@@ -307,7 +307,7 @@ export function agentDocsTabInstructions(session: AgentSession) {
     '- 定时任务默认留在当前 agent，仅用户另指定时传 target_session_id。渠道程序用 program.execution_project_id。',
     ...(artifactDirectory ? [`- **产物** 需要交付文件时，保存到 ${JSON.stringify(artifactDirectory)}，在最终回复中使用文件的绝对路径链接。` + (session.project_id ? '项目源码和配置在项目目录修改。' : '')] : []),
     '- **工具** 直接调用 MCP，仅 history 和 scheduled_tasks 走 platform_api.invoke_tool。参数见 platform_api.describe_tool，备用见 agent-docs。',
-    '- history 用 global 跨项目检索，search 查归档，read 按 message_id 读原文。agents.meter 查用量。',
+    '- history 用 find 查本 agent，仅用户指定或确有需要时用 global 跨 agent，search 查归档，read 按 message_id 读原文。agents.meter 查用量。',
     '</agents_tab_identity>',
   ].join('\n');
 }

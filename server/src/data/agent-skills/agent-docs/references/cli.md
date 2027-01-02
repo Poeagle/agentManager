@@ -4,6 +4,7 @@
 
 | 已声明的操作 | 接口 | 用途 |
 |---|---|---|
+| `find-history`、`read-history-file` | `GET /memory/find`、`GET /memory/file` | [默认查本 agent](memory.md)，按命中与文件序号读取附件。 |
 | `global-search`、`read-context` | `GET /memory/global`、`GET /memory/context` | [跨项目查历史、记忆和制品](memory.md)，按命中定位原文。 |
 | `list-artifacts`、`read-artifact` | `GET /memory/artifacts`、`GET /memory/artifact` | [列目录、分块读文件](memory.md)。 |
 | `read-working`、`replace-working` | `GET /knowledge/working`、`POST /knowledge/working` | [按版本读取和更新工作笔记](knowledge-use.md#工作笔记和使用结果)。 |

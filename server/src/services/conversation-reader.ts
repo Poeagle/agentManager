@@ -786,7 +786,7 @@ export async function readEarlierContext(session: PromptContextSession, cursor: 
  * bodies or tool output; only the requested page's public text is read. */
 export async function readConversation(
   session: PromptContextSession & {id?: string},
-  query: { after?: string; before?: string; limit?: number; includeContext?: boolean; plainText?: boolean; includeGeneratedImages?: boolean } = {},
+  query: { after?: string; before?: string; limit?: number; includeContext?: boolean; plainText?: boolean; includeGeneratedImages?: boolean; storageTabId?: string } = {},
 ) {
   const adapter = agentForSession(session);
   const context = agentContext(session);
@@ -1076,11 +1076,11 @@ export async function readConversation(
           if (parsed) {
             const image = parsed.generatedImage;
             const generatedImagePath = image?.pngBase64 && context.projectPath
-              ? await publishConversationGeneratedImage(session.id!, image.pngBase64)
+              ? await publishConversationGeneratedImage(query.storageTabId ?? session.id!, image.pngBase64)
               : undefined;
             if (image && !generatedImagePath) continue;
             const restored = parsed.imageDigests && session.id && context.projectPath
-              ? await recoverConversationImageAttachments(session.id, context.nativeId, item.id, context.projectPath, parsed.message.text, parsed.imageDigests)
+              ? await recoverConversationImageAttachments(session.id, context.nativeId, item.id, context.projectPath, parsed.message.text, parsed.imageDigests,query.storageTabId)
               : undefined;
             messages.push({
               id: item.id,

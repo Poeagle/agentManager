@@ -153,7 +153,7 @@ export function featureRequirement(method: string, path: string) {
     if (action === 'knowledge' && sub === 'access') features.push('knowledge_access');
     if (action === 'memory' || action === 'knowledge' && sub === 'working') features.push('sessions');
     if (action === 'meter') features.push('usage','sessions');
-    if (action === 'memory' && ['artifacts','artifact'].includes(sub)) features.push('files');
+    if (action === 'memory' && ['artifacts','artifact','file'].includes(sub)) features.push('files');
     if (action === 'projects') features.push('projects');
     if (['tabs','messages','remote','batches','inbox','channel-notices','execution-options'].includes(action)) features.push('collaboration','sessions');
     if (action === 'tabs' && !sub && method === 'POST') features.push('session_create');

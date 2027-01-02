@@ -1,4 +1,5 @@
-import {sessionAgentId} from '../services/agents/registry.js';
+import { agentForSession } from '../services/agents/index.js';
+import { sessionAgentId } from '../services/agents/registry.js';
 import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -15,11 +16,13 @@ import { sessionRecordArchiveState, sessionRecordDeletionState } from '../servic
 import { readConversation, type ConversationMessage } from '../services/conversation-reader.js';
 import { stat } from 'node:fs/promises';
 import { nativeConversationFile } from '../services/prompt-context.js';
-import { searchDocuments, nativeSearchPage } from '../services/history-index.js';
-import { archiveWindow, searchPrevious } from '../services/tab-conversation-memory.js';
+import { searchDocuments, nativeSearchPage, searchPrepared } from '../services/history-index.js';
+import { archiveWindow, searchPrevious, warmTabHistory } from '../services/tab-conversation-memory.js';
 import { parseSearch, plain, readingMatch, type SearchPage, type SearchRow } from '../shared/history-search.js';
 import { searchInput } from '../shared/history-search.js';
 import { automaticConversationContext } from '../shared/conversation-context.js';
+import type { TurnLookup } from '../services/history-turns.js';
+import { messageFiles } from '../services/agent-artifacts.js';
 import { tabArtifactDirectory } from '../services/tab-storage.js';
 
 const binding = z.string().min(1).max(2048).nullable();
@@ -27,6 +30,7 @@ export const historyCursor = z.strictObject({
   native: binding,
   generation: binding,
   archive: z.boolean(),
+  fallback: z.boolean().optional(),
   before: z
     .string()
     .regex(/^(?:\d+-)?[a-f0-9]{32}$/)
@@ -61,7 +65,8 @@ function accessible(user: string, id: string) {
   if (!direct && !userCanReadArchivedOwnedSession(user, id)) return;
   return { session, archive: direct && session.created_by_user_id === user };
 }
-function publicRow(m: ConversationMessage): SearchRow | undefined {
+// Browser search retains public attachment labels. Agent callers pass false when file access is denied.
+function publicRow(m: ConversationMessage, mediaTab?: string | false): SearchRow | undefined {
   if (
     m.queued ||
     m.presentation ||
@@ -73,12 +78,16 @@ function publicRow(m: ConversationMessage): SearchRow | undefined {
   let text = m.text;
   if (m.role === 'user') {
     text = searchInput(text.replace(/\n\n<agentmanager_attachments>[\s\S]*?<\/agentmanager_attachments>$/, ''));
-    if (!text) text = m.attachments?.map((a) => a.name).join('、') ?? '';
+    if (!text && mediaTab !== false) text = m.attachments?.map((a) => a.name).join('、') ?? '';
   } else if (m.content_blocks?.length)
     text = m.content_blocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n');
+  const files = mediaTab && messageFiles(mediaTab, m);
+  if (!text.trim() && files) text = files.map((item) => item.name).join('、');
   if (!text.trim()) return;
   return {
     id: m.id,
+    turnKey: m.turn_id,
+    ...(files && files.length && { files }),
     text,
     timestamp: m.timestamp,
     kind: m.role === 'user' ? 'user' : m.phase === 'commentary' ? 'progress' : 'final',
@@ -92,16 +101,26 @@ export async function search(
   archive: boolean,
   body: SearchRequest,
   present: Present,
+  media?: boolean,
+  turns?: TurnLookup,
 ): Promise<SearchPage | null> {
   const id = session.id,
     native = nativeConversationId(session);
   const { cursor, files } = body;
   if (cursor && cursor.native !== native) return null;
   const query = parseSearch(body.query);
-  const artifacts = sessionWorkspacePath(session) ? tabArtifactDirectory(id) : undefined;
+  const artifacts = media===undefined && sessionWorkspacePath(session) ? tabArtifactDirectory(id) : undefined;
   if (cursor?.archive) {
-    if (!archive || !native) return null;
-    const page = await searchPrevious(sessionAgentContext(session), query, cursor.before, files);
+    if (!archive) return null;
+    const page = await searchPrevious(
+      sessionAgentContext(session),
+      query,
+      cursor.before,
+      files,
+      media,
+      cursor.fallback,
+      turns,
+    );
     if (!page) return null;
     const state = sessionRecordArchiveState(id);
     return {
@@ -112,15 +131,20 @@ export async function search(
       partial: state === 'failed' ? '部分归档暂不可用' : state === 'pending' ? '历史归档中' : undefined,
     };
   }
-  const page = await nativePage(session, present, cursor);
+  const page = await nativePage(session, present, cursor, media);
   if (!page) return null;
-  const { generation, hasMore, before, partial } = page;
-  const docs = page.rows.map((row) => ({
-    ...row,
-    key: 'native:' + row.id + ':' + createHash('sha256').update(row.text).digest('hex'),
-    read: async () => row.text,
-  }));
-  const hits = await searchDocuments(id, docs, query, files);
+  const { generation, hasMore, before, partial, prepared } = page;
+  if (turns) for (const row of page.rows) turns.native.push({ ...row, text: row.text.slice(0, 601), cursor });
+  const docs = prepared
+    ? []
+    : page.rows.map((row) => ({
+        ...row,
+        key: 'native:' + row.id + ':' + createHash('sha256').update(row.text).digest('hex'),
+        read: async () => row.text,
+      }));
+  const hits = prepared
+    ? searchPrepared(prepared, query, !!files, !!media)
+    : await searchDocuments(id, docs, query, files);
   return {
     ...hits,
     native,
@@ -133,7 +157,7 @@ export async function search(
         : null,
   };
 }
-async function nativePage(session: Session, present: Present, cursor?: SearchRequest['cursor']) {
+async function nativePage(session: Session, present: Present, cursor?: SearchRequest['cursor'], media?: boolean) {
   const id = session.id,
     native = nativeConversationId(session);
   if (cursor && (cursor.archive || cursor.native !== native)) return null;
@@ -144,7 +168,14 @@ async function nativePage(session: Session, present: Present, cursor?: SearchReq
     file
       ? stat(file.path, { bigint: true })
           .then((s) =>
-            JSON.stringify([sessionReadBinding(session), file.path, String(s.ino), String(s.size), String(s.ctimeNs)]),
+            JSON.stringify([
+              media,
+              sessionReadBinding(session),
+              file.path,
+              String(s.ino),
+              String(s.size),
+              String(s.ctimeNs),
+            ]),
           )
           .catch(() => undefined)
       : undefined;
@@ -152,28 +183,74 @@ async function nativePage(session: Session, present: Present, cursor?: SearchReq
   let page = stamp ? nativeSearchPage(id, stamp, cursor?.before) : undefined;
   let partial: string | undefined;
   if (!page) {
-    const data = await readConversation(source, { before: cursor?.before, limit: 80, plainText: true });
+    const data = await readConversation(source, {
+      before: cursor?.before,
+      limit: 80,
+      plainText: true,
+      ...(media && { includeGeneratedImages: true }),
+    });
     if (cursor && data.reset) return null;
     if (!data.available && native) partial = '部分原生记录暂不可读';
     const rows = present(id, native, data.messages)
-      .flatMap((m) => publicRow(m) ?? [])
+      .flatMap((m) => publicRow(m, media && id) ?? [])
       .reverse();
     page = { rows, before: data.messages[0]?.id, hasMore: data.has_more, generation: data.generation ?? null };
-    if (data.available && stamp && stamp === (await revision())) nativeSearchPage(id, stamp, cursor?.before, page);
+    if (data.available && stamp && stamp === (await revision()))
+      page = nativeSearchPage(id, stamp, cursor?.before, page) ?? page;
   }
   const { generation, hasMore, before } = page;
   if ((cursor && generation !== cursor.generation) || (hasMore && (!before || before === cursor?.before))) return null;
   return { ...page, partial };
 }
 
-export async function contextWindow(session: Session, archive: boolean, body: AroundRequest, present: Present) {
-  if (!body.native || body.native !== nativeConversationId(session)) return null;
+// Opened tabs get priority. Coalesce double opens and yield between native
+// pages so speculative reads cannot monopolize the foreground request loop.
+const warming = new Set<string>();
+export function warmConversationSearch(session: Session, present: Present) {
+  const key = sessionReadBinding(session);
+  if (warming.has(key) || warming.size >= 2) return;
+  warming.add(key);
+  setImmediate(async () => {
+    try {
+      await warmTabHistory(session.id);
+      if (!session.project_id || !agentForSession(session).history.file) return;
+      let cursor: SearchRequest['cursor'];
+      for (let n = 0; n < 8; n++) {
+        const current = getSession(session.id);
+        if (!current || sessionReadBinding(current) !== key) break;
+        const page = await nativePage(session, present, cursor, true);
+        if (!page?.hasMore || !page.before || page.partial) break;
+        cursor = {
+          native: nativeConversationId(session),
+          generation: page.generation,
+          archive: false,
+          before: page.before,
+        };
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+    } catch {
+      /* A foreground search can still read the authoritative sources. */
+    } finally {
+      warming.delete(key);
+    }
+  }).unref();
+}
+
+export async function contextWindow(
+  session: Session,
+  archive: boolean,
+  body: AroundRequest,
+  present: Present,
+  media?: boolean,
+) {
+  if (body.native !== nativeConversationId(session) || (!body.native && !body.around.startsWith('archive-')))
+    return null;
   let rows: SearchRow[] | null;
   if (body.around.startsWith('archive-')) {
     if (!archive) return null;
-    rows = await archiveWindow(sessionAgentContext(session), body.around.slice(8));
+    rows = await archiveWindow(sessionAgentContext(session), body.around.slice(8), media);
   } else {
-    const page = await nativePage(session, present, body.cursor);
+    const page = await nativePage(session, present, body.cursor, media);
     if (!page) return null;
     const at = page.rows.findIndex((row) => row.id === body.around);
     if (at < 0) return null;
@@ -182,7 +259,7 @@ export async function contextWindow(session: Session, archive: boolean, body: Ar
   if (!rows) return null;
   const query = parseSearch(body.query ?? '');
   return {
-    rows: rows.map((row) => {
+    rows: rows.map(({ turnKey: _, ...row }) => {
       const visible = row.kind === 'user' ? searchInput(row.text) : row.text;
       let text = visible;
       let hit = row.id === body.around ? readingMatch(text, query.terms, query.quoted) : null;

@@ -1256,9 +1256,10 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     scoped.get('/capabilities', async req => {
       const scope = readActor(req);
       const user = findUserById(scope.userId);
-      const operations = ['list-tabs', 'read-tab', 'tab-controls', 'tab-environments', 'inbox', 'read-message', 'execution-options', 'operation', 'read-batch', 'search-api', 'describe-api', 'describe-tool', 'call-api', 'call-batch', 'call-transport', 'call-socket', 'channel-notices', 'read-tab-memory', 'find-knowledge', 'read-knowledge', 'dream', 'list-feedback', 'read-feedback', 'list-projects', 'running-projects', 'read-project', 'list-scheduled-tasks', 'read-scheduled-task', 'scheduled-task-runs'];
+      const operations = ['list-tabs', 'read-tab', 'tab-controls', 'tab-environments', 'inbox', 'read-message', 'execution-options', 'operation', 'read-batch', 'search-api', 'describe-api', 'describe-tool', 'call-api', 'call-batch', 'call-transport', 'call-socket', 'channel-notices', 'find-history', 'read-context', 'read-tab-memory', 'find-knowledge', 'read-knowledge', 'dream', 'list-feedback', 'read-feedback', 'list-projects', 'running-projects', 'read-project', 'list-scheduled-tasks', 'read-scheduled-task', 'scheduled-task-runs'];
+      if (!routeDenial('GET','/api/files/artifacts',scope.userId,true)) operations.push('read-history-file');
       if (scope.privateKnowledgeAllowed && !routeDenial('GET',agentDocsApiPath+'/memory/global',scope.userId,true)) {
-        operations.push('global-search','read-context','read-working');
+        operations.push('global-search','read-working');
         if (!routeDenial('GET',agentDocsApiPath+'/memory/artifacts',scope.userId,true)) operations.push('list-artifacts','read-artifact');
         if (agentDocsAllowed(scope.source,'write') && !routeDenial('POST',agentDocsApiPath+'/knowledge/working',scope.userId,true)) operations.push('replace-working');
       }

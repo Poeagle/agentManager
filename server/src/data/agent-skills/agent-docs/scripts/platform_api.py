@@ -77,9 +77,18 @@ def parse_args():
     commands.add_parser("write-scheduled-task", help=schedule_help, description=schedule_help)
     memory = commands.add_parser("read-tab-memory", help="Read public dialogue in an owned agent archive")
     memory.add_argument("--tab-id")
+    local = commands.add_parser("find-history", help="Search current and past conversations of this agent")
+    local.add_argument("--query", required=True)
+    local.add_argument("--category", choices=["dialogue", "attachments", "artifacts", "all"])
+    local.add_argument("--cursor")
+    linked = commands.add_parser("read-history-file", help="Read a file linked to a history hit")
+    linked.add_argument("--hit", required=True)
+    linked.add_argument("--index", type=int, choices=range(8))
+    linked.add_argument("--encoding", choices=["utf8", "base64"])
+    linked.add_argument("--offset", type=int)
     lookup = commands.add_parser("global-search", help="Search owned agents, conversation history, memory and artifacts")
     lookup.add_argument("--query", required=True)
-    lookup.add_argument("--category", choices=["agents", "dialogue", "memory", "artifacts", "all"])
+    lookup.add_argument("--category", choices=["agents", "dialogue", "memory", "attachments", "artifacts", "all"])
     lookup.add_argument("--project-id")
     lookup.add_argument("--tab-id")
     lookup.add_argument("--cursor")
@@ -98,7 +107,9 @@ def parse_args():
     commands.add_parser("meter")
     commands.add_parser("read-working").add_argument("--tab-id")
     commands.add_parser("replace-working", help="Read request_id, base_revision and notes as JSON on stdin")
-    memory.add_argument("--fulltext", action="store_true")
+    mode = memory.add_mutually_exclusive_group()
+    mode.add_argument("--fulltext", action="store_true")
+    mode.add_argument("--literal", action="store_true")
     search_pattern = memory.add_mutually_exclusive_group()
     search_pattern.add_argument("--query")
     search_pattern.add_argument("--regex")
@@ -309,10 +320,11 @@ def make_request(args):
                     raise ValueError("--run-id 只用于详情，不能与 --view 或 --limit 合用")
             else:
                 query = {k: v for k, v in {"before": args.before, "view": args.view, "limit": args.limit}.items() if v is not None}
-    elif command in ("global-search", "read-context", "list-artifacts", "read-artifact", "read-working", "meter"):
-        route = {"global-search": "/memory/global", "read-context": "/memory/context", "list-artifacts": "/memory/artifacts",
+    elif command in ("find-history", "read-history-file", "global-search", "read-context", "list-artifacts", "read-artifact", "read-working", "meter"):
+        route = {"find-history": "/memory/find", "read-history-file": "/memory/file",
+                 "global-search": "/memory/global", "read-context": "/memory/context", "list-artifacts": "/memory/artifacts",
                  "read-artifact": "/memory/artifact", "read-working": "/knowledge/working", "meter": "/meter"}[command]
-        for key in ("query", "category", "project_id", "tab_id", "cursor", "hit", "path", "directory", "offset", "encoding"):
+        for key in ("query", "category", "project_id", "tab_id", "cursor", "hit", "index", "path", "directory", "offset", "encoding"):
             value = getattr(args, key, None)
             if value is not None:
                 query["q" if key == "query" else key] = value
@@ -329,10 +341,10 @@ def make_request(args):
                 query["offset"] = args.offset
         elif args.offset is not None:
             raise ValueError("--offset 需要与 --message 一起使用")
-        if args.fulltext:
+        if args.fulltext or args.literal:
             if not args.query:
-                raise ValueError("--fulltext 需要与 --query 一起使用")
-            query["mode"] = "fulltext"
+                raise ValueError("--fulltext 或 --literal 需要与 --query 一起使用")
+            query["mode"] = "literal" if args.literal else "fulltext"
         if args.tab_id:
             query["tab_id"] = args.tab_id
     elif command in ("list-feedback", "read-feedback"):

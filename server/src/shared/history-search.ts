@@ -19,8 +19,9 @@ export function searchInput(value: string) {
 // Offsets always refer to the displayed text, including when a full-width form folds.
 export type SearchQuery = { terms: string[]; quoted: string[]; role?: 'user' | 'assistant'; after?: number };
 export type SearchMatch = { rank: number; start: number; hits: [number, number][] };
-export type SearchRow = { id: string; kind: 'user' | 'final' | 'progress'; text: string; timestamp: string | null };
-export type SearchCursor = { native: string | null; generation: string | null; archive: boolean; before?: string };
+export type HistoryFile = { store: 'attachments' | 'artifacts'; path: string; name: string; kind: 'file' | 'image' };
+export type SearchRow = { turnKey?: string; files?: HistoryFile[]; id: string; kind: 'user' | 'final' | 'progress'; text: string; timestamp: string | null };
+export type SearchCursor = { native: string | null; generation: string | null; archive: boolean; fallback?: boolean; before?: string };
 export type HistoryTarget = { id: string; native: string; around: string; query: string; cursor?: SearchCursor };
 export type SearchPage = {
   rows: (SearchRow & { match: SearchMatch; cursor?: SearchCursor })[];
@@ -81,9 +82,9 @@ function fuzzy(text: string, term: string): SearchMatch['hits'] | undefined {
     if (hits.length === term.length) return hits;
   }
 }
-export function readingMatch(value: string, terms: string[], quoted: string[] = []): SearchMatch | null {
+export function readingMatch(value: string, terms: string[], quoted: string[] = [], folded = false): SearchMatch | null {
   if (!terms.length) return { rank: 0, start: 0, hits: [] };
-  const text = fold(value),
+  const text = folded ? value : fold(value),
     phrase = terms.join(' '),
     exact = text.indexOf(phrase);
   if (exact >= 0) return { rank: exact === 0 ? 0 : 1, start: exact, hits: [[exact, exact + phrase.length]] };
