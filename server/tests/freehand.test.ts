@@ -496,13 +496,11 @@ for history in ([], [{'role': 'user', 'content': 'original task'}, {'role': 'ass
   const notes = result.stdout.trim().split('\n');
   expect(notes).toHaveLength(4);
   expect(new Set(notes).size).toBe(1);
-  expect(notes[0].match(/prompt caching/gi)).toHaveLength(1);
-  expect(notes[0]).toMatch(/modifying, deleting, or reordering.*invalidate the cache for everything that follows/i);
-  expect(notes[0]).toContain('The earlier the change, the greater the potential cost.');
-  expect(notes[0]).toContain('prefer preserving the longest possible unchanged prefix');
-  expect(notes[0]).toMatch(/when pruning, try to preserve the full input of an earlier model request as a prefix/i);
-  expect(notes[0]).toContain('even a small edit near its end can sharply reduce cache reuse');
-  expect(notes[0]).not.toMatch(/tool outputs|when context space is ample|remaining work/i);
+  expect(notes[0]).toBe(
+    'Shorter contexts reduce recurring input costs and help you stay focused. ' +
+    'Prompt caching rewards unchanged prefixes. ' +
+    'When pruning, preserving a complete earlier request as a prefix can improve cache reuse.',
+  );
 });
 
 it('delivers streamed and JSON replies exactly once across model calls', () => {
