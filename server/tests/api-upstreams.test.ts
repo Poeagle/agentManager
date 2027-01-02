@@ -229,6 +229,8 @@ it('syncs group billing without duplicating the parent URL', async () => {
   expect(fields.baseUrl).toBeUndefined();
   const single = allCodexEnvironments().find((e) => e.id === 'provider:' + readAgentManagement(library).providers[0].id);
   expect(single).toMatchObject({name: 'Gateway', upstreamName: 'Gateway', keyName: 'work'});
+  const { configuredAccounts } = await import('../src/services/agents/shared-api.js');
+  expect(configuredAccounts.metadata!('provider:' + saved.json().keyId)?.baseUrl).toBe('https://xindu.xyz/v1');
   const { codexMetadataGateway } = await import('../src/services/agents/codex/controls.js');
   const { providerModelMetadata } = await import('../src/services/agents/provider-pricing.js');
   const gateway = codexMetadataGateway(saved.json().keyId, 'http://127.0.0.1:42010/api/codex-providers/' + saved.json().keyId + '/v1');

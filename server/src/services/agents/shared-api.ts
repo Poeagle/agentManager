@@ -1,5 +1,5 @@
 import { protocolSelector } from './model-routing.js';
-import { accountLabel, keyInventory, routingSnapshot, routeConfigured, routeSecret } from './api-keys.js';
+import { accountLabel, apiSourceById, keyInventory, routingSnapshot, routeConfigured, routeSecret } from './api-keys.js';
 import { config } from '../../config.js';
 import { detectProviderProtocol } from './provider-probe.js';
 import {apiGrantOwner} from './legacy-provider-bindings.js';
@@ -129,7 +129,7 @@ export const configuredAccounts: AccountSource & { probe: typeof detectProviderP
     return providerAccount(provider);
   },
   removed: (binding) => providerRemoved(apiGrantOwner, binding.slice(9)),
-  metadata: (binding) => apiProviders().find((p) => 'provider:' + p.id === binding)?.fields,
+  metadata: (binding) => apiSourceById(binding.slice('provider:'.length))?.fields ?? apiProviders().find((p) => 'provider:' + p.id === binding)?.fields,
   route(binding, options) {
     const id = binding.slice(9);
     const provider = enabledSource(binding);
