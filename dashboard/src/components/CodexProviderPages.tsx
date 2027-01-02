@@ -25,7 +25,7 @@ export function CodexProviderPage({provider, providers, quotaQuery, allowance}: 
   if (provider.auth_mode !== 'api') return <p role="status">等待确认认证方式。</p>;
 
   const group = provider.balance_group;
-  if (!group) return <CodexEngineBalancePage id={provider.id} name={provider.name} />;
+  if (!group) return <CodexEngineBalancePage id={provider.id} name={provider.name} upstream_name={provider.upstream_name} />;
 
   const members = providers.filter(option => option.auth_mode === 'api' && option.balance_group === group);
   return <CodexEngineBalanceGroupPage group={group} provider={provider} members={members} />;

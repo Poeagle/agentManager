@@ -1,13 +1,22 @@
 import type {StoredProvider} from './management-store.js';
 import {apiTariffAt,tokenPriceBreakdown,confirmedClaudeMetadata,estimatePublicApiCost,publicApiModel,pricingSnapshot,type PublicApiCatalog} from './model-pricing.js';
-import {deepseekCatalogModel,deepseekReferenceId,deepseekRates,isOfficialDeepSeek} from './deepseek-pricing.js';
+import {deepseekCatalogModel,deepseekListRates,deepseekReferenceId,deepseekRates,isOfficialDeepSeek} from './deepseek-pricing.js';
 import type {AgentModelMetadata} from './types.js';
 import {storedModelCapabilities,parseModelCapabilities} from './model-capabilities.js';
 
 type Fields = StoredProvider['fields'];
 export interface ProviderBillingSnapshot {
  source:'sub2api';observedAt:number;resolvedRate:number;effectiveRate:number;peakEnabled:boolean;
+ groupRate?:number;groupName?:string;groupDescription?:string;
  peakMultiplier?:number;peakStart?:string;peakEnd?:string;timeZone?:string;
+}
+const sub2apiOrigins=new Set(['https://sub.wanzhao.top','https://xindu.xyz']);
+export function sub2ApiOrigin(baseUrl:unknown):string|null{
+ try{
+  if(typeof baseUrl!=='string')return null;
+  const url=new URL(baseUrl);
+  return url.username||url.password||url.search||url.hash?null:sub2apiOrigins.has(url.origin)?url.origin:null;
+ }catch{return null;}
 }
 export interface ProviderBillingMetadata extends Omit<ProviderBillingSnapshot,'observedAt'|'effectiveRate'>{observedAt:string;}
 type RateVersion = {at:number;rates:Record<string,number>;providerRate?:number|null;providerBilling?:ProviderBillingSnapshot;effective?:boolean;fallbackRate?:number};
@@ -19,7 +28,8 @@ export function providerRateFields(base:unknown,fields?:Fields) {
   return [{key:'providerRateMultiplier',label:'Provider 计费倍率',type:'text' as const,
     ...(fields?.providerRateSource==='sub2api'?{label:'Provider 自动倍率'}:{}),
     value:typeof fields?.providerRateMultiplier==='string'?fields.providerRateMultiplier:'',
-    description:(fields?.providerRateSource==='sub2api'?'每 30 秒读取 Sub2API 倍率。手动值在下次成功同步前生效。':'第三方未提供模型费率时，用此倍率折算官方参考价。')+' 仅修改倍率时，保存后立即用于后续请求。'}];
+    ...(fields?.providerRateSource==='sub2api'?{readOnly:true}:{}),
+    description:(fields?.providerRateSource==='sub2api'?'按 Sub2API 分组自动同步倍率与峰时规则，更换分组后自动更新。':'第三方未提供模型费率时，用此倍率折算官方参考价。')+' 仅修改倍率时，保存后立即用于后续请求。'}];
 }
 
 function versions(fields?:Fields):RateVersion[] {
@@ -86,6 +96,9 @@ export function saveProviderBillingSnapshot(next:Fields,previous:Fields,snapshot
  // The upstream observation can predate local acceptance. Never reprice earlier requests.
  const history=versions(previous);
  const stored:ProviderBillingSnapshot={source:'sub2api',observedAt:snapshot.observedAt,resolvedRate:snapshot.resolvedRate,effectiveRate:snapshot.effectiveRate,peakEnabled:snapshot.peakEnabled,
+  ...(snapshot.groupRate!==undefined?{groupRate:snapshot.groupRate}:{}),
+  ...(snapshot.groupName?{groupName:snapshot.groupName}:{}),
+  ...(snapshot.groupDescription?{groupDescription:snapshot.groupDescription}:{}),
   ...(snapshot.peakEnabled?{peakMultiplier:snapshot.peakMultiplier,peakStart:snapshot.peakStart,peakEnd:snapshot.peakEnd,timeZone:snapshot.timeZone}:{})};
  const first=history[0];
  if(!first?.effective||first.providerRate!==snapshot.effectiveRate||JSON.stringify(first.providerBilling?{...first.providerBilling,observedAt:0}:null)!==JSON.stringify({...stored,observedAt:0}))
@@ -186,6 +199,8 @@ export function providerModelMetadata(model:string,base:unknown,fields?:Fields):
   const official=!!catalog&&catalog===endpoint||isOfficialDeepSeek(base);
   const reference=info?.api_pricing??(!official&&!endpoint&&id.startsWith('deepseek-')
     ?deepseekCatalogModel(deepseekReferenceId(id))?.api_pricing:undefined);
+  const gatewayDeepseek=!!reference&&'peak' in reference&&!official&&!!sub2ApiOrigin(base);
+  const listed=gatewayDeepseek?{currency:'USD',source:reference.source,bands:[{rates:reference.peak!}]}:reference;
   const provider=openRouterEndpoint(base)?publicApiModel('openrouter',model):undefined;
   const stored=storedModelCapabilities(fields?.modelCapabilities);
   const capabilities=Object.hasOwn(stored,model)?stored[model]:undefined;
@@ -198,7 +213,7 @@ export function providerModelMetadata(model:string,base:unknown,fields?:Fields):
     context_window:storedModelCapabilities(fields?.modelContextOverrides)[model]?.context_window
       ??capabilities?.context_window??provider?.context_window??officialWindow,
     input_modalities:capabilities?.input_modalities??provider?.input_modalities??officialInputs,
-    api_pricing:reference?{...reference,reference_only:!official,provider_multiplier:official?1:provider?undefined:modelRate(fields,model)??(fields?.providerRateMultiplier?Number(fields.providerRateMultiplier):undefined)}:undefined,
+    api_pricing:listed?{...listed,reference_only:!official,provider_multiplier:official?1:provider?undefined:modelRate(fields,model)??(fields?.providerRateMultiplier?Number(fields.providerRateMultiplier):undefined)}:undefined,
     provider_pricing:provider?.api_pricing,
     provider_billing:providerBillingMetadata(fields),
   };
@@ -225,7 +240,8 @@ export function estimateProviderApiCost(base:unknown,fields:Fields|undefined,mod
   const estimate=useProvider?estimatePublicApiCost('openrouter',model,at,tokens,cacheWrites):
     catalog&&!useDeepseek?estimatePublicApiCost(catalog,id,at,tokens,cacheWrites):null;
   const priceId=useDeepseek&&!deepseek?deepseekReferenceId(id,epoch):id;
-  const rates=useDeepseek?deepseekRates(priceId,epoch):estimate?.rates;
+  const gateway=!deepseek&&!!sub2ApiOrigin(base);
+  const rates=useDeepseek?(deepseek?deepseekRates(priceId,epoch):gateway?deepseekListRates(priceId,epoch):deepseekRates(priceId,epoch)):estimate?.rates;
   if(!rates)return null;
   const breakdown=useDeepseek?(cacheWrites?.some(Boolean)?null:tokenPriceBreakdown(tokens,rates)):estimate?.breakdown;
   if(!breakdown)return null;

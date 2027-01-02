@@ -124,6 +124,8 @@ export type CatalogProvider = Pick<AgentProviderState,'id'|'name'|'models'|'fiel
 export interface AgentProviderState {
   id: string;
   name: string;
+  upstreamName?: string;
+  keyName?: string;
   kind: string;
   enabled: boolean;
   managed: boolean;

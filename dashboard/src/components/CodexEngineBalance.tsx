@@ -108,7 +108,7 @@ export function BalanceSummary({id,phone}:{id:string;phone?:boolean}){
  }
  return <span>{metricText(balance.isPending?'读取中…':balance.isError?'读取失败':data?.amount!==undefined?`${formatWalletBalance(data.amount,data.currency)}${data.status==='stale'?' · 已过期':''}`:walletAmountText(data), balance.isError?undefined:metricColor('balance',data?.amount))}</span>;
 }
-type Provider = {id: string; name: string};
+type Provider = {id: string; name: string; upstream_name?: string; key_name?: string};
 
 function balanceTime(data?: Balance) {
   return data?.checkedAt ? formatDisplayTimestamp(data.checkedAt) : '未提供';
@@ -131,6 +131,7 @@ export function WalletOverview({fields,minWidth}:{fields:[string,React.ReactNode
 export function CodexEngineBalancePage({id, name}: Provider) {
   const query = useEngineBalance(id);
   const data = query.data;
+  const displayName = name;
   const overview=()=> <section className="ci-api-overview">
     <p className="ci-observation">
       <span>当前上游余额 <WalletValue metric="balance" amount={data?.amount} currency={data?.currency}/></span>
@@ -140,7 +141,7 @@ export function CodexEngineBalancePage({id, name}: Provider) {
     </p>
     <section className="ci-section">
       <WalletOverview minWidth={850} fields={[
-        ['Provider',<WalletUsageButton name={name} data={data}/>],
+        ['Provider',<WalletUsageButton name={displayName} data={data}/>],
         ['URL',<ProviderUrl value={data?.origin}/>],
         ['今日实际扣费',data?.todayActualCost==null ? '未提供' : <WalletValue metric="amount" amount={data.todayActualCost} currency={data.currency}/>],
         ...walletFields(query),
@@ -148,7 +149,7 @@ export function CodexEngineBalancePage({id, name}: Provider) {
       ]}/>
     </section>
   </section>;
-  return <CodexAccountInsights id={id} name={name} apiOverview={overview}/>;
+  return <CodexAccountInsights id={id} name={displayName} apiOverview={overview}/>;
 }
 
 export function CodexEngineBalanceGroupPage({group, provider, members}: {
@@ -163,9 +164,11 @@ export function CodexEngineBalanceGroupPage({group, provider, members}: {
   const unassigned = multiple && !snapshots.some(query => query.data?.accountName);
   const perKey = !key && unassigned;
   const data = wallet.data;
+  const displayName = provider.name;
+  const memberName = (member: Provider) => member.key_name || member.name;
   const readings=snapshots.map(walletReadStatus);
   const succeeded=snapshots.filter(q=>!q.isError && q.data?.status==='available' && !staleWallet(q.data)).length;
-  const title=readings.map((value,i)=>members[i].name+' · '+value).join('\n');
+  const title=displayName+'\n'+readings.map((value,i)=>memberName(members[i])+' · '+value).join('\n');
   let fields=walletFields(wallet);
   if(!key && members.length>1){
     const calls=snapshots.map(q=>walletCallStatus(q.isError?undefined:q.data));
@@ -181,10 +184,10 @@ export function CodexEngineBalanceGroupPage({group, provider, members}: {
   const selector = multiple ? <div className="ci-wallet-picker"><select className="ci-wallet-key" aria-label="按 Key 查看用量"
     value={key?.id ?? ''} title={key?.name ?? title} onChange={event => setSelected(event.target.value)}>
     <option value="">{unassigned ? '按上游汇总' : '按账号汇总'} · {members.length} 个 Key</option>
-    {members.map((item, i) => <option key={item.id} value={item.id}>{item.name} · {readings[i]}</option>)}
+    {members.map((item, i) => <option key={item.id} value={item.id}>{memberName(item)} · {readings[i]}</option>)}
   </select>
-    {key && <WalletUsageButton name={key.name} data={data} compact/>}
-  </div> : <WalletUsageButton name={members[0].name} data={data}/>;
+    {key && <WalletUsageButton name={memberName(key)} data={data} compact/>}
+  </div> : <WalletUsageButton name={displayName} data={data}/>;
   const overview = (estimate:React.ReactNode) => <section className="ci-section ci-api-overview">
     <WalletOverview minWidth={960} fields={[
       [multiple ? '统计范围' : 'Provider',selector,title],
@@ -196,5 +199,5 @@ export function CodexEngineBalanceGroupPage({group, provider, members}: {
       ['读取时间',balanceTime(data)],
     ]}/>
   </section>;
-  return <CodexAccountInsights key={key?.id ?? group} id={key?.id ?? provider.id} name={key?.name ?? provider.name} groupId={key ? undefined : group} apiOverview={overview} />;
+  return <CodexAccountInsights key={key?.id ?? group} id={key?.id ?? provider.id} name={displayName} groupId={key ? undefined : group} apiOverview={overview} />;
 }

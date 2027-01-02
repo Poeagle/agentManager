@@ -1059,7 +1059,7 @@ export function getAgentApiContract() {
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/operations/:id', resource: 'operation', operations: ['read'],description:'Read settled or partial receipts for a request_id owned by the source agent.'},
       {
         category: 'Agents', method: 'GET', path: '/api/codex/environments', resource: 'codex_account', operations: ['list'],
-        description: 'List Codex Engines available to the current account. Optional binding_aliases match authorized historical session IDs for the same key. Query the wallet using the listed environment id. For API keys, use the current opaque balance_group for group_insights. Multiple keys can share a report. Admins can compare wallet_key_id across authorized API bindings to count distinct keys per group. can_control indicates model configuration rights. Match api_key_id with other engines including subscription accounts without treating it as a credential. API Key requests also require platform settings read permission.',
+        description: 'List Codex Engines available to the current account. Optional binding_aliases match authorized historical session IDs for the same key. Query the wallet using the listed environment id. For API keys, use the current opaque balance_group for group_insights. Multiple keys can share a report. Admins can compare wallet_key_id across authorized API bindings to count distinct keys per group. can_control indicates model configuration rights. Match api_key_id with other engines including subscription accounts without treating it as a credential. Shared upstream keys also return upstream_name and key_name for display; identity remains the environment id. API Key requests also require platform settings read permission.',
       },
       {
         category:'Agents', method:'GET', path:'/api/claude/environments/:id/insights', resource: 'claude_account', operations: ['insights'],
@@ -1084,7 +1084,7 @@ export function getAgentApiContract() {
           upstreamStatus:'Reported Key state. Neither valid nor a successful usage read verifies model access.',
           status:'available, unavailable, unsupported or stale. Check checkedAt and error for a prior success.',
           amount:'Optional wallet balance in currency. Account labels do not guarantee shared balances.',
-          upstreamRate:'Effective multiplier, when supplied. Optional groupRate, resolvedRate, peakRateEnabled and rateObservedAt. Changes apply to subsequent requests.',
+          upstreamRate:'Effective multiplier, when supplied. Optional groupRate, groupDescription, resolvedRate, peakRateEnabled and rateObservedAt. Group multiplier, name, description and peak rules are captured with the key and versioned on group change. Changes apply to subsequent requests.',
           dailyUsage:'Optional daily aggregates keyed by date. Only periods supplied by the upstream are available.',
           modelStats:'Optional per-model aggregates including requests, tokens and costs. No individual calls.'},
         errors:{400:'Invalid refresh',403:'Administrator and Agent API read required',404:'Environment unavailable'},
@@ -1096,7 +1096,7 @@ export function getAgentApiContract() {
         request:{id:{type:'string',required:true,description:'ID from GET /api/claude/environments.'},refresh:{type:'1',description:'Force a shared per-key refresh between the 30-second samples.'}},
         response:{rateLimits:'Optional 5h, 1d and 7d windows with window, limit, used, remaining and optional resetAt. A window-only response can omit amount.',
           upstreamStatus:'Reported Key state. Neither valid nor a successful usage read verifies model access.',
-          status:'available, unsupported or unavailable. Optional origin, amount, currency, todayActualCost, upstreamRate, dailyUsage, modelStats, checkedAt and error. stale and lastSuccessAt indicate a prior success after a transient failure. Missing amounts are unknown.'},
+          status:'available, unsupported or unavailable. Optional origin, amount, currency, todayActualCost, upstreamRate, groupRate, groupDescription, resolvedRate, peakRateEnabled, dailyUsage, modelStats, checkedAt and error. stale and lastSuccessAt indicate a prior success after a transient failure. Missing amounts are unknown.'},
         errors:{400:'Invalid refresh',403:'Administrator and Agent API read required',404:'Provider unavailable',409:'Configuration changed',503:'Wallet queue full'},
       },
       {

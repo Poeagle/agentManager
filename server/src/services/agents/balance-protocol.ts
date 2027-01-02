@@ -20,7 +20,7 @@ export interface WalletRateLimit {
  remaining: number;
  resetAt?: string;
 }
-export interface WalletDetails extends WalletStatistics {rateLimits?:WalletRateLimit[];keyName?:string;groupName?:string;accountName?:string;planName?:string;expiresAt?:string;valid?:boolean;todayInputTokens?:number;todayOutputTokens?:number;todayCacheReadTokens?:number;totalInputTokens?:number;totalOutputTokens?:number;totalCacheReadTokens?:number;rpm?:number;tpm?:number;upstreamStatus?:'active'|'disabled'|'quota_exhausted'|'expired';todayTokens?:number;totalTokens?:number;totalRequests?:number;quotaLimit?:number;quotaUsed?:number;concurrency?:number;upstreamRate?:number;}
+export interface WalletDetails extends WalletStatistics {rateLimits?:WalletRateLimit[];keyName?:string;groupName?:string;groupDescription?:string;accountName?:string;planName?:string;expiresAt?:string;valid?:boolean;todayInputTokens?:number;todayOutputTokens?:number;todayCacheReadTokens?:number;totalInputTokens?:number;totalOutputTokens?:number;totalCacheReadTokens?:number;rpm?:number;tpm?:number;upstreamStatus?:'active'|'disabled'|'quota_exhausted'|'expired';todayTokens?:number;totalTokens?:number;totalRequests?:number;quotaLimit?:number;quotaUsed?:number;concurrency?:number;upstreamRate?:number;}
 export type WalletResult = WalletDetails & {status:'available';amount?:number;currency:string;mode:string|null;todayActualCost:number|null;todayRequests:number|null;totalActualCost:number|null} | {status:'unavailable'|'unsupported';error:BalanceFailure};
 
 const protocols:Record<string,BalanceProtocol>={
@@ -83,6 +83,8 @@ export function walletDetails(value:unknown,credential?:string):WalletDetails{
  const text={keyName:label(data.key_name??data.api_key_name??key.name),groupName:label(data.group_name??group.name??data.group??(Object.keys(subscription).length?data.planName:undefined)),
    accountName:label(data.account_name??record(data.account).name),planName:label(data.planName??data.plan_name)};
  for(const [k,v] of Object.entries(text))if(v)Object.assign(details,{[k]:v});
+ const description=typeof data.group_description==='string'?data.group_description.trim():'';
+ if(description&&description.length<=300&&!/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(description))details.groupDescription=description;
  for(const [k,v] of Object.entries({todayTokens:today.tokens??today.total_tokens,totalTokens:total.tokens??total.total_tokens,
    todayInputTokens:today.input_tokens,todayOutputTokens:today.output_tokens,todayCacheReadTokens:today.cache_read_tokens,
    totalInputTokens:total.input_tokens,totalOutputTokens:total.output_tokens,totalCacheReadTokens:total.cache_read_tokens,

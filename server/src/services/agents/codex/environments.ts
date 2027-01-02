@@ -11,7 +11,7 @@ import {configuredCodexEngines,defaultCodexEngine,runInCodexEngine,type CodexEng
 export function subscriptionAlias(id:string) {
  return '_sub_' + id.replace(':','_');
 }
-export interface CodexEnvironment {id:string;name:string;kind:'native'|'provider'|'account';enabled:boolean;allowed_user_ids:string[]|null;connection?:AccountConnection;provider?:string;retired?:boolean}
+export interface CodexEnvironment {id:string;name:string;upstreamName?:string;keyName?:string;kind:'native'|'provider'|'account';enabled:boolean;allowed_user_ids:string[]|null;connection?:AccountConnection;provider?:string;retired?:boolean}
 function publicAccountConnection(value:Record<string,unknown>):AccountConnection {
  const {password:_,encryptedPassword,...connection}=value;
  return validateAccountConnection({...connection,passwordConfigured:!!encryptedPassword},{stored:true});
@@ -29,7 +29,7 @@ export function allCodexEnvironments(accountsOnly=false):CodexEnvironment[] {
  const management=readAgentManagement('codex');
  const nativeName=typeof management.defaults.nativeDisplayName==='string'?management.defaults.nativeDisplayName.trim():'';
  const result:CodexEnvironment[]=[{id:'native',name:nativeName||overrides.get('native')?.name||'本机默认 Codex',kind:'native',...permissions('native')}];
- if(!accountsOnly)for(const p of runtimeProviders('codex').filter(provider=>provider.id!=='native'))result.push({id:'provider:'+p.id,name:p.name||overrides.get('provider:'+p.id)?.name||p.id,kind:'provider',provider:p.id,...permissions('provider:'+p.id),enabled:p.enabled&&permissions('provider:'+p.id).enabled});
+ if(!accountsOnly)for(const p of runtimeProviders('codex').filter(provider=>provider.id!=='native'))result.push({id:'provider:'+p.id,name:p.name||overrides.get('provider:'+p.id)?.name||p.id,...(p.upstreamName?{upstreamName:p.upstreamName}:{}),...(p.keyName?{keyName:p.keyName}:{}),kind:'provider',provider:p.id,...permissions('provider:'+p.id),enabled:p.enabled&&permissions('provider:'+p.id).enabled});
  for(const r of records.filter(r=>r.kind==='account'&&!JSON.parse(r.config).retired))result.push({id:r.id,name:r.name,kind:'account',enabled:!!r.enabled,allowed_user_ids:r.allowed_user_ids?JSON.parse(r.allowed_user_ids):[],connection:publicAccountConnection(JSON.parse(r.config))});
  return result;
 }

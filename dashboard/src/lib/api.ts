@@ -351,7 +351,7 @@ export interface AgentModelMetadata {
   release_date?:string|null;
   api_pricing?:AgentModelPricing;
   provider_pricing?:AgentModelPricing;
-  provider_billing?:{source:'sub2api';observedAt:string;resolvedRate:number;peakEnabled:boolean;peakMultiplier?:number;peakStart?:string;peakEnd?:string;timeZone?:string};
+  provider_billing?:{source:'sub2api';observedAt:string;resolvedRate:number;peakEnabled:boolean;groupRate?:number;groupName?:string;groupDescription?:string;peakMultiplier?:number;peakStart?:string;peakEnd?:string;timeZone?:string};
   canonical_model?:string;
   context_window?:number|null;
   input_modalities?:string[];
@@ -1657,6 +1657,8 @@ export interface SessionEnvironment {
   auth_mode?:'account'|'api'|'grok'|'gemini'|null;
   id:string;
   name:string;
+  upstream_name?:string;
+  key_name?:string;
   kind:string;
   enabled:boolean;
   can_control?:boolean;
@@ -1673,7 +1675,7 @@ export interface WalletStatistics {
  grantedBalance?:number;toppedUpBalance?:number;groupRate?:number;
  resolvedRate?:number;peakRateEnabled?:boolean;rateObservedAt?:string;
 }
-export interface CodexEngineBalance extends WalletStatistics {rateLimits?:{window:'5h'|'1d'|'7d';limit:number;used:number;remaining:number;resetAt?:string}[];keyName?:string;groupName?:string;accountName?:string;planName?:string;expiresAt?:string;valid?:boolean;todayInputTokens?:number;todayOutputTokens?:number;todayCacheReadTokens?:number;totalInputTokens?:number;totalOutputTokens?:number;totalCacheReadTokens?:number;rpm?:number;tpm?:number;upstreamStatus?:'active'|'disabled'|'quota_exhausted'|'expired';todayTokens?:number;totalTokens?:number;totalRequests?:number;quotaLimit?:number;quotaUsed?:number;concurrency?:number;upstreamRate?:number;auth_mode:'account'|'api'|null;groupKey?:string;origin?:string;status:'available'|'unavailable'|'unsupported'|'stale';amount?:number;currency?:string;mode?:string|null;todayActualCost?:number|null;todayRequests?:number|null;totalActualCost?:number|null;checkedAt?:string|null;error?:string|null}
+export interface CodexEngineBalance extends WalletStatistics {rateLimits?:{window:'5h'|'1d'|'7d';limit:number;used:number;remaining:number;resetAt?:string}[];keyName?:string;groupName?:string;groupDescription?:string;accountName?:string;planName?:string;expiresAt?:string;valid?:boolean;todayInputTokens?:number;todayOutputTokens?:number;todayCacheReadTokens?:number;totalInputTokens?:number;totalOutputTokens?:number;totalCacheReadTokens?:number;rpm?:number;tpm?:number;upstreamStatus?:'active'|'disabled'|'quota_exhausted'|'expired';todayTokens?:number;totalTokens?:number;totalRequests?:number;quotaLimit?:number;quotaUsed?:number;concurrency?:number;upstreamRate?:number;auth_mode:'account'|'api'|null;groupKey?:string;origin?:string;status:'available'|'unavailable'|'unsupported'|'stale';amount?:number;currency?:string;mode?:string|null;todayActualCost?:number|null;todayRequests?:number|null;totalActualCost?:number|null;checkedAt?:string|null;error?:string|null}
 export interface ProviderUsageTab {id:string;user_id:string|null;username:string;project_id:string|null;project_name:string;name:string;status:string;native_id:string|null;model:string|null;busy:boolean|null}
 export interface EnvironmentCheck {stage:string;ok:boolean;message:string}
 export interface EnvironmentPreflight {ok:boolean;checks:EnvironmentCheck[];models?:ConversationControlsData['models']}

@@ -10,6 +10,9 @@ export interface StoredProvider {
   name: string;
   kind: string;
   enabled: boolean;
+  /** Display-only origin labels; never persisted with provider fields. */
+  upstreamName?: string;
+  keyName?: string;
   fields: Record<string, string | boolean | string[] | null>;
 }
 
@@ -86,6 +89,20 @@ export function storedManagement(agentId: string): StoredAgentManagement {
 
 export const library = 'api-library';
 
+/** One naming rule for every display that lists a shared upstream Key. */
+export function libraryKeyName(upstreamName:string, keyName:string, fields:StoredProvider['fields'], keyCount:number) {
+ const upstream=upstreamName.trim();
+ if(!upstream)return keyName;
+ if(keyCount<=1)return upstream;
+ return [upstream,fields.account,keyName,fields.group].map(value=>typeof value==='string'?value.trim():'').filter(Boolean).join(' · ');
+}
+
+export function libraryKeyNames(): Map<string,string> {
+ const keys=storedLibraryKeys(),counts=new Map<string,number>();
+ for(const key of keys){const id=String(key.fields.upstreamId);counts.set(id,(counts.get(id)??0)+1);}
+ return new Map(keys.map(key=>[key.id,libraryKeyName(key.upstreamName,key.name,key.fields,counts.get(String(key.fields.upstreamId))??1)]));
+}
+
 export function storedLibraryKeys(): Array<StoredProvider & {upstreamName:string}> {
   const parents = new Map(storedManagement('api-upstreams').providers.map(p => [p.id, p]));
   return storedManagement(library).providers.flatMap(key => {
@@ -116,12 +133,14 @@ export function readAgentManagement(agentId: string): StoredAgentManagement {
   const current = storedManagement(agentId);
   if (agentId === library || agentId === 'api-upstreams' || !current.providers.some(p => p.fields?.sharedKeyId)) return current;
   const keys = new Map(storedLibraryKeys().map(key => [key.id, key]));
+  const names = libraryKeyNames();
   current.providers = current.providers.map(provider => {
     const id = provider.fields?.sharedKeyId;
     if (typeof id !== 'string') return provider;
     const key = keys.get(id);
     if (!key) return {...provider, enabled:false};
-    const name = key.name;
+    const name = names.get(key.id) ?? key.name;
+    const labels = {upstreamName:key.upstreamName, keyName:key.name};
     const {priorRateVersions, sharedSince} = provider.fields;
     const fields = {...forEngine(key,agentId).fields,...provider.fields};
     if (typeof priorRateVersions === 'string' && typeof sharedSince === 'string') {
@@ -130,7 +149,7 @@ export function readAgentManagement(agentId: string): StoredAgentManagement {
       fields.modelRateVersions = JSON.stringify([...rates.filter(rate => rate.at >= since),...JSON.parse(priorRateVersions)]);
     }
     if (provider.id === legacyBinding(agentId)?.native) current.defaults.nativeDisplayName = name;
-    return {...provider, name, enabled:provider.enabled && key.enabled, fields};
+    return {...provider, name, ...labels, enabled:provider.enabled && key.enabled, fields};
   });
   return current;
 }
