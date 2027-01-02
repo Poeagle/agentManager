@@ -2101,6 +2101,7 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
         };
         journal.save({
           id, turn_id: id, role: 'assistant', phase: 'final', text: 'same', timestamp: time,
+          content_blocks: [{ type: 'thinking', index: 0, text: 'summary' }],
           statistics: i === 1 ? undefined : {
             ...stats, sequence: i + 1, message_id: id, turn_id: id,
             conclusion: { ...stats, shared_messages: 1, elapsed_ms: 1234, start_at: null, end_at: time },
@@ -2116,6 +2117,8 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       await captureTabConversationMemory(c);
       const path = join(tabStoragePath(session.id), 'index.json');
       const index = JSON.parse(readFileSync(path, 'utf8'));
+      delete index.sources[0].separateAnswers;
+      index.entries.splice(1, 1);
       delete index.sources[0].inlineStatistics;
       for (const item of index.entries) delete item.statistics;
       writeFileSync(path, JSON.stringify(index));
@@ -2138,6 +2141,31 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
     for (const [i, row] of rows.entries()) expect(row.statistics).toEqual(expected[i]);
     expect((await read()).rows).toEqual(newest.rows);
     expect((await app.inject({ url, headers: write })).statusCode).toBe(404);
+  });
+  it.each(['brief', 'new'])('keeps public answers with separate thinking blocks across %s and purge', async action => {
+    const { session } = (await create(binding)).json();
+    const c = agentContext({ ...session, project_path: db.dir });
+    const home = homeFor(agent, c.nativeId!);
+    const log = new Journal(home);
+    const turn_id = randomUUID(), timestamp = new Date().toISOString();
+    const blocks = [{type:'thinking' as const, index:0, text:'private reasoning'}];
+    const base = {turn_id,timestamp,role:'assistant' as const,content_blocks:blocks};
+    try {
+      log.save({id:randomUUID(),role:'user',text:'question',turn_id,timestamp});
+      log.save({...base,id:randomUUID(),phase:'commentary',text:''});
+      log.save({...base,id:randomUUID(),phase:'commentary',text:'public update'});
+      log.save({...base,id:randomUUID(),phase:'final',text:'public answer'});
+    } finally { log.close(); }
+    const result = await manager.newSessionConversation(session.id,undefined,undefined,c.nativeId!,undefined,{brief:action==='brief'});
+    expect(result.ok).toBe(true);
+    expect((await manager.purgeSessionRecord(result.history_id!, {background:true})).ok).toBe(true);
+    expect(existsSync(home)).toBe(false);
+    const url = '/api/sessions/'+session.id+'/conversation/archive?expected_native_id='+manager.getSession(session.id)!.native_session_id;
+    const { rows } = (await app.inject({url,headers:{cookie}})).json();
+    expect(rows.map(({kind,text}:{kind:string;text?:string})=>[kind,text])).toEqual([
+      ['user','question'],['progress','public update'],['final','public answer'],[action,undefined],
+    ]);
+    expect(JSON.stringify(rows)).not.toContain('private reasoning');
   });
   it('keeps adjacent request counts across brief, new and native cleanup', async () => {
     const { session } = (await create(binding)).json();

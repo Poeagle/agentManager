@@ -15,7 +15,7 @@ import * as claudeArchive from '../src/services/agents/claude/archive.js';
 import * as agentSession from '../src/services/agents/session.js';
 import {agentRoutes} from '../src/routes/agent.js';
 import {fileRoutes} from '../src/routes/files.js';
-import {conversationMessageId,readConversation,type ConversationMessage} from '../src/services/conversation-reader.js';
+import {conversationMessageId,publicAssistantText,readConversation,type ConversationMessage} from '../src/services/conversation-reader.js';
 import {projectAttachmentDirectory} from '../src/services/attachment-storage.js';
 import {nativeConversationInput,rememberConversationAttachments} from '../src/services/conversation-attachments.js';
 import {parseBriefContext,prepareBriefSend} from '../src/shared/conversation-brief.js';
@@ -37,6 +37,19 @@ beforeEach(async()=>{
 });
 afterEach(async()=>{await app.close();vi.unstubAllEnvs();cleanup();});
 describe('public conversation pages',()=>{
+  it('projects only public answer text, including answers stored beside thinking blocks', () => {
+    const summary = {type:'thinking' as const,index:0,text:'not a public answer'};
+    const text = 'visible';
+    expect(publicAssistantText({text,content_blocks:[summary]})).toBe(text);
+    expect(publicAssistantText({text:'',content_blocks:[summary]})).toBe('');
+    expect(publicAssistantText({text,content_blocks:[summary,{type:'text',index:1,text}]})).toBe(text);
+    expect(publicAssistantText({text:'fallback',content_blocks:[
+      summary,{type:'text',index:1,text:'one'},{type:'text',index:2,text:'two'},
+    ]})).toBe('one\n\ntwo');
+    expect(publicAssistantText({text:'tool placeholder',content_blocks:[
+      {type:'tool_use',index:0,id:'tool',name:'test',input:{},status:'completed',result:'private result'},
+    ]})).toBe('');
+  });
   it('keeps a pre-update answer as a step only when the same turn actually answers again', async () => {
     const answer = (id:string) => line('response_item',{type:'message',id,role:'assistant',phase:'final_answer',
       content:[{type:'output_text',text:id}],internal_chat_message_metadata_passthrough:{turn_id:'turn'}});

@@ -24,7 +24,7 @@ import { nativeConversationId } from './session-identity.js';
 import { projectChannelInputs } from './platform-ai/channel-inputs.js';
 import { linkConversationInputs } from './conversation-input-links.js';
 import { archivedBoundaryUsage, retainedArchiveSource } from './conversation-boundary-usage.js';
-import { conversationMessageId, readConversation } from './conversation-reader.js';
+import { conversationMessageId, publicAssistantText, readConversation } from './conversation-reader.js';
 
 type Kind = 'user' | 'progress' | 'final';
 type Boundary = { action: 'new' | 'brief' | 'compact'; timestamp: string; duration_ms?:number; before_tokens?:number; before_window?:number };
@@ -32,7 +32,7 @@ type Boundary = { action: 'new' | 'brief' | 'compact'; timestamp: string; durati
 // never a public message or a searchable entry in the agent archive.
 type CompactMark = {kind:'compact';id:string;timestamp:string|null;at:number;position:number;
   before_tokens:number|null;after_tokens:number|null;before_window?:number;after_window?:number;duration_ms:number|null};
-type Source = { inlineStatistics?: true; compactions?:CompactMark[]; end?: Boundary; number: number; key: string; generation: string | null; head: string | null };
+type Source = { separateAnswers?: true; inlineStatistics?: true; compactions?:CompactMark[]; end?: Boundary; number: number; key: string; generation: string | null; head: string | null };
 type Block = { bytes: number; chars: number };
 type Entry = { turnKey?:string; signature?: string; statistics?: AgentStatistics; clientId?: string; id: string; kind: Kind; timestamp: string | null; start: number; bytes: number; files?: string[]; media?: HistoryFile[]; blocks?: Block[] };
 type Index = { encrypted?: true; bytes: number; sources: Source[]; entries: Entry[] };
@@ -345,10 +345,7 @@ function publicText(message: AgentMessage): { kind: Kind; text: string } | undef
     const text = parseBriefContext(message.text)?.input ?? message.text;
     if (!automaticConversationContext(text)) return { kind: 'user', text };
   } else if (message.phase === 'final' || message.phase === 'commentary') {
-    const text = message.content_blocks?.length
-      ? message.content_blocks.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n\n')
-      : message.text;
-    return { kind: message.phase === 'final' ? 'final' : 'progress', text };
+    return { kind: message.phase === 'final' ? 'final' : 'progress', text: publicAssistantText(message) };
   }
 }
 
@@ -399,6 +396,37 @@ async function appendDialogue(path: string, index: Index, source: Source, spool:
   }
 }
 
+// The body file remains append-only. Reorder only the affected source's index,
+// including native compaction boundaries, before publishing it atomically.
+function repairAnswerOrder(index: Index, source: Source, anchors: Map<string, string>) {
+  const rows = archivePositions(index).segments.get(source.number)!;
+  archivePages.delete(index);
+  const before = new Map<string, Array<Entry | CompactMark>>();
+  for (const row of rows) {
+    const anchor = anchors.get(row.id);
+    if (!anchor) continue;
+    const group = before.get(anchor) ?? [];
+    group.push(row);
+    before.set(anchor, group);
+  }
+  const ordered: Entry[] = [];
+  const marks: CompactMark[] = [];
+  function add(row: Entry | CompactMark) {
+    if (row.kind === 'compact') marks.push({ ...row, at: ordered.length });
+    else ordered.push(row);
+  }
+  for (const row of rows) {
+    if (anchors.has(row.id)) continue;
+    before.get(row.id)?.forEach(add);
+    add(row);
+  }
+  if (marks.length) source.compactions = marks;
+  let cursor = 0;
+  for (let i = 0; i < index.entries.length; i++) {
+    if (index.entries[i].id.startsWith(source.number + '-')) index.entries[i] = ordered[cursor++];
+  }
+}
+
 /** Page backwards through the canonical public history and append new messages
  * in chronological order. Only a small index stays in memory while scanning. */
 export function captureTabConversationMemory(context: AgentContext, current: () => boolean = () => true, includeGeneratedImages = false, archiveTabId = context.session.id): Promise<CaptureResult> {
@@ -423,12 +451,22 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
   // Some histories carry their only usage receipt on the final message.
   // Revisit pre-upgrade entries once while the original history is still available.
   const inline = !sessionFactsEnabled(context);
-  const backfill = inline && prior && !prior.inlineStatistics;
+  // Old cursors advanced past replies whose only blocks were thinking summaries.
+  // On the first complete rescan, anchor missed rows before the next known row
+  // (not by timestamps: multiple messages can share a timestamp or have none).
+  const repair = prior && !prior.separateAnswers;
+  const backfill = repair || (inline && prior && !prior.inlineStatistics);
+  const anchors = repair ? new Map<string, string>() : undefined;
+  let nextKnown = '';
   const existingRows = index.entries.filter(entry => entry.id.startsWith(source.number + '-'));
   const previous = backfill ? new Map(existingRows.map(entry => [entry.id, entry])) : undefined;
   const existing = new Set(existingRows.map(entry => entry.id));
   const seen = new Set(existing);
-  for(const mark of source.compactions??[])seen.add(mark.id);
+  const known = repair ? new Set(existing) : undefined;
+  for (const mark of source.compactions ?? []) {
+    seen.add(mark.id);
+    known?.add(mark.id);
+  }
   const marks:CompactMark[]=[];
   let pending: Entry[] = [];
   // Reading backwards can encounter a channel report decision one page before
@@ -472,6 +510,7 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
         }
         const id = archiveMessageId(source.number, message.id);
         if (seen.has(id)) {
+          if (known?.has(id)) nextKnown = id;
           const old = previous?.get(id);
           if (old?.kind === 'final' && !old.statistics && message.statistics && publicText(message)?.kind === 'final')
             old.statistics = message.statistics;
@@ -479,6 +518,7 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
         }
         if(message.presentation==='compaction_summary'&&message.compaction&&message.sequence!=null){
           const {before_tokens,after_tokens,before_window,after_window,duration_ms}=message.compaction;
+          if (nextKnown) anchors?.set(id, nextKnown);
           marks.push({kind:'compact',id,timestamp:message.timestamp,at:pending.length,
             position:Math.floor(message.sequence),before_tokens,after_tokens,before_window,after_window,duration_ms});
           seen.add(id);
@@ -505,6 +545,7 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
           ...(!session.project_id && message.client_id ? { clientId: message.client_id } : {}), timestamp: Number.isFinite(time) ? new Date(time).toISOString() : null,
           start: spoolBytes, bytes: body.length, ...(media.length ? { media } : {}) };
         if (!session.project_id && message.turn_id) channelTurns.set(entry,message.turn_id);
+        if (nextKnown) anchors?.set(id, nextKnown);
         pending.push(entry);
         if (index.encrypted) spoolBytes = await writeEncryptedEntry(spool, path, 'spool', entry, body);
         else {
@@ -532,7 +573,9 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
     if (hiddenTurns.size) pending = pending.filter(entry => !hiddenTurns.has(channelTurns.get(entry) ?? ''));
     const warm=new Map<Entry,string>();
     if (spool && pending.length) await appendDialogue(path, index, source, spool, pending, existing,warm);
+    if (anchors?.size) repairAnswerOrder(index, source, anchors);
     if ((prior || pending.length || marks.length) && newest && (backfill || pending.length || marks.length || source.head !== newest || source.generation !== generation)) {
+      source.separateAnswers = true;
       if (inline) source.inlineStatistics = true;
       source.head = newest;
       source.generation = generation ?? null;

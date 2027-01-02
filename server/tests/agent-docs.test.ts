@@ -5885,7 +5885,9 @@ it('reuses authorized journal pages across searches and refreshes them after an 
     expect(await find('第一次')).toMatchObject({ rows: [{ text: '第一次查询' }] });
     expect(await find('查询')).toMatchObject({ rows: [{ text: '第一次查询' }] });
     expect(read).toHaveBeenCalledTimes(1);
-    log.save({ id: 'b'.repeat(32), text: '新答复', timestamp: null, role: 'assistant', phase: 'final' });
+    log.save({ id: 'b'.repeat(32), text: '新答复', timestamp: null, role: 'assistant', phase: 'final',
+      content_blocks:[{type:'thinking',index:0,text:'private reasoning'}] });
+    expect((await find('private reasoning'))?.rows).toEqual([]);
     expect(await find('答复')).toMatchObject({ rows: [{ text: '新答复' }] });
     await expect(
       search({ ...session, created_by_user_id: other }, false, { query: '查询' }, (_id, _native, rows) => rows, true),

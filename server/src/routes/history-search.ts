@@ -14,7 +14,7 @@ import { getSession, type Session } from '../services/session-manager.js';
 import { sessionAgentContext, sessionWorkspacePath } from '../services/agents/session.js';
 import { nativeConversationId, sessionReadBinding } from '../services/session-identity.js';
 import { sessionRecordArchiveState, sessionRecordDeletionState } from '../services/session-record-deletion.js';
-import { readConversation, type ConversationMessage } from '../services/conversation-reader.js';
+import { publicAssistantText, readConversation, type ConversationMessage } from '../services/conversation-reader.js';
 import { withHistoryRead } from '../services/history-read-limit.js';
 import { stat } from 'node:fs/promises';
 import { nativeConversationFile } from '../services/prompt-context.js';
@@ -81,8 +81,7 @@ function publicRow(m: ConversationMessage, mediaTab?: string | false): SearchRow
   if (m.role === 'user') {
     text = searchInput(text.replace(/\n\n<agentmanager_attachments>[\s\S]*?<\/agentmanager_attachments>$/, ''));
     if (!text && mediaTab !== false) text = m.attachments?.map((a) => a.name).join('、') ?? '';
-  } else if (m.content_blocks?.length)
-    text = m.content_blocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n');
+  } else text = publicAssistantText(m, '\n');
   const files = mediaTab && messageFiles(mediaTab, m);
   if (!text.trim() && files) text = files.map((item) => item.name).join('、');
   if (!text.trim()) return;

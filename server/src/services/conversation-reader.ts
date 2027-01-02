@@ -18,6 +18,15 @@ import type { AgentStatistics as ConversationStatistics } from "./agents/types.j
 
 // Keep the exact replacement link for server observers, outside the JSON transcript.
 export const supersededAnswerId = Symbol('supersededAnswerId');
+/** A thinking summary can arrive first and remain in content_blocks when the
+ * adapter writes the public answer separately in text. Never flatten tools. */
+export function publicAssistantText(message: Pick<ConversationMessage, 'content_blocks' | 'text'>, separator = '\n\n') {
+  const blocks = message.content_blocks;
+  if (!blocks?.length) return message.text;
+  const body = blocks.flatMap(block => block.type === 'text' ? [block.text] : []).join(separator);
+  return body.trim() || blocks.some(block => block.type === 'tool_use') ? body : message.text;
+}
+
 export type ConversationMessage = import("./agents/types.js").AgentMessage & {
   usage?: Record<string,number|null>;
   injected_context?: string;
