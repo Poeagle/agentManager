@@ -804,7 +804,8 @@ function KeyRow({
     );
   const controls = (
     <TableActions>
-      {!phone && (
+      {!phone && <WalletUsageDetails name={displayName} data={info} trigger="view" details={detail}/>}
+      {phone && (
         <TableActionButton
           aria-expanded={expanded}
           aria-label={(expanded ? '收起' : '展开') + displayName + ' 用量与详情'}

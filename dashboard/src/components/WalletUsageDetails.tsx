@@ -1,6 +1,6 @@
 import {metricText} from './metric-text';
 import {metricColor} from '../lib/usage-color';
-import {useId,useRef,useState,type CSSProperties} from 'react';
+import {useId,useRef,useState,type CSSProperties,type ReactNode} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {api,type CodexEngineBalance} from '../lib/api';
 import {formatUsageTokens} from './usage-report-data';
@@ -26,7 +26,7 @@ const columns: Array<[Column,string,string?]> = [
   ['cost','标准费用'], ['actualCost','实际扣费'], ['accountCost','账号成本'],
 ];
 
-type UsageProps = {name:string;data?:Usage};
+type UsageProps = {name:string;data?:Usage;details?:Array<[string,ReactNode]>};
 type Page = '概览'|'模型用量'|'每日用量';
 
 function hasReading(row:Partial<WalletRow>) {
@@ -37,7 +37,7 @@ export function WalletUsageButton({name,data,compact=false}: UsageProps & {compa
   return <WalletUsageDetails name={name} data={data} trigger={compact?'compact':'name'}/>;
 }
 
-function usageContent(data:Usage) {
+function usageContent(data:Usage, details:Array<[string,React.ReactNode]>=[]) {
   const currency = data.currency === 'USD' ? '$' : data.currency === 'CNY' ? '¥' : data.currency ?? '';
   const money = (value:number) => currency + fullMoney.format(value);
   const balance = (value:number) => <span>{metricText(money(value), metricColor('balance',value))}</span>;
@@ -55,7 +55,8 @@ function usageContent(data:Usage) {
     ['每分钟请求',data.rpm?.toLocaleString('en-US')],['每分钟 Token',data.tpm?.toLocaleString('en-US')],
     ['赠送余额',data.grantedBalance != null ? balance(data.grantedBalance) : null],
     ['充值余额',data.toppedUpBalance != null ? balance(data.toppedUpBalance) : null],
-  ] as [string, React.ReactNode][]).filter(([,value])=>value != null);
+    ...details,
+  ] as [string, React.ReactNode][]).filter(([,value])=>value != null && value !== '');
   const periods:WalletRow[] = [
     {label:'今日',requests:data.todayRequests ?? undefined,inputTokens:data.todayInputTokens,cacheReadTokens:data.todayCacheReadTokens,
       cacheWriteTokens:data.todayCacheWriteTokens,outputTokens:data.todayOutputTokens,totalTokens:data.todayTokens,cost:data.todayCost,actualCost:data.todayActualCost ?? undefined},
@@ -71,15 +72,15 @@ function usageContent(data:Usage) {
   return {data,currency,money,fields,periods,models,days,pages};
 }
 
-export function WalletUsageDetails({name,data,trigger}: UsageProps & {trigger?:'name'|'compact'}) {
-  const content = data && usageContent(data);
+export function WalletUsageDetails({name,data,details,trigger}: UsageProps & {trigger?:'name'|'compact'|'view'}) {
+  const content = data && usageContent(data,details);
   if (!content?.pages.length) return trigger==='name' ? name : null;
   return <WalletPages name={name} content={content} trigger={trigger}/>;
 }
 
 type Content = ReturnType<typeof usageContent>;
 
-function WalletPages({name,content,trigger}: {name:string;content:Content;trigger?:'name'|'compact'}) {
+function WalletPages({name,content,trigger}: {name:string;content:Content;trigger?:'name'|'compact'|'view'}) {
   const title = name+' 上游用量';
   const {pages,models,days} = content;
   const [selected,setSelected] = useState<Page>();
@@ -88,7 +89,7 @@ function WalletPages({name,content,trigger}: {name:string;content:Content;trigge
   const active = useRef<HTMLButtonElement>(null);
   return <>
     {trigger ? <button type="button" className="wallet-open" aria-haspopup="dialog" aria-label={'查看 '+title}
-      title={'查看 '+title} onClick={()=>setSelected(pages[0])}>{trigger==='compact'?'详情':name}</button>
+      title={'查看 '+title} onClick={()=>setSelected(pages[0])}>{trigger==='compact'?'详情':trigger==='view'?'查看':name}</button>
     : <div className="wallet-shortcuts" role="group" aria-label={title}>
       {pages.map(label=><button key={label} type="button" className="wallet-open" aria-haspopup="dialog" onClick={()=>setSelected(label)}>
         {label==='概览'?'用量概览':label+' · '+(label==='模型用量'?models.length+' 项':days.length+' 天')}
