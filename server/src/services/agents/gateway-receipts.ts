@@ -34,7 +34,11 @@ export type ForwardUsage = {cwd:string} & (
   | {attribution:Attribution;actor?:string;customerKeyId?:never}
   | {customerKeyId:string;actor?:never;attribution?:never}
 );
-export type RequestTiming = Attribution & {origin?:'平台内'|'系统探测'|'外部 API';stream:boolean;tools?:number;settled?:boolean;ttft?:number;duration:number;http?:number;retry?:number;
+type TransportEvidence = {failurePhase?:string;failureReason?:string;upstreamRequestId?:string};
+export function upstreamRequestId(id:unknown) {
+  return typeof id==='string' && /^(?:req[_-][a-zA-Z0-9_-]{6,96}|[a-f\d-]{24,48})$/.test(id) ? id : undefined;
+}
+export type RequestTiming = Attribution & TransportEvidence & {origin?:'平台内'|'系统探测'|'外部 API';stream:boolean;tools?:number;settled?:boolean;ttft?:number;duration:number;http?:number;retry?:number;
   status:'success'|'failed'|'interrupted'|'unknown';write?:number;logical?:string};
 
 // Only trusted receipt fields participate. Legacy probes and customer forwards used
@@ -52,7 +56,7 @@ export function gatewayIdentity(row:{telemetry:string|null;actor:string|null;cwd
 }
 export const gatewayEvidence = `j.cwd,j.customer_key_id IS NOT NULL customer,j.event GLOB 'claude:*' bridge`;
 
-// Keep only numeric timing data, never the event, content or HTTP headers.
+// Only normalized diagnostics and counters, never event content or raw headers.
 export function requestTimer(account:string|undefined,at:number,cwd:string,actor:string|undefined,model:string,
   origin:Attribution,stream:boolean,claudeSource?:string) {
   const attribution={...origin,requestId:origin.requestId??randomUUID()};
@@ -102,13 +106,13 @@ export function requestTimer(account:string|undefined,at:number,cwd:string,actor
     record(tokens:Record<string,number|null>,id?:string,estimate?:ReceiptCost,writes?:readonly number[]|null){
       received={tokens,id,estimate,write:writes?.reduce((a,b)=>a+b,0)};
     },
-    finish(http?:number,complete=false,retry?:number){
+    finish(http?:number,complete=false,retry?:number,evidence?:TransportEvidence){
       if(!account||settled)return;
       settled=true;
       const status=!http||http>=400||failed?'failed':!complete?'interrupted':
         terminal||received?'success':stream?'interrupted':'unknown';
       recordApiReceipt(account,at,cwd,actor,model,received?.tokens??{},received?.id??attribution.requestId,received?.estimate,claudeSource,
-        {...attribution,status,http,ttft,tools:status==='success'&&!invalid?tools:undefined,duration:Math.max(0,Date.now()-at),stream,retry,write:received?.write});
+        {...attribution,...evidence,status,http,ttft,tools:status==='success'&&!invalid?tools:undefined,duration:Math.max(0,Date.now()-at),stream,retry,write:received?.write});
     },
   };
 }

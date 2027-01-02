@@ -203,9 +203,8 @@ def direct_open(do_open, check_cancel, connection, req, **kwargs):
 
 # Freehand may roll back a pending transcript edit on ANY HTTP 400. Only
 # forward confirmed pairing errors, without upstream headers, IDs or text.
-def tool_pair_error(exc):
+def tool_pair_error(raw):
     try:
-        raw = exc.read(65537)
         if len(raw) > 65536:
             return None
         body = json.loads(raw)
@@ -316,16 +315,17 @@ class DirectChannel:
                     response = native.open(req, timeout=timeout)
                 except urllib.error.HTTPError as exc:
                     try:
-                        if exc.code == 400:
-                            rejection = tool_pair_error(exc)
-                            if rejection:
-                                raise rejection from None
-                        if exc.code in (503, 529):
-                            receipt.headers = exc.headers
-                            try:
-                                receipt.observe(exc.read(65536), http_error=True)
-                            except (OSError, http.client.HTTPException):
-                                pass
+                        receipt.headers = exc.headers
+                        try:
+                            raw = exc.read(65537)
+                        except (OSError, http.client.HTTPException):
+                            raw = b""
+                        if len(raw) <= 65536:
+                            receipt.observe(raw, http_error=exc.code)
+                            if exc.code == 400:
+                                rejection = tool_pair_error(raw)
+                                if rejection:
+                                    raise rejection from None
                     finally:
                         exc.close()
                         receipt.close(exc.code, False)
@@ -362,6 +362,7 @@ class DirectChannel:
                     raise OSError("Model connection failed") from None
                 finally:
                     del wire.headers["x-api-key"]
+                receipt.headers = result.headers
                 if not result.is_success:
                     result.close()
                     receipt.close(result.status_code, False)
@@ -410,8 +411,8 @@ class DirectReceipt:
 
     def report_failure(self, response, error, usage, attempt, http_error):
         # Never pass provider error text through the diagnostics pipe.
-        busy = overloaded(error)
-        if http_error and not busy:
+        busy = attempt is not None and overloaded(error)
+        if http_error and not busy and not isinstance(usage, dict):
             return
         self.failed = True
         code = error.get("code") if isinstance(error, dict) else None
@@ -422,7 +423,7 @@ class DirectReceipt:
             counts = {k: v for k, v in usage.items() if k != "attribution"}
             if len(json.dumps(counts)) <= 131072:
                 failure["response"].update(usage=counts, id=response.get("id"))
-        self.channel.send(dict(id=self.rid, event=failure, overload=busy))
+        self.channel.send(dict(id=self.rid, event=failure, overload=busy, httpError=bool(http_error)))
         if not busy:
             return
         self.transport["overloadRetries"] = attempt
@@ -438,13 +439,13 @@ class DirectReceipt:
             self.transport.update(overload="retry", retryDelay=delay)
             raise RetryOverload(delay)
 
-    def observe(self, raw, http_error=False, event_type=None):
+    def observe(self, raw, http_error=None, event_type=None):
         if len(raw) > 2097152:
             self.before_output = False
             return
         try:
             event = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             self.before_output = False
             return
         if not isinstance(event, dict):
@@ -452,7 +453,9 @@ class DirectReceipt:
             return
         kind = event.get("type") or event_type
         attempt = overload_attempt.get()
-        if attempt is not None:
+        if http_error and http_error not in (503, 529):
+            attempt = None
+        if attempt is not None or http_error:
             response = event.get("response")
             response = response if isinstance(response, dict) else event
             error = response.get("error") or (event if kind == "error" else None)
@@ -460,7 +463,7 @@ class DirectReceipt:
             if response.get("output") or event.get("choices") or event.get("delta") or (
                     usage and (not isinstance(usage, dict) or usage.get("output_tokens") or usage.get("completion_tokens"))):
                 self.before_output = False
-            if kind in ("response.failed", "error") or (not kind and error):
+            if kind in ("response.failed", "error") or (not kind and error) or (http_error and usage):
                 return self.report_failure(response, error, usage, attempt, http_error)
             if http_error:
                 return
@@ -512,6 +515,10 @@ class DirectReceipt:
     def close(self, status, complete):
         if not self.closed:
             self.closed = True
+            if self.headers:
+                request_id = self.headers.get("request-id") or self.headers.get("x-request-id")
+                if request_id and re.fullmatch(r"req[_-][a-zA-Z0-9_-]{6,96}|[a-f\d-]{24,48}", request_id, re.ASCII):
+                    self.transport["upstreamRequestId"] = request_id
             self.channel.send(dict(id=self.rid, end=True, status=status, complete=complete and not self.failed, **self.transport), True)
 
 

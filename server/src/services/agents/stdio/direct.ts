@@ -4,7 +4,7 @@ import { providerStream, type ProviderEvents } from './stream.js';
 import type { TurnUsage } from './usage.js';
 import { traceRoute } from '../model-trace.js';
 import { modelBodyLimit, upstreamSessionHeaders } from '../model-gateway.js';
-import { requestTimer } from '../gateway-receipts.js';
+import { requestTimer, upstreamRequestId } from '../gateway-receipts.js';
 import type { ModelSource } from '../model-source.js';
 import { refreshGatewayPricing } from '../model-pricing.js';
 
@@ -104,10 +104,10 @@ export function directChannel(options: {
     }
     let reportedFailure = false;
     return {
-      observe(event: unknown, overload: boolean) {
+      observe(event: unknown, accountingOnly: boolean) {
         const bytes = Buffer.from(info.stream ? 'data: ' + JSON.stringify(event) + '\n\n' : JSON.stringify(event));
         meter.write(bytes);
-        if (!overload) {
+        if (!accountingOnly) {
           if (progress && (event as {type?: string})?.type === 'response.failed') reportedFailure = true;
           progress?.write(bytes);
         }
@@ -119,7 +119,11 @@ export function directChannel(options: {
         const reason = diagnosticCode(reasons, frame?.failureReason);
         const retries = frame?.connectRetries;
         const retried = typeof retries === 'number' && Number.isInteger(retries) && retries > 0 && retries <= 5;
-        timer.finish(status,complete,retried?retries:frame&&retries==null?0:undefined);
+        const evidence = {
+          ...(phase && reason && { failurePhase: phase, failureReason: reason }),
+          upstreamRequestId: upstreamRequestId(frame?.upstreamRequestId),
+        };
+        timer.finish(status,complete,retried?retries:frame&&retries==null?0:undefined,evidence);
         const count = frame?.overloadRetries;
         const attempt = typeof count === 'number' && Number.isInteger(count) && count >= 0 && count <= 3 ? count : undefined;
         const delay = frame?.retryDelay;
@@ -145,7 +149,7 @@ export function directChannel(options: {
         trace?.finish(status, complete, {
           ...(overload && { overload }),
           ...(attempt !== undefined && { overloadRetries: attempt }),
-          ...(phase && reason && { failurePhase: phase, failureReason: reason }),
+          ...evidence,
           ...(retried && {
             connectRetries: retries,
             retryReason: diagnosticCode(reasons, frame?.retryReason),
@@ -196,7 +200,7 @@ export function directChannel(options: {
           const request = pending.get(id);
           if (frame.start && !request && pending.size < 8) {
             pending.set(id, begin(frame.start));
-          } else if (request && frame.event) request.observe(frame.event, frame.overload === true);
+          } else if (request && frame.event) request.observe(frame.event, frame.overload === true || frame.httpError === true);
           else if (request && frame.end) {
             pending.delete(id);
             request.finish(frame.status, frame.complete === true, frame);

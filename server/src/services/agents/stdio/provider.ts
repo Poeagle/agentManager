@@ -1,10 +1,10 @@
 import { isGeminiHost, geminiGenerateUrl, geminiHeaders, geminiModelId } from '../gemini-bridge.js';
 import { directChannel } from './direct.js';
 import type { PrivateChannel } from './rpc.js';
-import {requestTimer,type ReceiptCost} from '../gateway-receipts.js';
+import {requestTimer,upstreamRequestId,type ReceiptCost} from '../gateway-receipts.js';
 import { directEndpoint, ensureMessagesCache, messagesUrl } from '../model-routing.js';
 import { traceRoute } from '../model-trace.js';
-import type { CacheWrites } from '../response-usage.js';
+import { readErrorJson, type CacheWrites } from '../response-usage.js';
 import { countRequest } from './context-breakdown.js';
 import { providerStream, type ProviderEvents } from './stream.js';
 import { bindModelGateway, keyDigest, upstreamSessionHeaders, sdkSettings, internalRequest, recordModelUsage, modelBodyLimit, modelPayloadError } from '../model-gateway.js';
@@ -183,6 +183,7 @@ export async function openGateway(
     const accounting = usage?.();
     const sender = actor?.();
     let events: ProviderEvents | undefined;
+    let upstreamId:string|undefined;
     let timer:ReturnType<typeof requestTimer>|undefined,http:number|undefined,complete=false;
     let phase: 'setup' | 'request' | 'stream' = 'setup';
     try {
@@ -317,12 +318,39 @@ export async function openGateway(
         signal,
       });
       http=result.status;
+      upstreamId=upstreamRequestId(result.headers.get('request-id') ?? result.headers.get('x-request-id'));
       trace?.response(result);
+      const record=(tokens:Record<string,number|null>,id?:string,estimate?:ReceiptCost,writes?:CacheWrites|null)=>{
+        trace?.usage(tokens,writes,estimate);
+        recordModelUsage('internal',accountId,tokens);
+        timer?.record(tokens,id,estimate,writes);
+      };
+      const billingUrl = route.delegated && typeof route.billing?.baseUrl === 'string' ? route.billing.baseUrl : route.baseUrl;
+      const observeUsage = timer.observe;
+      const createMeter = (stream: boolean) => accounting?.request(billingUrl,model,stream,route.billing,requestedAt,record,
+        events && !gemini ? countRequest(payload, messages || chat, bytes) : undefined,observeUsage)
+        ?? monitorModelUsage(stream, (tokens, id, writes) => {
+          const estimate = receiptAccount && writes !== null
+            ? estimateProviderApiCost(billingUrl, route.billing, model, requestedAt, tokens, writes) : null;
+          record(tokens, id, estimate ?? undefined, writes);
+        }, observeUsage, billingUrl);
       if (!result.ok || !result.body) {
         events?.failed(failureMessage(result, !!route.delegated, chat, account.kind, !route.delegated && !route.send, messages));
         const delay = retryAfter(result);
         if (delay) res.setHeader('retry-after', delay);
-        await result.body?.cancel();
+        // An SSE request can be rejected with ordinary JSON. Keep only the
+        // receipt, never treat a failed response as a successful completion.
+        if (http >= 400 && receiptAccount && !route.delegated && !gemini && !messages) {
+          const body = await readErrorJson(result);
+          const usage = body?.response?.usage ?? body?.usage;
+          const meter = createMeter(false);
+          meter.resume();
+          let receipt: string | undefined;
+          try {
+            if (usage) receipt = JSON.stringify({ type: 'response.failed', response: { id: body.response?.id ?? body.id, usage } });
+          } catch { /* Excessive nesting is not a usable receipt. */ }
+          meter.end(receipt);
+        } else await result.body?.cancel();
         res
           .writeHead(result.status, { 'content-type': 'application/json' })
           .end(JSON.stringify({ error: { message: 'Provider HTTP ' + result.status } }));
@@ -342,19 +370,7 @@ export async function openGateway(
       // Custom senders journal their own subscription receipts. Bridged logins
       // return the same metered response as other configured providers.
 
-      const record=(tokens:Record<string,number|null>,id?:string,estimate?:ReceiptCost,writes?:CacheWrites|null)=>{
-        trace?.usage(tokens,writes,estimate);
-        recordModelUsage('internal',accountId,tokens);
-        timer?.record(tokens,id,estimate,writes);
-      };
-      const billingUrl = route.delegated && typeof route.billing?.baseUrl === 'string' ? route.billing.baseUrl : route.baseUrl;
-      const meter=accounting?.request(billingUrl,model,stream,route.billing,requestedAt,record,
-        events && !gemini ? countRequest(payload, messages || chat, bytes) : undefined,timer.observe)
-        ?? monitorModelUsage(stream, (tokens, id, writes) => {
-          const estimate = receiptAccount && writes !== null
-            ? estimateProviderApiCost(billingUrl, route.billing, model, requestedAt, tokens, writes) : null;
-          record(tokens, id, estimate ?? undefined, writes);
-        }, timer.observe, billingUrl);
+      const meter = createMeter(stream);
       if (stream && accounting) await pipeline(upstream,providerStream(events,toolNames),meter,res);
       else await pipeline(upstream,meter,res);
       complete=true;
@@ -362,7 +378,7 @@ export async function openGateway(
       if (!cancelled.aborted) events?.failed(transportFailure(error, phase));
       if (!res.headersSent) res.writeHead(502);
       res.end();
-    } finally {timer?.finish(http,complete);}
+    } finally {timer?.finish(http,complete,undefined,{upstreamRequestId:upstreamId});}
   });
   return {chat, gemini, messages, matchesProtocol, model, direct:undefined as PrivateChannel | undefined, ...grant};
 }

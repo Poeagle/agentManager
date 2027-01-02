@@ -527,6 +527,43 @@ describe.each(['opencode', 'deepseek', 'pi', 'freehand'])('%s managed sessions',
       await gateway.close();
     }
   });
+  it('meters only valid bounded HTTP failure receipts without exposing or replaying the error', async () => {
+    (await import('../src/services/agents/codex/account-status.js')).initAccountStatus();
+    const model = 'gpt-6.2-sol';
+    expect((await saveKey({ models: [model] })).statusCode).toBe(200);
+    const context = agentContext({ agent_id: agent, created_by_user_id: user, agent_environment_id: binding });
+    const meter = new TurnUsage();
+    const gateway = await openGateway(managedProviders(agent, modelAccounts).source, context, model, () => meter);
+    const send = globalThis.fetch;
+    const privateText = randomUUID();
+    const usage = { input_tokens: 51, output_tokens: 0 };
+    const upstream = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ error: { message: privateText }, response: { usage } },
+        { status: 403, headers: { 'x-request-id': 'req_example123' } }))
+      .mockResolvedValueOnce(Response.json({ usage: { input_tokens: 51 } },
+        { status: 429, headers: { 'request-id': 'invalid ' + privateText } }))
+      .mockResolvedValueOnce(Response.json({ usage, error: 'x'.repeat(65536) }, { status: 503 }));
+    try {
+      for (const status of [403, 429, 503]) {
+        const response = await send(gateway.url + '/responses', { method: 'POST',
+          headers: { ...gateway.headers, Authorization: 'Bearer ' + gateway.token }, body: JSON.stringify({ model, stream: true }) });
+        expect(response.status).toBe(status);
+        expect(await response.json()).toEqual({ error: { message: 'Provider HTTP ' + status } });
+      }
+      expect(upstream).toHaveBeenCalledTimes(3);
+      const rows = getDb().prepare(`SELECT identity, tokens, telemetry FROM subscription_receipts WHERE model=? ORDER BY seq`).all(model) as { identity:string;tokens:string;telemetry:string }[];
+      expect(JSON.stringify(rows)).not.toContain(privateText);
+      expect(rows.map(row => ({ identity: row.identity, tokens: JSON.parse(row.tokens), ...JSON.parse(row.telemetry) }))).toMatchObject([
+        { identity: 'api', status: 'failed', http: 403, tokens: { ...usage, cached_input_tokens: null }, upstreamRequestId: 'req_example123' },
+        { identity: 'attempt', status: 'failed', http: 429, tokens: {} },
+        { identity: 'attempt', status: 'failed', http: 503, tokens: {} },
+      ]);
+      expect(meter.progress('turn', null)).toMatchObject({ tokens: usage, requests: 3, complete: false });
+    } finally {
+      upstream.mockRestore();
+      await gateway.close();
+    }
+  });
   it('records the same zero-hit xindu estimate on the reply and the shared API receipt', async () => {
     (await import('../src/services/agents/codex/account-status.js')).initAccountStatus();
     const model = 'claude-haiku-5-5';

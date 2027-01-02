@@ -2,7 +2,7 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 import type { RunnerTiming } from './runner/protocol.js';
 import type { CacheWrites } from './response-usage.js';
-import type { ReceiptCost } from './gateway-receipts.js';
+import { upstreamRequestId, type ReceiptCost } from './gateway-receipts.js';
 
 // The independent runner has no application logger. Use its existing
 // diagnostics channel, including for Freehand's private Unix transport.
@@ -61,7 +61,7 @@ export function traceRoute(res: ServerResponse | undefined, route: {
     response(response: Response) {
       fields.upstreamStatus = response.status;
       const id = response.headers.get('request-id') ?? response.headers.get('x-request-id');
-      if (id && /^(?:req[_-][a-zA-Z0-9_-]{6,96}|[a-f\d-]{24,48})$/.test(id)) fields.upstreamRequestId = id;
+      fields.upstreamRequestId = upstreamRequestId(id);
     },
     usage(tokens:Record<string,number|null>, writes?: CacheWrites|null, estimate?:ReceiptCost) {
       fields.inputTokens = tokens.input_tokens;

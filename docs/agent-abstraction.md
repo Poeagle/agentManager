@@ -665,6 +665,8 @@ OpenCode、Pi 和 dsh 优先检查 `managed-tools/bin`，macOS 也识别 `/opt/h
 
 Freehand 宿主直连 Responses 和 Chat Completions 时，对明确指出工具调用或结果缺失的 HTTP 400，从最多 64 KiB 的 JSON 错误中识别配对诊断，向原生客户端传递同状态码和固定错误短语。上游原文、调用标识和响应头不透传。其他 400 保持普通失败，避免触发无关回滚。Freehand 0.2.1 在编辑待确认且快照可用时自行恢复上次有效上下文，带回编辑后的工具及用户输入，再发送修复后的上下文。平台不重放原请求或工具，失败和恢复各自记账。
 
+Freehand 直连的终态 `failurePhase`、`failureReason` 仅按已知诊断码写入请求账本。直连和 stdio 网关在有格式合规的上游请求 ID 时保留 `upstreamRequestId` 供内部对账，不用它推算消耗。Freehand 直连及 stdio API 网关的 Responses 和 Chat Completions HTTP 错误体最多解析 64 KiB，收到有效输入和输出计数时按失败回执计量，不把错误改判为成功。无用量的尝试仍单独留存，连接、代理隧道或 TLS 阶段失败未发送模型请求；写入后中断不能据此判定上游未计费。
+
 Freehand 宿主直连 Responses 和 Chat Completions 时，先建立连接，再写入模型请求。临时 DNS 故障、连接拒绝、网络不可达、超时、TLS 握手提前断开等临时连接中断或代理隧道 502/503/504 可触发指数退避，依次等待 0.5、1、2、4、8 秒，最多重连 5 次。每次建连使用原超时与 10 秒的较小值。提供取消检查时，等待中每 250 毫秒检查一次。取消、证书校验失败、开始写入请求后的故障及模型 HTTP 错误均不触发重连。重连共用一次用量回执，成功后恢复原响应超时。`Native model route` 用 `retryPhase`、`retryReason`、`connectRetries` 记录最近一次重连的原因和实际重连次数，失败时用 `failurePhase`、`failureReason` 区分建连、代理隧道、TLS、上传、等待响应头与接收响应。日志仅保留预定义分类。界面区分模型请求未发送和执行结果未知。
 
 Freehand 宿主直连 Responses 和 Chat Completions 时，若上游在输出前明确报告模型过载，可在同一轮重试当前模型请求。识别流内失败事件、JSON 错误和 HTTP 503/529 的结构化过载错误。仅有状态码、普通服务端错误或意外断流时不重发。收到正文、推理、工具事件、非空输出、正数输出用量或无法判断的流事件后停止自动重试。原生通用重试保持关闭，已执行的工具和用户消息不会重新提交。

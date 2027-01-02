@@ -31,7 +31,9 @@ it('recovers a transient Freehand connection failure without replaying a submitt
       error: { type: 'invalid_request_error', message: `No tool call found for function call output with call_id ${key}` },
     }));
     if (input === 'lost') return req.socket.destroy();
-    if (input === 'denied') return res.writeHead(403).end();
+    if (input === 'denied') return res.writeHead(403, { 'x-request-id': 'req_billed123' }).end(JSON.stringify({
+      error: { message: key }, usage: { input_tokens: 19, output_tokens: 0 },
+    }));
     if (input === 'truncated') return res.writeHead(200, { 'content-length': 100 }).end('{');
     res.end(JSON.stringify({ id: 'r', usage: { input_tokens: 10, output_tokens: 2 } }));
   });
@@ -41,6 +43,8 @@ it('recovers a transient Freehand connection failure without replaying a submitt
   });
   try {
     (await import('../src/services/agents/model-pricing.js')).initModelPricing();
+    const { getDb } = await import('../src/db/index.js');
+    (await import('../src/services/agents/codex/subscription-usage.js')).initSubscriptionUsage(getDb());
     upstream.listen(0, '127.0.0.1');
     await once(upstream, 'listening');
     const baseUrl = 'http://127.0.0.1:' + (upstream.address() as any).port + '/v1';
@@ -54,6 +58,7 @@ it('recovers a transient Freehand connection failure without replaying a submitt
       cwd: db.dir,
       effort: () => undefined,
       receipt: () => ({
+        account: 'provider:test',
         turn,
         route: { baseUrl, key, chat: false },
         events: { progress() {}, failed: (message) => failures.push(message) },
@@ -158,6 +163,18 @@ for scenario in ('recover', 'tls', 'outage', 'dns', 'nxdomain', 'certificate', '
       'cancelled 1.75',
       'unpaired rejected 1',
     ]);
+    const rows = getDb().prepare(`SELECT identity, tokens, telemetry FROM subscription_receipts WHERE account='provider:test'`).all() as any[];
+    const receipts = rows.map(row => ({ identity: row.identity, tokens: JSON.parse(row.tokens), ...JSON.parse(row.telemetry) }));
+    expect.soft(receipts).toContainEqual(expect.objectContaining({
+      identity: 'attempt', failurePhase: 'tls', failureReason: 'closed', retry: 5, tokens: {},
+    }));
+    expect.soft(receipts).toContainEqual(expect.objectContaining({
+      identity: 'attempt', failurePhase: 'headers', failureReason: 'closed', retry: 0,
+    }));
+    expect.soft(receipts.filter(r => r.http === 403)).toMatchObject([{
+      identity: 'api', status: 'failed', upstreamRequestId: 'req_billed123', tokens: { input_tokens: 19, output_tokens: 0 },
+    }]);
+    expect(JSON.stringify(rows)).not.toContain(key);
     expect(tunnels).toBe(6);
     expect(submissions).toEqual(['recover', 'tls', 'lost', 'denied', 'truncated', 'unpaired']);
     expect(traces).toMatchObject([

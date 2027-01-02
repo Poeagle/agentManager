@@ -1,3 +1,4 @@
+import { readErrorJson } from '../response-usage.js';
 import { createHash, randomUUID } from 'node:crypto';
 import * as zlib from 'node:zlib';
 import type { ModelRequestOptions } from '../model-source.js';
@@ -268,24 +269,5 @@ export function subscriptionInput(item: Json) {
 // or tool results. Never inspect a successful response or infer rejection from
 // a transport error. Read only a bounded JSON error and discard its contents.
 export async function rejectsReasoning(response: Response) {
-  const reader = response.body?.getReader();
-  if (!reader) return false;
-  try {
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > 64 * 1024) return false;
-      if (value.byteLength) chunks.push(value);
-    }
-    const { error } = JSON.parse(Buffer.concat(chunks).toString());
-    return error?.code === 'invalid_encrypted_content';
-  } catch {
-    return false;
-  } finally {
-    await reader.cancel().catch(() => {});
-    reader.releaseLock();
-  }
+  return (await readErrorJson(response))?.error?.code === 'invalid_encrypted_content';
 }

@@ -39,6 +39,29 @@ export function cacheWrites(usage: any): CacheWrites | null | undefined {
   return [short, long];
 }
 
+// Consume a small error body once. Never forward the upstream diagnostic text.
+export async function readErrorJson(response: Response) {
+  const reader = response.body?.getReader();
+  if (!reader) return;
+  try {
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 64 * 1024) return;
+      if (value.byteLength) chunks.push(value);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString());
+  } catch {
+    return;
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 // Observe only bounded accounting records. Forward the original bytes even
 // for an unknown event, malformed JSON or an oversized line.
 export function responseUsage(stream: boolean, record: UsageRecorder, observe?: (event: any) => void, baseUrl?: string) {
