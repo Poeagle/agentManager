@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import type Database from 'better-sqlite3';
+import { statisticsSchemas } from '../../db/statistics-database.js';
 import { publicTokenCounters } from '../conversation-usage.js';
 import type { SessionTokens } from './session-facts.js';
 
@@ -7,6 +9,30 @@ import type { SessionTokens } from './session-facts.js';
 export const priceRepairBatchSize = 32;
 export function yieldPriceRepair(wrote: boolean) {
   return new Promise<void>(resolve => wrote ? setTimeout(resolve, 25) : setImmediate(resolve));
+}
+
+// Query each physical shard so SQLite can seek its receipt index. Joining
+// the reporting UNION views can materialize and sort the remaining history
+// every time the cursor moves.
+export function* priceRepairBatches<T extends { source: string; request_id: string }>(
+  db: Database.Database,
+  query: (schema: string) => string,
+  signal: AbortSignal,
+  ...params: number[]
+) {
+  for (const schema of statisticsSchemas(db)) {
+    if (signal.aborted) return;
+    const read = db.prepare<[...number[], string, string], T>(query(schema));
+    let source = '', request = '';
+    while (!signal.aborted) {
+      const rows = read.all(...params, source, request);
+      if (rows.length) yield rows;
+      if (rows.length < priceRepairBatchSize) break;
+      const last = rows.at(-1)!;
+      source = last.source;
+      request = last.request_id;
+    }
+  }
 }
 
 export function factId(...parts: unknown[]): string {

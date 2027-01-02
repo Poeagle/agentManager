@@ -11,7 +11,7 @@ import { statisticsFiles } from '../statistics-inventory.js';
 import { basename, join } from 'node:path';
 import { realpath } from 'node:fs/promises';
 import type { AgentSessionFactsPort, NativeFactLocation, NativeRequestFact, NativeSessionFact, RequestDimensions } from '../session-facts.js';
-import { consistentUsage, factId, factString, factTime, nativeItemId, parsedUsage, recordType, priceRepairBatchSize, yieldPriceRepair } from '../session-fact-values.js';
+import { consistentUsage, factId, factString, factTime, nativeItemId, parsedUsage, recordType, priceRepairBatchSize, priceRepairBatches, yieldPriceRepair } from '../session-fact-values.js';
 import { recordedPricingSettings } from './statistics-settings.js';
 import { codexMessagePhase, codexUserText } from './text.js';
 import { codexCompactionSummaryBody, inheritedContext } from './compaction.js';
@@ -362,8 +362,8 @@ export const codexSessionFacts: AgentSessionFactsPort = {
 
 // Keep the cursor on the receipt primary key. Starting from the agent
 // index would rescan and sort the remaining history on every batch.
-export const priceRepairBatch = `SELECT r.source,r.request_id,r.fact,s.environment,s.native_id
-    FROM statistics_request_details r CROSS JOIN session_statistics_sources s USING(source)
+export const priceRepairBatch = (schema:string) => `SELECT r.source,r.request_id,r.fact,s.environment,s.native_id
+    FROM ${schema}.statistics_request_details r CROSS JOIN ${schema}.session_statistics_sources s USING(source)
     WHERE r.inherited IS NOT 1 AND s.agent='codex' AND (
       (r.amount IS NULL AND r.basis='api' AND r.complete=0 AND s.environment GLOB 'provider:*')
       OR (r.basis='api' AND r.unit='CNY' AND r.complete=1 AND s.environment GLOB 'provider:*')
@@ -379,63 +379,63 @@ async function repairCodexPrices(signal: AbortSignal) {
     .flatMap(model=>[...model.bands,...(model.fast_bands??[])])
     .map(band=>band.min_input_tokens??0).filter(value=>value>0);
   const minLong=tiers.length?Math.min(...tiers):Number.MAX_SAFE_INTEGER;
-  const read = db.prepare(priceRepairBatch);
   const ledger = db.prepare(`SELECT 1 FROM ${receiptLookup(db,'@environment','unhex(@key)','@at')} WHERE account=@environment
     AND event_id=unhex(@key) AND day IS NOT NULL AND json_extract(metadata,'$._session')=@nativeId
     AND provider=@provider AND model=@model AND coalesce(tier,'default')=@tier
     AND julianday(at)=julianday(@at) AND ${tokenColumns.map(k=>`${k} IS @${k}`).join(' AND ')}`);
   const save=perSource(db,schema=>db.prepare(`UPDATE ${schema}.session_statistics_requests SET fact=?
     WHERE source=? AND request_id=? AND fact=? RETURNING request_id`));
-  let source = '', request = '', changed = await repairApiReceipts(signal);
-  while (!signal.aborted) {
-    const rows = read.all(minLong, source, request) as Array<{
-      source:string; request_id:string; fact:string; environment:string; native_id:string;
-    }>;
-    if (!rows.length) break;
-    const prices = new Map<string, ReturnType<typeof codexApiPricing>>();
-    const before = changed;
-    writeStatisticsRows(db,rows,group=>{
-      for (const row of group) {
-        source = row.source;
-        request = row.request_id;
-        const fact = JSON.parse(row.fact) as NativeRequestFact;
-        const {environment, model, speed} = fact.dimensions;
-        const {tokens, at} = fact;
-        if (fact.cost?.basis==='public_usd_reference' && tokens && consistentUsage(tokens)) {
-          // Correct only the previously stored flat reference, never an API
-          // invoice, a custom price, or an already corrected historical rate.
-          const old=flatUsdEstimate(model,speed,tokens);
-          if(old===null||fact.cost.amount==null||Math.abs(old-fact.cost.amount)>1e-10)continue;
-          const total=emptyCostTotals();
-          recordCost(total,model,speed,tokens);
-          const cost=costSnapshot(total);
-          if(!cost.complete||cost.amount==null||Math.abs(cost.amount-old)<1e-10)continue;
-          Object.assign(fact,receiptCost(cost));
-          fact.cache_input_pricing=cacheInputPricing(tokens,usage=>estimateUsageUsdBreakdown(model,speed,usage));
-          if(save(source).get(JSON.stringify(fact),source,request,row.fact))changed++;
-          continue;
-        }
-        if (environment !== row.environment || fact.evidence !== 'request' || !tokens || !consistentUsage(tokens)) continue;
-        if (environment.startsWith('provider:_claude_') && !fact.cache_write_tokens) continue;
-        if (!prices.has(environment)) prices.set(environment, codexApiPricing(environment));
-        const pricing = prices.get(environment);
-        const gatewayDeepseek = !!pricing && !!sub2ApiOrigin(pricing.fields.baseUrl) && String(model ?? '').startsWith('deepseek-');
-        if (!pricing || !gatewayDeepseek && fact.cost?.amount != null) continue;
-        if (!ledger.get({
-          environment, key:usageRequestKey(request), nativeId:row.native_id, provider:pricing.provider,
-          model, tier:speed ?? 'default', at, ...tokens,
-        })) continue;
-        const cost = codexApiEstimate(pricing, pricing.provider, model, speed, at, tokens);
-        if (!cost.complete || cost.unit !== pricing.unit) continue;
-        if (fact.cost?.amount != null && Math.abs(fact.cost.amount - (cost.amount ?? NaN)) <= 1e-12) continue;
+  type Candidate = {source:string; request_id:string; fact:string; environment:string; native_id:string};
+  let changed = await repairApiReceipts(signal);
+  for (const rows of priceRepairBatches<Candidate>(db,priceRepairBatch,signal,minLong)) {
+    const updates: Array<Candidate & {updatedFact:string}> = [];
+    const prices=new Map<string,ReturnType<typeof codexApiPricing>>();
+    for (const row of rows) {
+      const request=row.request_id;
+      const fact = JSON.parse(row.fact) as NativeRequestFact;
+      const {environment, model, speed} = fact.dimensions;
+      const {tokens, at} = fact;
+      if (fact.cost?.basis==='public_usd_reference' && tokens && consistentUsage(tokens)) {
+        // Correct only the previously stored flat reference, never an API
+        // invoice, a custom price, or an already corrected historical rate.
+        const old=flatUsdEstimate(model,speed,tokens);
+        if(old===null||fact.cost.amount==null||Math.abs(old-fact.cost.amount)>1e-10)continue;
+        const total=emptyCostTotals();
+        recordCost(total,model,speed,tokens);
+        const cost=costSnapshot(total);
+        if(!cost.complete||cost.amount==null||Math.abs(cost.amount-old)<1e-10)continue;
         Object.assign(fact,receiptCost(cost));
-        fact.cache_input_pricing = cacheInputPricing(tokens, usage =>
-          codexApiEstimate(pricing, pricing.provider, model, speed, at, usage).breakdown);
-        if (save(source).get(JSON.stringify(fact), source, request, row.fact)) changed++;
+        fact.cache_input_pricing=cacheInputPricing(tokens,usage=>estimateUsageUsdBreakdown(model,speed,usage));
+        updates.push({...row,updatedFact:JSON.stringify(fact)});
+        continue;
+      }
+      if (environment !== row.environment || fact.evidence !== 'request' || !tokens || !consistentUsage(tokens)) continue;
+      if (environment.startsWith('provider:_claude_') && !fact.cache_write_tokens) continue;
+      if (!prices.has(environment)) prices.set(environment, codexApiPricing(environment));
+      const pricing = prices.get(environment);
+      const gatewayDeepseek = !!pricing && !!sub2ApiOrigin(pricing.fields.baseUrl) && String(model ?? '').startsWith('deepseek-');
+      if (!pricing || !gatewayDeepseek && fact.cost?.amount != null) continue;
+      if (!ledger.get({
+        environment, key:usageRequestKey(request), nativeId:row.native_id, provider:pricing.provider,
+        model, tier:speed ?? 'default', at, ...tokens,
+      })) continue;
+      const cost = codexApiEstimate(pricing, pricing.provider, model, speed, at, tokens);
+      if (!cost.complete || cost.unit !== pricing.unit) continue;
+      if (fact.cost?.amount != null && Math.abs(fact.cost.amount - (cost.amount ?? NaN)) <= 1e-12) continue;
+      Object.assign(fact,receiptCost(cost));
+      fact.cache_input_pricing = cacheInputPricing(tokens, usage =>
+        codexApiEstimate(pricing, pricing.provider, model, speed, at, usage).breakdown);
+      updates.push({...row,updatedFact:JSON.stringify(fact)});
+    }
+    const before=changed;
+    writeStatisticsRows(db,updates,group=>{
+      for (const row of group) {
+        if (save(row.source).get(row.updatedFact,row.source,row.request_id,row.fact)) {
+          changed++;
+        }
       }
     });
-    if (rows.length < priceRepairBatchSize) break;
-    await yieldPriceRepair(changed !== before);
+    await yieldPriceRepair(changed!==before);
   }
   return changed;
 }

@@ -1,7 +1,7 @@
 import {perSource,writeStatisticsRows} from '../../../db/statistics-database.js';
 import { messagesRequestUsage, tokenCount as count } from '../messages-usage.js';
 import type { AgentSessionFactsPort, CacheWriteTokens, NativeRequestFact, NativeSessionFact } from '../session-facts.js';
-import { factId, factString, nativeItemId, recordType, priceRepairBatchSize, yieldPriceRepair } from '../session-fact-values.js';
+import { factId, factString, nativeItemId, recordType, priceRepairBatchSize, priceRepairBatches, yieldPriceRepair } from '../session-fact-values.js';
 import { statisticsFiles } from '../statistics-inventory.js';
 import { NATIVE_SESSION_ID_RE } from '../native-identifiers.js';
 import { getDb } from '../../../db/index.js';
@@ -47,40 +47,44 @@ function pricingProvider(environment:string,access?:(id:string)=>boolean){
 }
 
 // Keep the missing-price index in cursor order across batches.
-export const priceRepairBatch = `SELECT r.source,request_id,fact,environment FROM statistics_request_details r
-    CROSS JOIN session_statistics_sources s USING(source) WHERE missing_price=1
+export const priceRepairBatch = (schema:string) => `SELECT r.source,request_id,fact,environment FROM ${schema}.statistics_request_details r
+    CROSS JOIN ${schema}.session_statistics_sources s USING(source) WHERE missing_price=1
     AND agent='claude' AND (r.source,request_id)>(?,?) ORDER BY r.source,request_id LIMIT ${priceRepairBatchSize}`;
 
 async function repairClaudePrices(signal: AbortSignal, notifyProvider: (environment: string) => void){
   const db=getDb();
-  const read=db.prepare(priceRepairBatch);
   const save=perSource(db,schema=>db.prepare(`UPDATE ${schema}.session_statistics_requests SET fact=?
     WHERE source=? AND request_id=? AND fact=? RETURNING request_id`));
-  let source='',request='',changed=0;
-  while(!signal.aborted){
-    const rows=read.all(source,request) as {source:string;request_id:string;fact:string;environment:string}[];
-    if(!rows.length)break;
-    const updated=new Set<string>();
+  type Candidate = {source:string; request_id:string; fact:string; environment:string};
+  let changed = 0;
+  for (const rows of priceRepairBatches<Candidate>(db,priceRepairBatch,signal)) {
+    const updates: Array<Candidate & {updatedFact:string}> = [];
     const providers=new Map<string,ClaudeProviderRuntime|null>();
-    writeStatisticsRows(db,rows,group=>{
-      for(const row of group){
-        source=row.source;request=row.request_id;
-        const f=JSON.parse(row.fact) as NativeRequestFact;
-        if(!f.cache_write_tokens||f.cost?.complete||f.inherited||f.dimensions.environment!==row.environment)continue;
-        if(!providers.has(row.environment))providers.set(row.environment,pricingProvider(row.environment));
-        const p=providers.get(row.environment);
-        if(!p||pricingIdentity(p)!==f.pricing?.configuration)continue;
-        const price=estimateProviderApiCost(p.baseUrl,p.billingFields,f.dimensions.model,f.at,f.tokens,f.cache_write_tokens);
-        if(!price||price.unit!==apiPricingCurrency(p.baseUrl,p.models))continue;
-        f.tariff=price.tariff;
-        f.cost={basis:'api',unit:price.unit,amount:price.amount,complete:true,breakdown:price.breakdown};
-        f.pricing={version:price.rateVersion,multiplier:price.multiplier,configuration:f.pricing.configuration};
-        if(save(source).get(JSON.stringify(f),source,request,row.fact)){changed++;updated.add(row.environment);}
+    for (const row of rows) {
+      const f=JSON.parse(row.fact) as NativeRequestFact;
+      if(!f.cache_write_tokens||f.cost?.complete||f.inherited||f.dimensions.environment!==row.environment)continue;
+      if(!providers.has(row.environment))providers.set(row.environment,pricingProvider(row.environment));
+      const p=providers.get(row.environment);
+      if(!p||pricingIdentity(p)!==f.pricing?.configuration)continue;
+      const price=estimateProviderApiCost(p.baseUrl,p.billingFields,f.dimensions.model,f.at,f.tokens,f.cache_write_tokens);
+      if(!price||price.unit!==apiPricingCurrency(p.baseUrl,p.models))continue;
+      f.tariff=price.tariff;
+      f.cost={basis:'api',unit:price.unit,amount:price.amount,complete:true,breakdown:price.breakdown};
+      f.pricing={version:price.rateVersion,multiplier:price.multiplier,configuration:f.pricing.configuration};
+      updates.push({...row,updatedFact:JSON.stringify(f)});
+    }
+    const before=changed;
+    const updated=new Set<string>();
+    writeStatisticsRows(db,updates,group=>{
+      for (const row of group) {
+        if (save(row.source).get(row.updatedFact,row.source,row.request_id,row.fact)) {
+          changed++;
+          updated.add(row.environment);
+        }
       }
     });
     for(const id of updated)notifyProvider(claudeSessionFacts.providerEnvironment!(id));
-    if(rows.length<priceRepairBatchSize)break;
-    await yieldPriceRepair(updated.size > 0);
+    await yieldPriceRepair(changed!==before);
   }
   return changed;
 }

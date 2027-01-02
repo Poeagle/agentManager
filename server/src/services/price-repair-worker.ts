@@ -28,8 +28,8 @@ async function repair() {
       port.postMessage({agent:id, environment} satisfies PriceRepairReply);
     });
   }
-  // Retain the existing 16 source/day limit but release the write lock between sources.
-  for (let i = 0; changed && i < 16 && !controller.signal.aborted; i++) {
+  // A stopped or failed pass can leave committed receipts with pending daily totals.
+  for (let i = 0; i < 16 && !controller.signal.aborted; i++) {
     if (!refreshDailyStatistics(db, 1)) break;
     await yieldPriceRepair(true);
   }

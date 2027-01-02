@@ -1,4 +1,4 @@
-import {splitStatistics,statisticsSchema} from '../src/db/statistics-database.js';
+import {splitStatistics,statisticsSchema,statisticsSchemas} from '../src/db/statistics-database.js';
 import {refreshDailyStatistics} from '../src/db/statistics-daily.js';
 import {readTabUsage} from '../src/services/session-tab-usage.js';
 import { once } from 'node:events';
@@ -748,14 +748,19 @@ it('attributes proven mixed-session receipts to the submitting actor, never the 
  expect((await readDailyUserUsage(other,'UTC',{now})).usage.tokens?.total_tokens??0).toBe(0);
 });
 
-it.each(['codex','claude'])('seeks through the %s receipt index without sorting history per price repair batch',async agent=>{
+it.each([0,1,2].flatMap(shards => ['codex','claude'].map(agent => [agent,shards] as const)))(
+ 'seeks through the %s receipt index without sorting history per price repair batch with %i shards',async (agent,shards)=>{
  const {priceRepairBatch}=agent==='codex' ? await import('../src/services/agents/codex/session-facts.js')
    : await import('../src/services/agents/claude/session-facts.js');
+ const db=getDb();
+ if(shards)splitStatistics(db,shards);
  const params=agent==='codex' ? [272001,'previous','receipt'] : ['previous','receipt'];
- const plan=getDb().prepare('EXPLAIN QUERY PLAN '+priceRepairBatch).all(...params) as {detail:string}[];
- const steps=plan.map(row=>row.detail).join('\n');
- expect(steps).not.toMatch(/TEMP B-TREE|SCAN r\b/i);
- if(agent==='claude')expect(steps).toContain('statistics_missing_price');
+ for(const schema of statisticsSchemas(db)){
+   const plan=db.prepare('EXPLAIN QUERY PLAN '+priceRepairBatch(schema)).all(...params) as {detail:string}[];
+   const steps=plan.map(row=>row.detail).join('\n');
+   expect(steps).not.toMatch(/TEMP B-TREE|SCAN r\b|MATERIALIZE/i);
+   if(agent==='claude')expect(steps).toContain('statistics_missing_price');
+ }
 });
 
 it('serves agent messages while independently repairing retained long-context estimates without touching invoices',async()=>{
@@ -810,8 +815,44 @@ it('serves agent messages while independently repairing retained long-context es
  expect(read.get(key,'api')).toBe(0.3151);
  expect(read.get(key,'public_usd_reference')).toBeCloseTo(0.63015,8);
  expect(db.prepare('SELECT sum(requests) FROM statistics_daily WHERE source=?').pluck().get(key)).toBe(202);
- expect(await run()).toBe(0);
-});
+ // A second pass can inspect already correct prices despite a waiting writer.
+ db.exec('BEGIN IMMEDIATE');
+ try { await expect(run()).resolves.toBe(0); }
+ finally { db.exec('ROLLBACK'); }
+},15000);
+
+it('resumes committed shard batches and pending daily totals after a pricing worker failure',async()=>{
+ const {initModelPricing}=await import('../src/services/agents/model-pricing.js');
+ const {repairSessionPrices}=await import('../src/services/session-statistics.js');
+ const db=getDb(),model='gpt-6.2-sol';
+ initModelPricing();
+ db.prepare('INSERT INTO agent_model_pricing VALUES (?,?,?,?)').run('openai',1,1,JSON.stringify({models:{
+   [model]:{bands:[{min_input_tokens:0,rates:{input:2,cached:0.1,output:10}},
+     {min_input_tokens:272001,rates:{input:4,cached:0.2,output:15}}]}}}));
+ const key=source('codex','retained-resume');
+ const at='2026-12-26T12:00:00Z';
+ for(let i=0;i<70;i++)receipt(key,at,'req-'+String(i).padStart(2,'0'),{model,amount:300000,
+   cost:{amount:0.3151,unit:'USD',basis:'public_usd_reference',complete:true}});
+ refreshDailyStatistics(db);
+ splitStatistics(db,2);
+ const schema=statisticsSchema(db,key);
+ const run=()=>repairSessionPrices(new AbortController().signal);
+ const fixed=()=>db.prepare('SELECT count(*) FROM statistics_receipts WHERE source=? AND amount>0.6').pluck().get(key);
+ db.exec(`CREATE TRIGGER ${schema}.fail_fixture_repair BEFORE UPDATE ON statistics_receipts
+   WHEN NEW.request_id='req-45' BEGIN SELECT RAISE(ABORT,'fixture pricing failure'); END`);
+ await expect(run()).rejects.toMatchObject({code:'SQLITE_CONSTRAINT_TRIGGER'});
+ expect(fixed()).toBe(32);
+ db.exec(`DROP TRIGGER ${schema}.fail_fixture_repair;
+   CREATE TRIGGER ${schema}.fail_fixture_totals BEFORE INSERT ON statistics_daily
+   BEGIN SELECT RAISE(ABORT,'fixture totals failure'); END`);
+ await expect(run()).rejects.toMatchObject({code:'SQLITE_CONSTRAINT_TRIGGER'});
+ expect(fixed()).toBe(70);
+ db.exec(`DROP TRIGGER ${schema}.fail_fixture_totals`);
+ await expect(run()).resolves.toBe(0);
+ const totals=db.prepare('SELECT count(*) AS buckets,sum(requests) AS requests FROM statistics_daily WHERE source=?').get(key);
+ expect(totals).toEqual({buckets:1,requests:70});
+ expect(db.prepare('SELECT count(*) FROM statistics_day_changes WHERE source=?').pluck().get(key)).toBe(0);
+},15000);
 
 it('keeps a whole same-actor follow-up turn once, but rejects uncertain input, actor or project',async()=>{
  const key=source('codex','follow');
