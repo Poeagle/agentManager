@@ -116,3 +116,10 @@
 .conversation-interval-table .smart-table-sort { gap: 3px; }
 .conversation-interval-table .smart-table-filter { padding: 2px; }
 .conversation-interval-table { max-height: min(54dvh, 565px); }
+
+.conversation-details-dialog > header .conversation-detail-tabs {flex:1;}
+.conversation-details-dialog > header > button {flex:none;}
+.conversation-detail-page:not([hidden]) > .conversation-metadata-section:only-child:has(> .table-pagination) {
+  display:flex;flex-direction:column;max-height:100%;
+}
+.conversation-detail-page .conversation-metadata-section:has(> .table-pagination) > .table-wrap {min-height:5rem;overflow:auto;}

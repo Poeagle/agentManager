@@ -26,12 +26,12 @@ export function ChannelRecords({compact=false}:{compact?:boolean}) {
     </ReadingToolButton> : <button type="button" className="workspace-header-button shrink-0 whitespace-nowrap border" title="通知记录" aria-label="通知记录" style={border} onClick={()=>setTab(tabs[0])}>
       <History size={14} aria-hidden="true" /><span className="hidden sm:inline">通知记录</span>
     </button>}
-    {tab && <Dialog title="我的记录" onClose={()=>setTab(undefined)} size="lg">
-      <nav aria-label="记录分类" className="flex shrink-0 gap-1 border-b p-2" style={border}>
+    {tab && <Dialog title="我的记录" onClose={()=>setTab(undefined)} size="report" width={1080} hideTitle actions={
+      <nav aria-label="记录分类" className="flex gap-1 overflow-x-auto whitespace-nowrap">
         {tabs.map(label=><button key={label} className="rounded-md px-2 py-1 text-sm" aria-current={tab===label?'page':undefined}
           style={tab===label?{background:'var(--bg-tertiary)',fontWeight:600}:muted} onClick={()=>setTab(label)}>{label}</button>)}
-      </nav>
-      <div className="min-h-0 overflow-auto break-words px-4 pb-3 text-sm" style={{height:'min(65dvh, 600px)',overflowWrap:'anywhere'}}>
+      </nav>}>
+      <div className="break-words text-sm" style={{overflowWrap:'anywhere'}}>
         {tab==='通知记录' ? <Deliveries/> : tab==='历史任务' ? <Tasks/> : <Archive/>}
       </div>
     </Dialog>}

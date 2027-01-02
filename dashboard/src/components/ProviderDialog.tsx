@@ -104,7 +104,7 @@ export function ProviderDialog({providers, errors, onClose}: {
     })}
   </ProviderTabs>;
 
-  return <Dialog title="Usage" hideTitle appearance="manager" size="image" width={1450} maxWidth="calc(100vw - 32px)"
+  return <Dialog title="Usage" hideTitle appearance="manager" size="report" width={1450}
     className="ci-provider-dialog" onClose={onClose} actions={tabs}>
     {activeTab && (selected.overview || activeTab.members.length > 1) &&
       <AccountOverview key={activeTab.id} members={activeTab.members} selected={selected} onSelect={setSelectedId}/>}

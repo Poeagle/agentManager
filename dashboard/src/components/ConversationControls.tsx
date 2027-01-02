@@ -342,9 +342,9 @@ function ControlDetails({sessionId,metadata,billingMode,data,onClose,onRefresh,r
     void queryClient.invalidateQueries({queryKey:['conversation-usage-intervals',sessionId,data.native_id]});
   }
   const refreshingDetails=refreshing||query.isFetching;
-  return <Dialog title="会话详情" size="image" width={tab==='usage'?1460:1120} maxWidth="calc(100vw - 32px)"
+  return <Dialog title="会话详情" hideTitle size="report" width={tab==='usage'?1460:1280}
     className={`conversation-details-dialog${tab==='usage'?' conversation-usage-dialog':''}`} initialFocus={initialTab} onClose={onClose}
-    actions={<button className="conversation-preview-dock" type="button" onClick={refreshDetails} disabled={refreshingDetails}><RefreshCw size={14} className={refreshingDetails?'animate-spin':''}/>刷新</button>}>
+    actions={<>
     <div className="conversation-detail-tabs" role="tablist" aria-label="会话详情分类" onKeyDown={navigateTabs}>
       {detailTabs.map(option=><button type="button" role="tab" id={`${id}-${option.id}-tab`} key={option.id}
         aria-controls={`${id}-${option.id}-panel`} aria-selected={tab===option.id} tabIndex={tab===option.id?0:-1}
@@ -352,6 +352,7 @@ function ControlDetails({sessionId,metadata,billingMode,data,onClose,onRefresh,r
         {option.label}{option.id==='cache'&&summary&&<span className="conversation-cache-count" aria-hidden="true">{summary.cache_drop_count}</span>}
       </button>)}
     </div>
+    <button className="conversation-preview-dock" type="button" onClick={refreshDetails} disabled={refreshingDetails}><RefreshCw size={14} className={refreshingDetails?'animate-spin':''}/>刷新</button></>}>
     {detailTabs.map(option=><section className="conversation-detail-page" role="tabpanel" key={option.id}
       id={`${id}-${option.id}-panel`} aria-labelledby={`${id}-${option.id}-tab`} hidden={tab!==option.id} tabIndex={0}>
       {pages[option.id]}

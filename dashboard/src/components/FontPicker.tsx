@@ -88,7 +88,7 @@ export function FontPicker({family, onPick, onCustom}: {
       aria-haspopup="dialog" aria-expanded={open} aria-description={current?.label ?? family} ref={trigger} onClick={expand}>
       <span>{current?.label ?? (family || '自定义字体')}</span><ChevronDown size={15} aria-hidden/>
     </button>
-    {open && <Dialog title="选择平台字体" size="lg" appearance="manager" className="font-picker-dialog" onClose={close}>
+    {open && <Dialog title="选择平台字体" size="report" hideTitle width={1080} appearance="manager" className="font-picker-dialog" onClose={close}>
       <div className="font-picker-menu">
         <div className="font-picker-search">
           <input type="search" aria-label="搜索字体" placeholder="搜索中文名、英文名或别名"

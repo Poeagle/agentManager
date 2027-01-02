@@ -28,7 +28,7 @@ export function ConversationContextUsage({sessionId,nativeId,usage,observedAt,mo
  const occupancyColor=metricColor('quota',percent);
  const total=data?.categories.reduce((sum,c)=>sum+(c.tokens??0),0)??0;
  const share=(tokens:number|null)=>tokens!=null&&total>0?`${(tokens/total*100).toFixed(1)}%`:'—';
- return <Dialog title="上下文 Token 详情" size="image" width={900} appearance="manager" onClose={onClose} actions={<button type="button" className="context-usage-refresh" disabled={query.isFetching} onClick={()=>{force.current=true;void query.refetch();}}><RefreshCw size={13} className={query.isFetching?'animate-spin':''}/>{query.isFetching?'读取中…':'重新读取'}</button>}>
+ return <Dialog title="上下文 Token 详情" size="report" hideTitle width={1080} appearance="manager" onClose={onClose} actions={<button type="button" className="context-usage-refresh" disabled={query.isFetching} onClick={()=>{force.current=true;void query.refetch();}}><RefreshCw size={13} className={query.isFetching?'animate-spin':''}/>{query.isFetching?'读取中…':'重新读取'}</button>}>
   <section className="context-usage" aria-label="上下文分类详情">
    <div className="context-usage-summary"><strong>原生上下文 {metricText(number(used),occupancyColor)} / {number(window)} Token</strong><span>{percent==null?'占用比例未提供':metricText(percent.toFixed(1)+'%',occupancyColor)}</span><span>模型 {recent.model||'未提供'}</span></div>
    <p className="context-usage-note">取最近一次原生请求用量；记录时间 {formatConversationTimestamp(recent.time)}。会话累计用量不作为上下文占用。</p>

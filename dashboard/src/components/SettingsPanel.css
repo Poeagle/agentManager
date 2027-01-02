@@ -14,7 +14,7 @@
 :is(.font-picker, .font-picker-menu) button:not(.settings-panel-control) {color:var(--accent-ink);}
 :is(.font-picker, .font-picker-menu) button:focus-visible {outline:2px solid var(--accent-ink); outline-offset:-2px;}
 /* Keep the search field and pager stationary while results change. */
-.font-picker-dialog {height:min(86dvh, 880px);}
+.font-picker-dialog {height:100dvh;}
 .manager-dialog.font-picker-dialog > div {display:flex; flex:1; flex-direction:column; padding:0; overscroll-behavior:contain;}
 .font-picker-menu {
   container-type:inline-size; display:flex; flex:1; flex-direction:column; min-height:0;

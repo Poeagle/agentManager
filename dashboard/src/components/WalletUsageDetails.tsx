@@ -111,7 +111,7 @@ function WalletPages({name,content,trigger}: {name:string;content:Content;trigge
         {label==='概览'?'用量概览':label+' · '+(label==='模型用量'?models.length+' 项':days.length+' 天')}
       </button>)}
     </div>}
-    {page && <Dialog appearance="manager" className="wallet-dialog" size="image" width={1360} maxWidth="calc(100vw - 32px)"
+    {page && <Dialog appearance="manager" className="wallet-dialog" size="report" width={1440}
       title={title} hideTitle initialFocus={active} onClose={()=>{setSelected(undefined);setExact(false);}}
       actions={<><ProviderTabs label="上游用量">
         {pages.map(label=><button key={label} type="button" role="tab" ref={label===page?active:undefined}

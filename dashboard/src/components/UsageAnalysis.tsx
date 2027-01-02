@@ -144,7 +144,7 @@ function Ranking({title,entries,metric,total,currency}:{currency?:string;title:s
    {!!total&&activityLabel}
   </header>
   {shares(6)}
-  {offset!==null&&<Dialog title={title} appearance="manager" size="image" width={640} maxHeight="80dvh"
+  {offset!==null&&<Dialog title={title} appearance="manager" size="report" width={860} hideTitle
    className="ci-ranking-dialog" onClose={()=>setOffset(null)}
    actions={<div className="ci-ranking-summary">
     <span>{labels[metric]} <span>{metricText(format(metric,total,currency), metricColor(metric,total))}</span> · {ranked.length} 项</span>

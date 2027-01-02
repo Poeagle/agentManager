@@ -47,6 +47,9 @@ test('login IP, independent browser heartbeats and disconnects are visible in mo
   await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});await page.goto('/');await page.getByTitle('My account').click();const dialog=page.getByRole('dialog',{name:'平台管理'});await dialog.getByRole('navigation',{name:'平台管理分类'}).getByRole('button',{name:'用户监控',exact:true}).click();
   const row=dialog.getByRole('table',{name:'用户监控',exact:true}).getByRole('row').filter({has:page.getByRole('button',{name:'展开用户 heartbeat-member',exact:true})});
   await expect(row.getByText('在线',{exact:true})).toBeVisible();await expect(row.getByRole('cell',{name:/Chrome · Windows/})).toBeVisible();await row.getByRole('button',{name:'查看 heartbeat-member 登录连接',exact:true}).click();
+  const frame=page.getByRole('dialog',{name:'heartbeat-member 的登录连接'});
+  await expect(frame).toBeVisible();
+  expect((await frame.boundingBox())!.width).toBeGreaterThan(960);
   const logins=page.getByRole('table',{name:'heartbeat-member 的登录连接',exact:true});await expect(logins.getByRole('button',{name:'登录 IP排序',exact:true})).toBeVisible();await expect(page.getByText('在线登录 · 1 个（1 个网页连接）',{exact:true})).toBeVisible();await expect(logins.getByText('Chrome · Windows',{exact:true})).toBeVisible();await expect(logins.getByText('Firefox · Linux',{exact:true})).toHaveCount(0);
   const toggle=page.getByRole('checkbox',{name:'显示未连接登录（1 个）',exact:true});await toggle.check();await expect(logins.getByText('Firefox · Linux',{exact:true})).toBeVisible();await toggle.uncheck();await expect(logins.getByText('Firefox · Linux',{exact:true})).toHaveCount(0);
   await page.setViewportSize({width:1600,height:1000});await page.screenshot({path:testInfo.outputPath('login-presence-desktop.png')});

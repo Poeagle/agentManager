@@ -50,7 +50,7 @@ export function TabShareDialog({ sessionId, label, onClose }: { sessionId: strin
     }
   }
 
-  return <Dialog title={`共享链接 · ${label}`} onClose={onClose} busy={busy} size="lg" width={640} appearance="manager">
+  return <Dialog title={`共享链接 · ${label}`} onClose={onClose} busy={busy} size="report" width={960} appearance="manager">
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
       <p className="flex-1 text-xs text-[var(--text-secondary)]">持有链接的人无需登录即可查看此 agent 的对话。</p>
       {list.data?.can_create && <button ref={addButton} type="button" disabled={busy} aria-expanded={adding}

@@ -88,7 +88,7 @@ function DailyUsageDialog({queryKey, timezone, day, connected, onClose}: {
     <time dateTime={date} title={date+' · '+timezone}><span>{date.slice(0,5)}</span>{date.slice(5)}</time>
   </>;
 
-  return <Dialog title="今日用量" size="image" maxWidth="min(1080px, calc(100vw - 32px))"
+  return <Dialog title="今日用量" size="report" hideTitle
     className="conversation-daily-usage-dialog" actions={headerActions} onClose={onClose}>
     {isError ? <p id={tableId} role="alert">今日用量明细读取失败 <button type="button" onClick={() => void refetch()}>重试</button></p>
       : !breakdown ? <p id={tableId} role="status" style={{height:data ? undefined : loadingHeight}}>{data ? '今日用量明细暂不可用' : '正在读取今日用量明细…'}</p>

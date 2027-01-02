@@ -164,3 +164,13 @@
   white-space:nowrap;text-overflow:ellipsis;overflow:hidden;
 }
 .manager-ui .monitor-tree > .data-table > tbody > tr:not(.tree-child) > td {font-weight:var(--type-medium);}
+
+/* A report has one scrollable list, or its own tabs and scroll regions. */
+.report-dialog > header {padding:8px 12px;}
+.report-dialog > header > :first-child:not(button) {min-width:0;}
+.report-dialog > header > button:first-child:not(:only-child) {margin-inline-start:auto;}
+.report-dialog > header + div:has(> .report-list),
+.report-dialog .report-list {display:flex;flex-direction:column;min-height:0;overflow:auto;}
+.report-dialog .report-list > .table-wrap {min-height:4rem;overflow:auto;}
+.report-dialog .report-list > :not(.table-wrap) {flex:none;}
+.report-dialog :is(.table-pagination,.ci-pagination) {position:sticky;bottom:0;z-index:3;flex:none;background:var(--bg-primary);}

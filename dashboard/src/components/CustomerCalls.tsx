@@ -233,9 +233,8 @@ function CallDetail({ row, url, close }: { row: Call; url?: string; close: () =>
   return (
     <Dialog
       appearance="manager"
-      size="image"
-      width={1320}
-      maxHeight="80dvh"
+      size="report"
+      width={1440}
       title={url ? '调用详情' : '耗时明细'}
       hideTitle={!!url}
       className={url ? 'ck-request' : 'ck-dialog'}
@@ -444,14 +443,13 @@ export function CustomerCalls({
   return (
     <Dialog
       appearance="manager"
-      title={'调用记录 · ' + name}
+      title={'调用记录 · ' + name} hideTitle
       onClose={onClose}
-      size="image"
-      width={1320}
+      size="report"
+      width={1440}
       className="ck-dialog"
-    >
-      <section className="customer-keys ck-calls">
-        <nav aria-label="用量视图">
+      actions={
+        <nav className="ck-call-tabs" aria-label="用量视图">
           <button aria-pressed={!sources} onClick={() => setSources(false)}>
             调用记录
           </button>
@@ -459,6 +457,9 @@ export function CustomerCalls({
             按 IP 汇总
           </button>
         </nav>
+      }
+    >
+      <section className="customer-keys ck-calls">
         {sources ? children : <Records url={url} />}
       </section>
     </Dialog>

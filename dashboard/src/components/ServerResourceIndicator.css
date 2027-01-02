@@ -1,17 +1,7 @@
 .resource-dialog-sampled {overflow-wrap:anywhere;}
-@media(max-width:600px) {
-  .resource-dialog-header>h3 {flex:1;}
-  .resource-dialog-header>.resource-dialog-header-actions {order:3;flex-basis:100%;}
-  .resource-dialog-header>button {order:2;}
-}
-
 .disk-usage-table > .data-table {width:100%;min-width:0;table-layout:fixed;}
 .disk-usage-table .data-table :is(th,td):last-child:not([colspan]) {width:7rem;white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums;}
 .disk-usage-table td:first-child button {max-width:100%;white-space:normal;overflow-wrap:anywhere;color:var(--accent-ink);}
 .disk-usage-table td:first-child button:disabled {opacity:1;color:var(--text-secondary);}
 
-.process-dialog > header + div,
-.process-dialog > header + div > div {display:flex;flex-direction:column;min-height:0;overflow:hidden;}
-.process-dialog .table-wrap {min-height:0;overflow:auto;}
-.process-dialog :is(.table-pagination,p) {flex:none;}
-.process-dialog .resource-dialog-header-actions {order:0;flex-basis:0;}
+.resource-dialog .resource-dialog-header-actions {flex-basis:0;}

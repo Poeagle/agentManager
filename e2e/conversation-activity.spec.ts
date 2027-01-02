@@ -96,7 +96,7 @@ test('live progress owns tool updates and result previews while public history s
     }
   };
   await checkColumns();
-  await expectElapsed(heading,/(\d+)m (\d+)s/,now-180000);
+  await expectElapsed(heading.locator('.session-chat-progress-time'),/(\d+)m (\d+)s/,now-180000);
   const usage=(await heading.locator('.session-chat-message-statistics').boundingBox())!;
   const steps=(await heading.locator('.session-chat-progress-count').boundingBox())!;
   const spinner=(await heading.getByRole('img',{name:'In progress'}).boundingBox())!;
@@ -292,7 +292,7 @@ test('live progress owns tool updates and result previews while public history s
   await args.getByRole('button',{name:'加载完整命令'}).click();
   await expect(args.getByRole('alert')).toContainText('不可用');
   await args.getByRole('button',{name:'重新加载'}).click();
-  await expect(args.locator('code')).toHaveText(longCommand);
+  await expect(args.locator('code')).toHaveCount(1);await expect(args.locator('code')).toHaveText(longCommand);
   await args.getByRole('button',{name:'复制命令'}).click();
   expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(longCommand);
   await page.setViewportSize({width:1280,height:720});

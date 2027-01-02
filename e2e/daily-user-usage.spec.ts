@@ -137,7 +137,8 @@ test('daily use groups in a centered dialog and updates from another project', a
   await expect(statistics).toContainText('5.8K');
   await expect(statistics).toContainText('17.5K');
   await expect(statistics).toContainText('1 round | 0 calls');
-  await expect(statistics).toContainText('4.5M (0.80 | 4.22%)');
+  // Long input tier: 94,800 × 4 + 4,375,200 × 0.2 + 17,500 × 15 per million.
+  await expect(statistics).toContainText('4.5M (1.52 | 4.22%)');
   await expect(daily.getByText(/预计消耗额度/)).toHaveCount(0);
   const finalUsage = chat.locator('footer.session-chat-final-meta .session-chat-message-statistics');
   await page.mouse.move(0,0);
@@ -171,16 +172,16 @@ test('daily use groups in a centered dialog and updates from another project', a
   await expect(byModel).toHaveAttribute('aria-pressed','true');
   const checkHeader = async () => {
     // Loading rows can recenter the modal between separate boundingBox calls.
-    const header = dialog.locator('header').filter({has:page.getByRole('heading',{name:'今日用量',exact:true})});
+    const header = dialog.locator('header').first();
+    await expect(header.getByRole('heading')).toHaveCount(0);
     for (const name of ['按模型','按项目','按 Engine','关闭今日用量']) {
       const control = header.getByRole('button',{name,exact:true});
-      await expect(control).toBeVisible();
-      const {gap,offset} = await control.evaluate(node=>{
-        const title=node.closest('header')!.querySelector('h3')!.getBoundingClientRect();
+      await expect(control).toBeInViewport({ratio:1});
+      const offset=await control.evaluate(node=>{
+        const first=node.closest('header')!.querySelector('button')!.getBoundingClientRect();
         const button=node.getBoundingClientRect();
-        return {gap:button.left-title.right,offset:Math.abs(button.y+button.height/2-title.y-title.height/2)};
+        return Math.abs(button.y+button.height/2-first.y-first.height/2);
       });
-      expect(gap).toBeGreaterThanOrEqual(0);
       expect(offset).toBeLessThan(3);
     }
     const switcher = dialog.getByRole('group',{name:'今日用量分组',exact:true});
@@ -216,7 +217,7 @@ test('daily use groups in a centered dialog and updates from another project', a
   expect(collapsedBounds.height).toBeLessThan(desktopBounds.height);
   const nativeEngine = engines.getByRole('row',{name:nativeName});
   await expect(nativeEngine).toContainText('4.49M');
-  await expect(nativeEngine.getByRole('cell',{name:'0.80',exact:true})).toBeVisible();
+  await expect(nativeEngine.getByRole('cell',{name:'1.52',exact:true})).toBeVisible();
   await expect(engines.getByRole('row',{name:/Backup Engine/})).toContainText('0');
 
   let refreshes = 0;
@@ -231,9 +232,9 @@ test('daily use groups in a centered dialog and updates from another project', a
     expect((await page.request.get(otherConversation)).ok()).toBe(true);
   }
   await expect(statistics).toContainText('3 rounds | 0 calls');
-  await expect(statistics).toContainText('0.84 | 4.22%');
+  await expect(statistics).toContainText('1.56 | 4.22%');
   await expect(nativeEngine).toContainText('4.51M');
-  await expect(nativeEngine.getByRole('cell',{name:'0.84',exact:true})).toBeVisible();
+  await expect(nativeEngine.getByRole('cell',{name:'1.56',exact:true})).toBeVisible();
   await engines.getByRole('button',{name:`展开 ${nativeName}`,exact:true}).click();
   await engines.getByRole('button',{name:'总 Token排序',exact:true}).click();
   await expect(engines.getByRole('columnheader',{name:'总 Token',exact:true})).toHaveAttribute('aria-sort','ascending');
@@ -370,7 +371,7 @@ test('daily use groups in a centered dialog and updates from another project', a
     await expect(claude).toContainText('702.96K');
     await expect(claude.getByRole('cell',{name:'0.04',exact:true})).toBeVisible();
     await expect(channelTable.getByText('未归属 Engine')).toHaveCount(0);
-    await expect(channelTable.getByRole('row',{name:nativeName}).getByRole('cell',{name:'1.11 (1.9%)',exact:true})).toBeVisible();
+    await expect(channelTable.getByRole('row',{name:nativeName}).getByRole('cell',{name:'1.83 (1.9%)',exact:true})).toBeVisible();
     await channelTable.getByRole('button',{name:`展开 ${nativeName}`,exact:true}).click();
     await expect(channelTable.getByRole('row',{name:/Background work/})).toContainText('34.2K');
     await expect(channelTable.getByRole('row',{name:/Background work/}).getByRole('cell',{name:'0.31 (0.13%)',exact:true})).toBeVisible();
@@ -389,7 +390,7 @@ test('daily use groups in a centered dialog and updates from another project', a
   const recordRow = records.getByRole('row').filter({has:page.getByRole('button',{name:'Current work',exact:true})});
   for (const width of [1600, 390]) {
     await page.setViewportSize({width,height:844});
-    for (const [name, value] of [['总 Token','4.5M (0.80)'], ['轮次','1'], ['调用','0']]) {
+    for (const [name, value] of [['总 Token','4.5M (1.52)'], ['轮次','1'], ['调用','0']]) {
       const header = records.getByRole('columnheader',{name,exact:true});
       await expect(header).toBeVisible();
       const index = await header.evaluate(cell => (cell as HTMLTableCellElement).cellIndex);
@@ -683,7 +684,7 @@ test('daily usage fits a short account list and keeps platform reconciliation se
   await pagination.getByRole('button',{name:'下一页'}).click();
   await expect(table.getByText('项目 12')).toBeVisible();
   await expect(pagination).toContainText('2 / 2');
-  const title = (await dialog.getByRole('heading').boundingBox())!;
+  const title = (await dialog.getByRole('group',{name:'今日用量分组'}).boundingBox())!;
   const pager = (await pagination.boundingBox())!;
   expect(Math.abs(title.y+title.height/2-pager.y-pager.height/2)).toBeLessThan(3);
 });

@@ -747,8 +747,8 @@ function Ranking({title,wallet,walletFailed,hourlyDay,hourlyKey,dimension='proje
     <AccountHeading name={name!} report={query.isError?null:headingReport} quota={quota} rangeActions={rangeActions}/>
     {subscription&&!narrow?<div className="ranking-switches">{dimensions}{actions}</div>:actions}
   </>:actions;
-  return <Dialog dismissOnTap title={heading} hideTitle={accountRanking} actions={controls} onClose={onClose} size={accountRanking?'lg':'md'}
-    touchHandlers={touchHandlers} className={dialogClass} maxHeight={accountRanking?undefined:"80dvh"}>
+  return <Dialog dismissOnTap title={heading} hideTitle={accountRanking} actions={controls} onClose={onClose} size="report" width={accountRanking?1280:720}
+    touchHandlers={touchHandlers} className={dialogClass}>
     {subscription && !hourlyDay && <div className="ranking-toolbar">{resetOptions}
       {!query.isError && report && (!cycle||report.cycle) && <AccountSummary compact={narrow} key={viewKey} label={label} report={report}/>}
     </div>}

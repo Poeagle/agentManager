@@ -1,6 +1,5 @@
 .ck-restore,
 .ck-call-link,
-.ck-calls > nav,
 .ck-call-pages,
 .ck-call-toolbar {
   display: flex;
@@ -22,7 +21,6 @@
 .customer-keys.ck-calls {
   padding-top: 0;
 }
-.ck-calls > nav { gap:4px; }
 .ck-calls .ck-clients {
   border: 0;
   padding-top: 0;
@@ -422,17 +420,10 @@
 .ck-call-tags {
   order: 1;
 }
-@container model-keys (min-width: 510px) {
-  .ck-calls > nav:has(+ .ck-call-toolbar) {
-    grid-column: 1;
-    grid-row: 1;
-    align-self: start;
-    justify-self: start;
-    padding-top: 5px;
-  }
-  .ck-call-toolbar {
-    grid-column: 1;
-    grid-row: 1;
-    margin-left: 194px;
-  }
-}
+.ck-call-tabs {display:flex;align-items:center;gap:4px;}
+.ck-call-tabs button {padding:5px 8px;border-radius:6px;}
+.ck-call-tabs button[aria-pressed=true] {background:var(--bg-secondary);color:var(--accent-ink);}
+.ck-dialog > div:has(.ck-call-frame), .ck-dialog .ck-calls:has(.ck-call-frame) {display:flex;flex-direction:column;min-height:0;}
+.ck-dialog .ck-call-toolbar {flex:none;}
+.ck-dialog .ck-call-frame {min-height:5rem;display:flex;flex-direction:column;}
+.ck-dialog .ck-call-frame .table-wrap {max-height:100%;overflow:auto;}

@@ -376,7 +376,7 @@ test('analyzes a shared API wallet with sparse periods and switches to Token whe
  await expect(page.getByRole('slider')).toHaveAttribute('aria-valuetext','2026-11-30 16:00 · 60K');
 });
 
-test('keeps title, totals, pagination and close together in the project ranking dialog',async({page},info)=>{
+test('keeps totals, pagination and close together in the project ranking dialog',async({page},info)=>{
  const rows=Array.from({length:155},(_,i)=>{
   const metrics={tokens:{total_tokens:(155-i)*5995000}};
   return {date:'2026-11-30',cwd:'/project-'+i,...metrics,models:[{model:'model-'+i,...metrics}]};
@@ -395,7 +395,8 @@ test('keeps title, totals, pagination and close together in the project ranking 
  const summary=dialog.getByText(/Token 总量.*155 项/);
  const next=dialog.getByRole('button',{name:'下一页'});
  const close=dialog.getByRole('button',{name:'关闭'+title});
- const controls=[dialog.getByRole('heading',{name:title}),summary,dialog.getByRole('button',{name:'上一页'}),next,close];
+ await expect(dialog.getByRole('heading')).toHaveCount(0);
+ const controls=[summary,dialog.getByRole('button',{name:'上一页'}),next,close];
  const checkRow=async()=>{
   const centers=await Promise.all(controls.map(async item=>{
    const box=(await item.boundingBox())!;

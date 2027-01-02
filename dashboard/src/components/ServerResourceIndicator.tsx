@@ -109,6 +109,7 @@ function ResourceBreakdown({kind,current,disk,stale,onClose}:{disk:Disk;kind:'CP
  ]);
  const processPages=useTablePagination(processTable.rows.length,{initialPageSize:10,resetKey:JSON.stringify([processTable.sort,processTable.filters])});
  const directoryTable=useTableModel(directories,[{key:'directory',title:'Directory',value:row=>row.path},{key:'usage',title:'Used',value:row=>row.bytes}]);
+ const directoryPages=useTablePagination(directoryTable.rows.length,{initialPageSize:10,resetKey:JSON.stringify([path,directoryTable.sort,directoryTable.filters])});
  const location=result?.kind==='disk'?result.path:path;
  const mount=result?.kind==='disk'?result.mount:disk?.mount;
  const up=location&&location!==mount?(location.slice(0,location.lastIndexOf('/'))||'/'):null;
@@ -126,14 +127,13 @@ function ResourceBreakdown({kind,current,disk,stale,onClose}:{disk:Disk;kind:'CP
   <span className="resource-dialog-sampled min-w-0 flex-1" role="status">{status}</span>
   <button type="button" className="rounded border px-2 py-1" style={{borderColor:'var(--border)'}} disabled={busy} onClick={refresh}>Refresh</button>
  </div>;
- return <Dialog title={`${kind} usage`} hideTitle={kind!=='Disk'} size={kind==='Disk'?'lg':'image'}
-   maxWidth="min(1280px, 100%)" maxHeight={kind==='Disk'?undefined:'min(640px, 76dvh)'}
-   className={kind==='Disk'?'':'process-dialog'} appearance="manager" onClose={onClose} wrapHeader actions={header}><div className="space-y-2 text-xs">
+ return <Dialog title={`${kind} usage`} hideTitle size="report"
+   className="resource-dialog" appearance="manager" onClose={onClose} wrapHeader actions={header}><div className="report-list space-y-2 text-xs">
   {disk&&<p className="tabular-nums">{diskSummary(disk)}</p>}
   {location&&<div className="flex flex-wrap items-center gap-2"><span className="min-w-0 flex-1 break-all">{location}</span>{up&&<button type="button" className="rounded border px-2 py-1" style={{borderColor:'var(--border)'}} disabled={busy} onClick={()=>navigate(up)}>Up</button>}</div>}
   {stale&&<p role="status">Showing the last successful usage sample.</p>}
   {query.isError&&result&&<p role="alert">Refresh failed; showing the previous sample.</p>}
-  {query.isPending||(scanning&&!directories.length)?null:query.isError&&!result?<p role="alert">{query.error instanceof Error?query.error.message:'Resource details unavailable'}</p>:result?.kind==='disk'?<DataTable label="Directory usage" model={directoryTable} fitWidth className="disk-usage-table" empty={!directories.length} emptyMessage="未找到可读取的子目录">{directoryTable.rows.map(row=><tr key={row.path}><td><button type="button" className="text-left" disabled={busy} onClick={()=>navigate(row.path)}>{row.path}</button></td><td>{formatBytes(row.bytes)}</td></tr>)}</DataTable>:<DataTable label="Process usage" model={processTable} pagination={processPages} minWidth={600} empty={!processes.length} emptyMessage="No readable processes found">{tablePageRows(processTable.rows,processPages).map(row=><tr key={row.pid}><td>{row.program}</td><td>{row.user}</td><td>{row.pid}</td><td>{row.cpu_percent===null?'—':`${row.cpu_percent.toFixed(1)}%`}</td><td>{formatBytes(row.memory_bytes)}</td></tr>)}</DataTable>}
+  {query.isPending||(scanning&&!directories.length)?null:query.isError&&!result?<p role="alert">{query.error instanceof Error?query.error.message:'Resource details unavailable'}</p>:result?.kind==='disk'?<DataTable label="Directory usage" model={directoryTable} pagination={directoryPages} fitWidth className="disk-usage-table" empty={!directories.length} emptyMessage="未找到可读取的子目录">{tablePageRows(directoryTable.rows,directoryPages).map(row=><tr key={row.path}><td><button type="button" className="text-left" disabled={busy} onClick={()=>navigate(row.path)}>{row.path}</button></td><td>{formatBytes(row.bytes)}</td></tr>)}</DataTable>:<DataTable label="Process usage" model={processTable} pagination={processPages} minWidth={600} empty={!processes.length} emptyMessage="No readable processes found">{tablePageRows(processTable.rows,processPages).map(row=><tr key={row.pid}><td>{row.program}</td><td>{row.user}</td><td>{row.pid}</td><td>{row.cpu_percent===null?'—':`${row.cpu_percent.toFixed(1)}%`}</td><td>{formatBytes(row.memory_bytes)}</td></tr>)}</DataTable>}
   {result?.partial&&!scanning&&!query.isError&&<p role="status">{kind==='Disk'?'部分目录无权限读取或扫描超时，已列出的用量可能偏低。':'Results are incomplete because some entries were inaccessible or the scan was limited.'}</p>}
   {result&&result.kind!=='disk'&&<p style={{color:'var(--text-secondary)'}}>Top 100 by {kind==='CPU'?'CPU':'memory'}. {result.cpu_method==='sampled'?'CPU is measured over a short interval; one core equals 100%.':'CPU is the process average reported by the operating system.'} Memory is resident size and can include shared pages.</p>}
   {result?.kind==='disk'&&<p style={{color:'var(--text-secondary)'}}>仅列出当前卷占用最大的 100 个子目录，目录占用之和可能与磁盘已用空间不同。</p>}

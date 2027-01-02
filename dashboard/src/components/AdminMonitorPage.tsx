@@ -361,9 +361,10 @@ function LoginSessions({user,idleDays}:{user:AdminMonitorUser;idleDays?:number})
     {key:'heartbeat',title:'最后心跳',value:item=>item.presence.last_heartbeat_at,kind:'date',format:value=>absoluteTime(value==null?null:String(value))},
     {key:'activity',title:'最近登录活动',value:item=>item.last_seen_at,kind:'date',format:value=>absoluteTime(value==null?null:String(value))},
   ]);
-  return <section className="mb-3" aria-label={`${user.username} 的登录连接`}>
+  const pages=useTablePagination(table.rows.length,{initialPageSize:10,resetKey:JSON.stringify([showDisconnected,table.sort,table.filters])});
+  return <section className="report-list" aria-label={`${user.username} 的登录连接`}>
     <div className="mb-2 flex flex-wrap items-center justify-between gap-3 text-xs" style={{color:'var(--text-secondary)'}}><p>在线登录 · {online.length} 个（{online.reduce((sum,item)=>sum+item.presence.connections,0)} 个网页连接）</p>{disconnected>0&&<label className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap"><input type="checkbox" checked={showDisconnected} onChange={event=>setShowDisconnected(event.target.checked)}/>显示未连接登录（{disconnected} 个）</label>}</div>
-    <DataTable label={`${user.username} 的登录连接`} model={table} minWidth={1000} empty={!rows.length} emptyMessage={showDisconnected?'没有尚未到期的登录记录。':'当前没有在线连接。'}>{table.rows.map((item,index)=><tr key={index}>
+    <DataTable label={`${user.username} 的登录连接`} model={table} pagination={pages} minWidth={1000} empty={!rows.length} emptyMessage={showDisconnected?'没有尚未到期的登录记录。':'当前没有在线连接。'}>{tablePageRows(table.rows,pages).map((item,index)=><tr key={index}>
       <td className="whitespace-nowrap"><time dateTime={item.login_at??undefined} title={item.login_at??undefined}>{absoluteTime(item.login_at)}</time></td><td className="font-mono text-xs">{item.login_ip||'未记录'}</td><td className="font-mono text-xs">{item.last_ip||'未记录'}</td><td title={item.user_agent||'未记录'}>{loginDevice(item.user_agent)}</td><td className="whitespace-nowrap">{item.presence.state==='online'?`在线 · ${item.presence.connections} 个连接`:item.presence.state==='unresponsive'?'心跳超时':'未连接'}</td><td className="whitespace-nowrap"><time dateTime={item.presence.last_heartbeat_at??undefined} title={item.presence.last_heartbeat_at??undefined}>{absoluteTime(item.presence.last_heartbeat_at)}</time></td><td className="whitespace-nowrap"><time dateTime={item.last_seen_at??undefined} title={item.last_seen_at??undefined}>{absoluteTime(item.last_seen_at)}</time></td>
     </tr>)}</DataTable>
     <p className="mt-2 text-xs" style={{color:'var(--text-muted)'}}>未连接不等于登录失效。{idleDays?`登录连续 ${idleDays} 天没有认证请求或连接心跳会到期，过期记录会自动清理。`:'登录凭据到期后会自动清理。'}后台任务与登录记录分开管理。</p>
@@ -419,7 +420,7 @@ function UserTree({ user, projects, collapsed, onToggle, expandedProjects, onTog
         <TableActionButton aria-label={'查看 '+user.username+' 登录连接'} onClick={()=>setInspect(true)}>查看</TableActionButton>
       </TableActions></td>
     </tr>
-    {inspect&&<Dialog title={user.username+' 的登录连接'} appearance="manager" width={1150} onClose={()=>setInspect(false)}>
+    {inspect&&<Dialog title={user.username+' 的登录连接'} appearance="manager" size="report" width={1320} onClose={()=>setInspect(false)}>
       <LoginSessions user={user} idleDays={loginIdleDays}/>
     </Dialog>}
     {!collapsed && !projectsTable.rows.length && <TableStateRow columnCount={11}>{projectsTable.active?'没有匹配的项目':showHistory ? '暂无项目或会话记录。' : '当前没有打开的项目或活动会话。'}</TableStateRow>}

@@ -25,7 +25,7 @@ export function ReportDetails({title,children}:{title:string;children:ReactNode}
   <button type="button" className="ci-status-toggle" aria-haspopup="dialog" onClick={()=>setOpen(true)}>
    {title}<ChevronRight size={12} aria-hidden="true"/>
   </button>
-  {open&&<Dialog title={title} appearance="manager" onClose={()=>setOpen(false)}>
+  {open&&<Dialog title={title} size="report" width={720} appearance="manager" onClose={()=>setOpen(false)}>
    <div className="ci-report-details">{children}</div>
   </Dialog>}
  </>;

@@ -27,9 +27,9 @@ export function WorkTracking({session,onClose}:{session:string; onClose:()=>void
   const review=useMutation({mutationFn:(task:Task)=>fetchJSON(url,{method:'POST',
     body:JSON.stringify({task_id:task.id,result_id:task.result_id})}),onSuccess:async()=>{await list.refetch();}});
   const data=list.data;
-  return <Dialog title="任务跟踪" onClose={onClose} busy={review.isPending} size="lg"
+  return <Dialog title="任务跟踪" onClose={onClose} busy={review.isPending} size="report" width={1080} hideTitle
     actions={<button type="button" className={button} onClick={()=>void list.refetch()} disabled={list.isFetching}>刷新</button>}>
-    <div className="max-h-[72dvh] overflow-auto px-4 pb-4 text-sm">
+    <div className="text-sm">
       <p className={muted}>最近各 50 条 · 委派关联保留 90 天，正文保留 7 天。验收只记录本人确认。</p>
       {list.isPending && <p role="status">读取中…</p>}
       {(list.error || review.error) && <p role="alert">{(list.error ?? review.error)?.message}</p>}
