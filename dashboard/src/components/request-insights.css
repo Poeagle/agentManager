@@ -941,7 +941,6 @@ button.ri-inline {
  .ri-dialog .ri-phone-grid :is(th,td):nth-child(4) {width:21%}
  .ri-dialog .ri-phone-grid th {padding-block:0;font-size:11px}
  .ri-dialog .ri-phone-grid th button.ri-sort {opacity:1;width:100%;text-align:right;min-height:30px}
- .ri-dialog .ri-phone-grid .ri-label button[aria-expanded] {min-width:18px;min-height:27px;font-size:16px}
  .ri-dialog .ri-phone-grid .ri-label {gap:0}
  .ri-dialog .ri-phone-grid tr[data-index] td,.ri-dialog .ri-phone-grid tr[data-rank] td {height:33px}
  .ri-dialog .ri-timeline .ri-trace-table tr:not([aria-hidden]) td {height:36px}

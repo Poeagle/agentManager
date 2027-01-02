@@ -75,7 +75,8 @@ beforeEach(() => {
       breakdown: {
         dimensions: ['engine', 'project', 'model'],
         rows: [
-          apiEngine,
+          { ...apiEngine, children: [group('alpha', 'Alpha', 0.8)] },
+          { ...free, key: 'idle', name: 'Idle account', usage: { ...free.usage, requests: 0 } },
           {
             ...free,
             children: [
@@ -250,9 +251,12 @@ it.each(['admin', 'member'])('opens one personal analysis with account details, 
     ).toBeVisible();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Provider' }));
     expect(await within(dialog).findByText('余额')).toBeVisible();
-    const expand = await within(dialog).findByRole('button', { name: '展开 account one' });
-    await userEvent.click(expand);
-    expect(await within(dialog).findByText('Alpha')).toBeVisible();
+    const table = within(within(dialog).getByRole('table', { name: '用量分布' }));
+    expect(await table.findByText('gpt')).toBeVisible();
+    expect(table.queryByText('account one')).toBeNull();
+    expect(table.queryByText('Idle account')).toBeNull();
+    expect(table.queryByRole('button', { name: /^展开 / })).toBeNull();
+    expect(vi.mocked(api.auth.dailyUsage).mock.calls.some(([, , dimension]) => dimension === 'engine')).toBe(false);
     if (role === 'admin') expect(await within(dialog).findByText(reading('12.34'))).toBeVisible();
     else expect(vi.mocked(fetchJSON).mock.calls.some(([p]) => p.endsWith('/balance'))).toBe(false);
   } finally {

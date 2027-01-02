@@ -197,7 +197,7 @@ test('daily use groups in a centered dialog and updates from another project', a
   const nativeEngine = engines.getByRole('row',{name:nativeName});
   await expect(nativeEngine).toContainText('4.49M');
   await expect(nativeEngine.getByRole('cell',{name:'1.52',exact:true})).toBeVisible();
-  await expect(engines.getByRole('row',{name:/Backup Engine/})).toContainText('0');
+  await expect(engines.getByRole('row',{name:/Backup Engine/})).toHaveCount(0);
 
   let refreshes = 0;
   page.on('request', request => {
@@ -216,7 +216,9 @@ test('daily use groups in a centered dialog and updates from another project', a
   await page.getByRole('dialog',{name:'我的用量分析'}).getByRole('button',{name:'刷新',exact:true}).click();
   await expect(nativeEngine).toContainText('4.51M');
   await expect(nativeEngine.getByRole('cell',{name:'1.56',exact:true})).toBeVisible();
-  await engines.getByRole('button',{name:`展开 ${nativeName}`,exact:true}).click();
+  await expect(engines.locator('tbody button[aria-expanded]')).toHaveCount(0);
+  await expect(engines.getByText('Background work')).toHaveCount(0);
+  await analysis.getByRole('button',{name:'项目',exact:true}).click();
   await expect(engines.getByRole('row',{name:/Background work/})).toBeVisible();
   await expect(engines.getByRole('row',{name:/Current work/})).toBeVisible();
   await page.keyboard.press('Escape');
@@ -309,14 +311,6 @@ test('daily use groups in a centered dialog and updates from another project', a
     }
   } finally { apiDb.close(); }
 
-  await page.route(url => url.pathname === usagePath && url.searchParams.get('group_by') === 'engine', async route => {
-    const response = await route.fetch();
-    const data = await response.json();
-    const native = data.breakdown.rows.find((engine: {key:string}) => engine.key === 'native');
-    native.estimated_quota_percent = 1.9;
-    native.children.find((project: {name:string}) => project.name === 'Background work').estimated_quota_percent = 0.13;
-    await route.fulfill({response,json:data});
-  });
   await page.setViewportSize({width:1600,height:900});
   await page.getByRole('button',{name:'SuperAgent',exact:true}).click();
   await page.getByLabel('企微渠道目录').getByRole('button',{name:'Usage Chat',exact:true}).click();
@@ -341,16 +335,15 @@ test('daily use groups in a centered dialog and updates from another project', a
     await expect(analysis.getByRole('button',{name:'关闭我的用量分析'})).toBeInViewport({ratio:1});
     expect(await analysis.locator('.ri-body').evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
     await byEngine.click();
-    await expect(channelTable.getByRole('row',{name:/Backup Engine/})).toBeVisible();
+    await expect(channelTable.getByRole('row',{name:/Backup Engine/})).toHaveCount(0);
     await expect(channelTable.getByRole('row',{name:/Metered API/})).toContainText('0.05');
     const claude = channelTable.getByRole('row',{name:/Claude Gateway/});
     await expect(claude).toContainText('702.96K');
     await expect(claude.getByRole('cell',{name:'0.04',exact:true})).toBeVisible();
     await expect(channelTable.getByText('未归属 Engine')).toHaveCount(0);
   await expect(channelTable.getByRole('row',{name:nativeName})).toContainText('1.83');
-    await channelTable.getByRole('button',{name:`展开 ${nativeName}`,exact:true}).click();
-    await expect(channelTable.getByRole('row',{name:/Background work/})).toContainText('34.2K');
-  await expect(channelTable.getByRole('row',{name:/Background work/})).toContainText('0.31');
+    await expect(channelTable.locator('tbody button[aria-expanded]')).toHaveCount(0);
+    await expect(channelTable.getByText('Background work')).toHaveCount(0);
     await expect.poll(() => dialog.evaluate(node => {
       const bounds = node.getBoundingClientRect();
       return bounds.left >= 0 && bounds.right <= innerWidth;
@@ -489,7 +482,7 @@ async function reportProject(page: import('@playwright/test').Page, tab:string, 
   return user.id as string;
 }
 
-test('verified superAgent usage drills down by channel without double counting',async({page},info)=>{
+test('verified superAgent usage stays flat across dimensions without double counting',async({page},info)=>{
   const owner=await reportProject(page,'super-report-tab',true);
   const timezone = 'Asia/Shanghai';
   const baseline = await page.request.get('/api/auth/me/daily-usage', {params:{timezone,group_by:'project'}});
@@ -548,47 +541,23 @@ test('verified superAgent usage drills down by channel without double counting',
   expect((await updated.json()).reconciliation).toMatchObject({
     assigned:reconciliation.assigned+72,missing_project:reconciliation.missing_project,
   });
-  await table.getByRole('button',{name:'展开 superAgent',exact:true}).click();
-  for(const [name,total] of [['平台','6.93M'],['QQ','216.68K'],['企微','156.5K']]){
-    await expect(table.getByRole('row').filter({has:page.getByRole('button',{name:'展开 '+name,exact:true})})).toContainText(total);
-    await table.getByRole('button',{name:'展开 '+name,exact:true}).click();
-  }
-  await expect(table.getByText('网页 superAgent')).toHaveCount(0);
-  await expect(table.getByRole('row').filter({has:page.getByText('JIRA',{exact:true})})).toContainText('4.93M');
-  await expect(table.getByRole('row').filter({has:page.getByRole('button',{name:'展开 平台',exact:true})})).toContainText('2M');
-  await table.getByRole('button',{name:'展开 JIRA'}).click();
-  await expect(table.getByText('gpt-6.3-astra')).toHaveCount(1);
+  await expect(table.locator('tbody button[aria-expanded]')).toHaveCount(0);
+  await expect(table.getByText('JIRA',{exact:true})).toHaveCount(0);
   await page.mouse.move(0,0);
   expect(await dialog.locator('.ri-body').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
   await dialog.screenshot({path:info.outputPath('super-agent.png')});
   await dialog.getByRole('button',{name:'模型',exact:true}).click();
-  await table.getByRole('button',{name:'展开 gpt-6-luna'}).click();
-  await table.getByRole('button',{name:'展开 superAgent',exact:true}).click();
-  await table.getByRole('button',{name:'展开 QQ',exact:true}).click();
-  await table.getByRole('button',{name:'展开 QQ 机器人 / Demo'}).click();
-
-  // A previous test may have renamed the native account. Compare its current display name.
-  const {environments} = await (await page.request.get('/api/codex/environments')).json();
-  const native = environments.find((engine:{id:string}) => engine.id === 'native');
-  expect(native?.name).toBeTruthy();
-  await expect(table.getByText(native.name,{exact:true})).toBeVisible();
+  await expect(table.getByRole('button',{name:'gpt-6-luna',exact:true})).toBeVisible();
+  await expect(table.locator('tbody button[aria-expanded]')).toHaveCount(0);
+  await expect(table.getByText('superAgent',{exact:true})).toHaveCount(0);
   await page.setViewportSize({width:390,height:844});
   await page.reload();
   await page.getByRole('button',{name:'账号用量',exact:true}).click();
   await open();
   await dialog.getByRole('button',{name:'项目',exact:true}).click();
-  await table.getByRole('button',{name:'展开 superAgent',exact:true}).click();
-  await table.getByRole('button',{name:'展开 企微',exact:true}).click();
-  const agent = table.getByText('运维平台群聊 / AI 运维平台',{exact:true});
-
-  await agent.scrollIntoViewIfNeeded();
-  await expect(agent).toBeInViewport({ratio:1});
-  expect(await agent.evaluate(el=>el.clientWidth)).toBeGreaterThan(0);
-  await dialog.screenshot({path:info.outputPath('agents-mobile.png')});
-  await table.getByRole('button',{name:'展开 运维平台群聊 / AI 运维平台'}).click();
-  await table.getByText('gpt-6-luna').scrollIntoViewIfNeeded();
-  await expect(table.getByText('gpt-6-luna')).toBeInViewport();
-  await expect(table.getByRole('row',{name:/收起 superAgent/}).getByText('7.3M')).toHaveCount(1);
+  await expect(project).toContainText('7.3M');
+  await expect(table.locator('tbody button[aria-expanded]')).toHaveCount(0);
+  await expect(project.getByText('superAgent',{exact:true})).toBeInViewport();
   await expect(table.locator('.ri-sum')).toContainText('7.3M');
 });
 
@@ -614,15 +583,14 @@ test('daily usage fits a short account list and keeps platform reconciliation se
   await page.route(url => url.pathname==='/api/auth/me/daily-usage', route => {
     const projectView = new URL(route.request().url()).searchParams.get('group_by')==='project';
     const external_usage={requests:199,estimated_usd:15.6414};
-    const rows = projectView ? Array.from({length:12},(_,i)=>({...idle,key:String(i),name:'项目 '+(i+1),external_usage:i===0?external_usage:undefined}))
-      : [{...active,children:[{...active,name:'项目 1',external_usage,usage:{...usage,requests:5419,tool_calls:5209,tokens:{total_tokens:705546057,input_tokens:704101454,cached_input_tokens:695733733,output_tokens:1444603,reasoning_output_tokens:184078}}}]}, {...idle,key:'wallet',name:'xd · 63a'},
-         {...idle,key:'free',name:'ym'}, {...idle,key:'other',name:'test · t1 API 余额暂不可用',usage:{...usage,complete:false,requests:12125,tool_calls:23512,tokens:{...usage.tokens,output_tokens:413178,reasoning_output_tokens:226365}}}];
+    const rows = projectView ? [{...active,key:'p1',name:'项目 1',external_usage}]
+      : [active,{...idle,key:'wallet',name:'xd · 63a'},{...idle,key:'free',name:'ym'}];
     return route.fulfill({json:{usage,breakdown:{dimensions:projectView?['project']:['engine','project'],rows},
       reconciliation:{projects:[{account:'alex',project:'项目 1',requests:818,total_usd:66.69,mine_usd:63.69,others_usd:1,pending_usd:2,pending_requests:2}],assigned:815,missing_project:72,unassigned:1098,unassigned_tokens:156692315,copies:0,inherited:0}}});
   });
   await page.route('**/agent-management/upstreams/insights?*',route=>{
     const summary={requests:815,tools:765,total:102048331,cost:63.69,priced:815,hit:98.15};
-    return route.fulfill({json:{summary,groups:[{...summary,id:'native',name:'alex'}],options:{account:['native']},keys:[],points:[{...summary,at:1,until:2}],rows:[],count:815,interval:'hour',timezone:'Asia/Shanghai'}});
+    return route.fulfill({json:{summary,groups:[],breakdowns:{account:{groups:[{...summary,id:'native',name:'alex'},{id:'wallet',name:'xd · 63a',requests:0,tools:0}],points:[]},project:{groups:[{...summary,id:'p1',name:'项目 1'}],points:[]}},options:{account:['native'],project:['p1']},keys:[],points:[{...summary,at:1,until:2}],rows:[],count:815,interval:'hour',timezone:'Asia/Shanghai'}});
   });
   await page.setViewportSize({width:1112,height:800});
   await page.goto('/');
@@ -630,11 +598,13 @@ test('daily usage fits a short account list and keeps platform reconciliation se
   const dialog=page.getByRole('dialog',{name:'我的用量分析'});
   await dialog.getByRole('button',{name:'Provider',exact:true}).click();
   const table=dialog.getByRole('table',{name:'用量分布'});
-  await expect(table).toContainText('xd · 63a');
-  await expect(table).toContainText('ym');
+  await expect(table).toContainText('alex');
+  await expect(table).not.toContainText('xd · 63a');
+  await expect(table).not.toContainText('ym');
   await expect(table.locator('.ri-sum')).toContainText('63.69');
-  await table.getByRole('button',{name:'展开 alex'}).click();
-  await expect(table.getByRole('row',{name:/平台外用量（按目录）/})).toContainText('199');
+  await expect(table.locator('tbody button[aria-expanded]')).toHaveCount(0);
+  await dialog.getByRole('button',{name:'项目',exact:true}).click();
+  await expect(table.getByRole('row',{name:/项目 1/})).toContainText('平台外用量（按目录） · 199');
   await expect(table.locator('.ri-sum')).toContainText('815');
   await expect(dialog.getByLabel('平台用量对账')).toHaveCount(0);
   await dialog.screenshot({path:info.outputPath('accounts.png')});
