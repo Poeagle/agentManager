@@ -109,22 +109,23 @@ export function directChannel(options: {
         meter.end();
         const phase = diagnosticCode(phases, frame?.failurePhase);
         const reason = diagnosticCode(reasons, frame?.failureReason);
-        const retried = frame?.connectRetries === 1;
+        const retries = frame?.connectRetries;
+        const retried = typeof retries === 'number' && Number.isInteger(retries) && retries > 0 && retries <= 5;
         if (!complete) {
           if (status && status >= 400) events?.failed('Provider 请求失败（HTTP ' + status + '）');
           else if (phase && reason) {
             const unsent = phase === 'connect' || phase === 'proxy' || phase === 'tls';
             const outcome = unsent ? '模型请求未发送' : '执行结果未知，请先核对本轮记录';
-            const retry = retried ? '，已重连 1 次' : '';
+            const retry = retried ? `，已重连 ${retries} 次` : '';
             events?.failed(`Provider ${phases[phase]}时${reasons[reason]}${retry}，${outcome}`);
           } else events?.failed('Provider 响应中断，执行结果未知，请先核对本轮记录');
         }
         trace?.finish(status, complete, {
           ...(phase && reason && { failurePhase: phase, failureReason: reason }),
           ...(retried && {
-            connectRetries: 1,
-            retryReason: diagnosticCode(reasons, frame.retryReason),
-            retryPhase: diagnosticCode(phases, frame.retryPhase),
+            connectRetries: retries,
+            retryReason: diagnosticCode(reasons, frame?.retryReason),
+            retryPhase: diagnosticCode(phases, frame?.retryPhase),
           }),
         });
       },

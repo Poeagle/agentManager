@@ -67,33 +67,55 @@ import http.client, runpy, socket, ssl, json, urllib.request
 from unittest.mock import patch
 channel = runpy.run_path('src/data/freehand_acp.py')['DirectChannel']()
 def check_cancel():
-    if scenario == 'cancel' and count:
+    if (scenario == 'cancel' and count) or (scenario == 'cancel-wait' and delay >= 1.75):
         raise OSError('cancelled')
 client = channel.opener(urllib.request.build_opener(urllib.request.ProxyHandler({})), check_cancel)
 original = socket.create_connection
-for scenario in ('recover', 'dns', 'certificate', 'lost', 'denied', 'proxy', 'truncated', 'cancel'):
+for scenario in ('recover', 'tls', 'outage', 'dns', 'nxdomain', 'certificate', 'lost', 'denied',
+                 'proxy', 'truncated', 'cancel', 'cancel-wait'):
+    timeout = 90 if scenario == 'tls' else 2
     count = 0
+    delay = 0
+    attempts = []
+    def sleep(seconds):
+        global delay
+        delay += seconds
     def connect(*args, **kwargs):
         global count
         count += 1
+        assert args[1] == min(10, timeout)
+        attempts.append(round(delay, 3))
         if scenario in ('recover', 'cancel') and count == 1:
             raise ConnectionResetError(channel.launch['key'])
+        if scenario in ('outage', 'cancel-wait') or (scenario == 'tls' and count <= 2):
+            raise ssl.SSLEOFError(channel.launch['key'])
         if scenario == 'dns':
             raise socket.gaierror(socket.EAI_AGAIN, channel.launch['key'])
+        if scenario == 'nxdomain':
+            raise socket.gaierror(socket.EAI_NONAME, channel.launch['key'])
         if scenario == 'certificate':
             raise ssl.SSLCertVerificationError(channel.launch['key'])
         return original(*args, **kwargs)
     req = urllib.request.Request(channel.launch['url'], data=json.dumps(dict(model='m', input=scenario)).encode())
     if scenario == 'proxy':
         req._tunnel_host = 'example.invalid:443'
-    with patch.object(socket, 'create_connection', connect):
+    def submit(self, *args, **kwargs):
+        assert self.sock.gettimeout() == timeout
+        return original_request(self, *args, **kwargs)
+    original_request = http.client.HTTPConnection.request
+    watch_request = patch.object(http.client.HTTPConnection, 'request', submit)
+    with patch.object(socket, 'create_connection', connect), patch('time.sleep', sleep), watch_request:
         try:
-            with client.open(req, timeout=2) as response:
+            with client.open(req, timeout=timeout) as response:
                 response.read()
             print(scenario, 'ok', count)
         except (OSError, http.client.IncompleteRead) as exc:
             assert channel.launch['key'] not in str(exc)
             print(scenario, 'error', count)
+    if scenario == 'outage':
+        print('attempts', attempts)
+    if scenario == 'cancel-wait':
+        print('cancelled', round(delay, 3))
     assert not req.has_header('Authorization')
 `,
       ],
@@ -113,36 +135,49 @@ for scenario in ('recover', 'dns', 'certificate', 'lost', 'denied', 'proxy', 'tr
     }
     expect(result.trim().split('\n')).toEqual([
       'recover ok 2',
-      'dns error 2',
+      'tls ok 3',
+      'outage error 6',
+      'attempts [0, 0.5, 1.5, 3.5, 7.5, 15.5]',
+      'dns error 6',
+      'nxdomain error 1',
       'certificate error 1',
       'lost error 1',
       'denied error 1',
-      'proxy error 2',
+      'proxy error 6',
       'truncated error 1',
       'cancel error 1',
+      'cancel-wait error 3',
+      'cancelled 1.75',
     ]);
-    expect(tunnels).toBe(2);
-    expect(submissions).toEqual(['recover', 'lost', 'denied', 'truncated']);
+    expect(tunnels).toBe(6);
+    expect(submissions).toEqual(['recover', 'tls', 'lost', 'denied', 'truncated']);
     expect(traces).toMatchObject([
       { finished: true, status: 200, connectRetries: 1, retryReason: 'reset' },
-      { finished: false, failurePhase: 'connect', failureReason: 'dns', connectRetries: 1 },
+      { finished: true, status: 200, connectRetries: 2, retryPhase: 'tls', retryReason: 'closed' },
+      { finished: false, failurePhase: 'tls', failureReason: 'closed', connectRetries: 5 },
+      { finished: false, failurePhase: 'connect', failureReason: 'dns', connectRetries: 5 },
+      { finished: false, failureReason: 'dns' },
       { finished: false, failureReason: 'certificate' },
       { finished: false, failurePhase: 'headers', failureReason: 'closed' },
       { finished: false, status: 403 },
-      { finished: false, failurePhase: 'proxy', failureReason: 'proxy_unavailable', connectRetries: 1 },
+      { finished: false, failurePhase: 'proxy', failureReason: 'proxy_unavailable', connectRetries: 5 },
       { finished: false, failurePhase: 'stream', failureReason: 'closed' },
       { finished: false, failurePhase: 'connect' },
+      { finished: false, failurePhase: 'tls', connectRetries: 2 },
     ]);
     expect(failures).toEqual([
-      expect.stringMatching(/域名解析.*未发送/),
+      'Provider TLS 握手时连接提前关闭，已重连 5 次，模型请求未发送',
+      expect.stringMatching(/域名解析.*已重连 5 次.*未发送/),
+      'Provider 建立连接时域名解析失败，模型请求未发送',
       expect.stringMatching(/证书.*未发送/),
       expect.stringMatching(/响应头.*结果未知/),
       'Provider 请求失败（HTTP 403）',
       expect.stringMatching(/代理隧道.*未发送/),
       expect.stringMatching(/接收响应.*结果未知/),
       expect.stringMatching(/未发送/),
+      expect.stringMatching(/已重连 2 次.*未发送/),
     ]);
-    expect(turn.progress('turn', null)).toMatchObject({ requests: 8, complete: false });
+    expect(turn.progress('turn', null)).toMatchObject({ requests: 12, complete: false });
     expect(JSON.stringify({ traces, failures })).not.toContain(key);
   } finally {
     stop();

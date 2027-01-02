@@ -81,6 +81,21 @@ def connection_reason(error):
     return "unknown"
 
 
+CONNECT_BACKOFF = (0.5, 1, 2, 4, 8)
+
+
+def wait_for_reconnect(delay, check_cancel):
+    if not check_cancel:
+        time.sleep(delay)
+        return
+    # There is no live socket to interrupt while waiting.
+    while delay > 0:
+        check_cancel()
+        step = min(delay, 0.25)
+        time.sleep(step)
+        delay -= step
+
+
 def direct_open(do_open, check_cancel, connection, req, **kwargs):
     """Keep Freehand's socket tracking, TLS settings and urllib proxy handling."""
     receipt = req.model_receipt
@@ -93,14 +108,13 @@ def direct_open(do_open, check_cancel, connection, req, **kwargs):
 
         def request(self, *args, **kwargs):
             # Connect explicitly before http.client can write any part of the POST.
-            started = time.monotonic()
             timeout = self.timeout
-            for attempt in range(2):
+            self.timeout = min(timeout, 10) if timeout is not None else 10
+            for attempt in range(len(CONNECT_BACKOFF) + 1):
                 if check_cancel:
                     check_cancel()
                 if attempt:
-                    self.timeout = min(timeout, 10)
-                    receipt.transport["connectRetries"] = 1
+                    receipt.transport["connectRetries"] = attempt
                 receipt.phase = "connect"
                 try:
                     self.connect()
@@ -113,13 +127,12 @@ def direct_open(do_open, check_cancel, connection, req, **kwargs):
                     transient = reason in ("timeout", "refused", "reset", "closed", "unreachable", "proxy_unavailable")
                     if isinstance(exc, socket.gaierror):
                         transient = exc.errno == socket.EAI_AGAIN
-                    if attempt or not transient or time.monotonic() - started >= 10:
+                    if not transient or attempt == len(CONNECT_BACKOFF):
                         raise
+                    wait_for_reconnect(CONNECT_BACKOFF[attempt], check_cancel)
                     receipt.transport.update(retryReason=reason, retryPhase=receipt.phase)
-                    time.sleep(0.25)
-            if attempt:
-                self.timeout = timeout
-                self.sock.settimeout(timeout)
+            self.timeout = timeout
+            self.sock.settimeout(timeout)
             if check_cancel:
                 check_cancel()
             receipt.phase = "upload"
