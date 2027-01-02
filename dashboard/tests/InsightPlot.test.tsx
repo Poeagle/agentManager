@@ -48,3 +48,17 @@ it('does not select a distant data point in an empty interval', () => {
   fireEvent.pointerMove(slider, {clientX: 950});
   expect(hover).toHaveBeenLastCalledWith(1);
 });
+
+it('switches the primary pane without dropping the other scales or bridging idle hours', () => {
+  const { container, path } = chart([0, 1, 7, 8]);
+  const order = () => Array.from(container.querySelectorAll('[data-series]'), el => el.getAttribute('data-series'));
+  fireEvent.click(screen.getByRole('button', { name: '主图切换为总 Token' }));
+  expect(order()).toEqual(['total', 'hit', 'cost']);
+  const continuous = path('total');
+  fireEvent.click(screen.getByRole('button', { name: '活跃时段' }));
+  expect(path('total')).not.toBe(continuous);
+  expect(path('total').match(/[ML]/g)).toEqual(['M', 'L', 'M', 'L']);
+  expect(screen.getByText(/省略/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '连续时间' }));
+  expect(path('total')).toBe(continuous);
+});

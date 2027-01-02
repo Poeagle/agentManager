@@ -1,6 +1,7 @@
 import { TableFrame, TableSpanningCell } from './table/DataTable';
 import {
   memo,
+  useCallback,
   useLayoutEffect,
   useEffect,
   useId,
@@ -141,7 +142,8 @@ type AnalysisProps = {
   today: boolean;
   prior?: InsightReport;
   onZoom: (b: Bounds) => void;
-  onSelect: (p: InsightPoint) => void;
+  selectedPoint?: InsightPoint;
+  onSelect: (p?: InsightPoint) => void;
   lines: Series[];
   setLines: (v: Series[]) => void;
   summaryLabel: string;
@@ -154,7 +156,15 @@ function AnalysisGrid(props: AnalysisProps) {
   const [local, choose] = useState(initial);
   const group =
     report.breakdowns && options.includes(local) ? local : options.includes(initial) ? initial : options[0];
-  const [index, hover] = useState<number | null>(null);
+  const [point, setPoint] = useState<InsightPoint>();
+  const selected = props.selectedPoint;
+  const preview = point ? report.points.indexOf(point) : -1;
+  const position = selected ? report.points.indexOf(selected) : preview;
+  const index = position < 0 ? null : position;
+  const hover = useCallback(
+    (i: number | null) => setPoint(i == null ? undefined : report.points[i]),
+    [report.points],
+  );
   const locate = useRef<((i: number | null) => void) | null>(null);
   const chartMetrics = useMemo(
     () =>
@@ -173,7 +183,7 @@ function AnalysisGrid(props: AnalysisProps) {
     [chartMetrics, report.points],
   );
   const active = useMemo(() => {
-    const visible = available.filter((k) => lines.includes(k));
+    const visible = lines.filter((k) => available.includes(k));
     return visible.length ? visible : available;
   }, [available, lines]);
   // Only the first viewport of each ranking is mounted. Switching toggles
@@ -186,16 +196,21 @@ function AnalysisGrid(props: AnalysisProps) {
         lines={active}
         available={available}
         toggle={(k) => setLines(active.includes(k) ? active.filter((key) => key !== k) : [...active, k])}
+        preview={preview<0 ? null : preview}
+        locked={!!selected}
         index={index}
         hover={(i) => {
           hover(i);
-          locate.current?.(i);
+          if (!selected) locate.current?.(i);
         }}
-        onSelect={onSelect}
+        onSelect={(p) => {
+          onSelect(p);
+          if (p) locate.current?.(report.points.indexOf(p));
+        }}
         onZoom={onZoom}
       />
     ),
-    [report, active, available, index, onSelect, onZoom, setLines],
+    [report, active, available, index, preview, selected, hover, onSelect, onZoom, setLines],
   );
   return (
     <>
@@ -326,6 +341,7 @@ const DistributionTable = memo(function DistributionTable({
   // Time rows are single line. Keep a small overscan around the viewport, including
   // when the plot jumps straight to a row not mounted in the current window.
   const daily = !focused && today && (group === 'account' || group === 'project' || group === 'model');
+  const costShare = group === 'model' && !phone && !daily;
   const windowed = !daily && rows.length > 20;
   const [offset, setStart] = useState(0);
   const start = windowed ? Math.min(offset, Math.max(0, rows.length - 20)) : 0;
@@ -343,7 +359,7 @@ const DistributionTable = memo(function DistributionTable({
       n > 0 && (
         <tr aria-hidden="true">
           <td
-            colSpan={columns.length + (byTime || phone ? 1 : 2)}
+            colSpan={columns.length + (byTime || phone ? 1 : 2) + Number(costShare)}
             style={{ height: n * rowHeight, padding: 0, border: 0 }}
           />
         </tr>
@@ -397,6 +413,20 @@ const DistributionTable = memo(function DistributionTable({
           .replace(/\.00%$/, '%')
           .replace(/(\.\d)0%$/, '$1%')
       : '—';
+  const costTotal = !only && !focused && candidates
+    ? candidates.reduce((sum, row) => sum + (row.cost ?? 0), 0)
+    : total.cost;
+  function costCell(row: InsightMetrics) {
+    if (!costShare) return null;
+    if (!costTotal || row.cost == null) return <td>—</td>;
+    const percent = (100 * row.cost) / costTotal;
+    return (
+      <td className="ri-share">
+        <span><i style={{ width: `${Math.min(percent, 100)}%` }} /></span>
+        {row.priced < row.requests && '≈'}{usagePercent(percent, 2)}
+      </td>
+    );
+  }
   const selectable = group !== 'time' && !daily && !focused;
   const ids = selectable ? rows.map((r) => r.id).filter(Boolean) : [];
   const all = ids.length > 0 && ids.every((id) => selected?.includes(id));
@@ -520,6 +550,7 @@ const DistributionTable = memo(function DistributionTable({
                 </th>
               ))}
               {!byTime && !phone && <th>请求占比</th>}
+              {costShare && <th>费用占比</th>}
             </>
           }
           summary={
@@ -539,6 +570,7 @@ const DistributionTable = memo(function DistributionTable({
                 </td>
               ))}
               {!byTime && !phone && <td>{share(total.requests)}</td>}
+              {costCell(total)}
             </tr>
           }
         >
@@ -623,6 +655,7 @@ const DistributionTable = memo(function DistributionTable({
                   </td>
                 ))}
                 {!byTime && !phone && <td>{share(g.requests)}</td>}
+                {costCell(g)}
               </tr>
             ))
           )}
@@ -774,7 +807,7 @@ export function RequestInsights({
   const [projection, projectRequests] = useState<{ key: string; base: Interval }>();
   const [unit, setUnit] = useState<Interval>('auto'),
     [zoom, setZoom] = useState<Bounds>(),
-    [detail, select] = useState<InsightPoint>();
+    [selectionPoint, select] = useState<InsightPoint>();
   const [page, paginate] = useState(1),
     [details, expand] = useState(false),
     [compare, toggle] = useState(false);
@@ -919,6 +952,8 @@ export function RequestInsights({
   priorParams.set('limit', '1');
   const valid = prev.from >= 0 && prev.from < prev.until;
   const previous = useReport(windowId, priorParams, !trajectory && compare && valid);
+  const selectedPoint = selectionPoint && report?.points.includes(selectionPoint) ? selectionPoint : undefined;
+  const detail = report?.interval === 'turn' ? undefined : selectedPoint;
   const sub = new URLSearchParams(params);
   // Fetch three adjacent detail pages in one read. The chart stays mounted.
   const batch = report?.breakdowns ? 3 : 1;
@@ -1295,18 +1330,19 @@ export function RequestInsights({
                   : '合计'
               }
               prior={compare && valid && previous.data ? previous.data : undefined}
+              selectedPoint={selectedPoint}
               onSelect={(p) => {
                 paginate(1);
-                if (report.interval !== 'turn') select(p);
+                select(p);
               }}
               onZoom={magnify}
             />
           </>
         )}
       </div>
-      {!trajectory && !main.isPlaceholderData && !!report?.summary.requests && (
+      {!trajectory && !!report?.summary.requests && (
         <>
-          <div className="ri-line ri-pages">
+          <div className="ri-line ri-pages" inert={main.isPlaceholderData}>
             <button aria-expanded={details} onClick={() => expand(!details)}>
               {details ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
               {report.interval === 'turn' ? '轮次明细' : report.settled ? '用量记录' : '请求明细'} ·{' '}
@@ -1329,7 +1365,7 @@ export function RequestInsights({
               </>
             )}
           </div>
-          {details &&
+          {details && !main.isPlaceholderData &&
             (!table ? (
               <span role="status">{selection.isError ? '明细加载失败' : '读取中…'}</span>
             ) : (

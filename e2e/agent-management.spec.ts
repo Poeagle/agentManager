@@ -299,8 +299,9 @@ test('deduplicates stored API credentials across engines and refreshes upstream 
     await expect(plotArea.locator('.ri-axis strong')).toHaveText(firstTime);
     await analysis.getByRole('button',{name:/请求明细/}).click();
     await expect(analysis.getByRole('table',{name:'请求明细'}).locator('tbody tr')).toHaveCount(3);
-    const insightBounds=(await plotArea.boundingBox())!;
-    await plotArea.click({position:{x:insightBounds.width/7,y:30}});
+    const field=plotArea.locator('.ri-field');
+    const insightBounds=(await field.boundingBox())!;
+    await field.click({position:{x:insightBounds.width/7,y:30}});
     await expect(analysis.getByRole('table',{name:'请求明细'}).locator('tbody tr')).toHaveCount(1);
     await analysis.getByRole('table',{name:'请求明细'}).locator('tbody tr').first().click();
     await expect(analysis.getByRole('table',{name:'请求明细'}).locator('tbody button').first()).toHaveAttribute('aria-expanded','true');

@@ -72,19 +72,19 @@ const metrics = {
 type Metric = keyof typeof metrics;
 export const series = {
   input: '#5268ce',
-  read: '#17998d',
+  read: 'light-dark(#8054ce, #bd9afa)',
   fresh: '#5084e0',
   write: '#ab7955',
   output: '#ca5083',
-  hit: '#8047ca',
-  requests: '#4287bf',
-  cost: '#d96113',
+  hit: 'light-dark(#008879, #26c6ac)',
+  requests: 'light-dark(#637a9f, #90a7d0)',
+  cost: 'light-dark(#ce5c12, #ff9959)',
   weeklyQuota: '#a65486',
-  total: '#237048',
+  total: 'light-dark(#3168e6, #709dff)',
   tools: '#a46c32',
 };
 export type Series = keyof typeof series;
-export const defaultLines: Series[] = ['read', 'fresh', 'output', 'hit', 'requests', 'cost', 'total'];
+export const defaultLines: Series[] = ['cost', 'total', 'hit', 'requests'];
 const rate = (k: Metric) => k.endsWith('Rate') || k === 'hit';
 // Keep narrow chart gutters legible, including small per-request charges.
 export function axisNumber(n: number) {

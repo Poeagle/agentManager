@@ -415,3 +415,20 @@ it('keeps weekly estimates in the same narrow amount cell without changing its n
   expect(tableValue({ ...row, weeklyQuotaMixed: true }, 'cost')).toBe('90.44');
   expect(tableValue({ ...row, weeklyQuota: null }, 'cost')).toBe('90.44');
 });
+
+it('locks the shared cursor, keeps it on pointer exit and clears the detail filter on Escape', async () => {
+  const dims = await open({ scope: 'platform' });
+  fireEvent.click(dims.getByRole('button', { name: '模型' }));
+  const grid = screen.getByRole('table', { name: '用量分布' });
+  expect(within(grid).getByRole('columnheader', { name: '费用占比' })).toBeVisible();
+  expect(grid.querySelector('tbody .ri-share')).toHaveTextContent('100.00%');
+  const plot = screen.getByRole('slider');
+  fireEvent.keyDown(plot, { key: 'Home' });
+  fireEvent.keyDown(plot, { key: 'Enter' });
+  fireEvent.pointerLeave(plot);
+  expect(plot).toHaveTextContent('已锁定');
+  expect(screen.getByRole('button', { name: /×/ })).toBeVisible();
+  fireEvent.keyDown(plot, { key: 'Escape' });
+  expect(plot).not.toHaveTextContent('已锁定');
+  expect(screen.queryByRole('button', { name: /×/ })).toBeNull();
+});

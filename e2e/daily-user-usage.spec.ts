@@ -189,7 +189,7 @@ test('daily use groups in a centered dialog and updates from another project', a
     await expect(analysis.locator('.ri-path')).toHaveCount(0);
     await expect(analysis.locator('.ri-sum')).toContainText('97.88%');
   }
-  await expect(analysis.getByRole('button',{name:'预估费用',exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(analysis.getByRole('button',{name:'主图切换为预估费用',exact:true})).toHaveAttribute('aria-pressed','true');
   await expect(analysis.getByRole('button',{name:'对比上期'})).toHaveCount(0);
   const byEngine=analysis.getByRole('button',{name:'Provider',exact:true});
   await byEngine.click();
