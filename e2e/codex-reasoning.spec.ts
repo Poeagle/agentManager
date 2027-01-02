@@ -86,6 +86,13 @@ test('keeps native Codex thinking inside its Progress step and Final after reloa
     const final=chat.locator('[data-phase="final"]');
     const finalSummary=final.getByRole('button',{name:'codex 的思考过程'});
     const verifyPlacement=async()=>{
+      const feed=chat.locator('.session-chat-feed');
+      const inset=(await feed.boundingBox())!.x-(await chat.locator('.session-chat-scroll').boundingBox())!.x;
+      expect.soft(inset).toBeLessThanOrEqual(24);
+      const user=(await chat.locator('.session-chat-message.user').last().boundingBox())!;
+      const gap=(await progress.boundingBox())!.y-user.y-user.height;
+      expect.soft(gap).toBeGreaterThanOrEqual(4);
+      expect.soft(gap).toBeLessThanOrEqual(10);
       const toggle=progress.locator('.session-chat-progress-toggle');
       await expect(toggle).toContainText('2 steps');
       if(await toggle.getAttribute('aria-expanded')==='false')await toggle.click();

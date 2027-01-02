@@ -1443,6 +1443,9 @@ test('SuperAgent opens each chat’s relative report after switching and refresh
     const checkReport = async (name:string) => {
       const chat = page.getByRole('region',{name:name + ' 渠道工作区'});
       await expect(chat.getByText('最新验收报告',{exact:false})).toBeVisible();
+      const feed=chat.locator('.session-chat-feed');
+      const inset=(await feed.boundingBox())!.x-(await chat.locator('.session-chat-scroll').boundingBox())!.x;
+      expect.soft(inset).toBeLessThanOrEqual(24);
       const metrics=chat.getByLabel('Model and session status');
       await expect(metrics.getByRole('button',{name:'会话详情'})).toHaveText('80.1%');
       await expect(metrics).toContainText('5K | 21%');
